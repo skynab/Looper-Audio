@@ -3,6 +3,8 @@
 #include <engine/AutomationCurve.h>
 #include <model/AutomationLane.h>
 
+#include <cmath>
+
 using namespace looper;
 
 namespace

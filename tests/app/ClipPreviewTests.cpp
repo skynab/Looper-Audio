@@ -2,6 +2,8 @@
 
 #include <app/ClipPreview.h>
 
+#include <cmath>
+
 using namespace looper;
 
 namespace

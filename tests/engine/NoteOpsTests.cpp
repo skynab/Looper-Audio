@@ -2,6 +2,8 @@
 
 #include <engine/NoteOps.h>
 
+#include <cmath>
+
 using namespace looper::engine;
 
 namespace

@@ -2,6 +2,8 @@
 
 #include <engine/GuitarChords.h>
 
+#include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 

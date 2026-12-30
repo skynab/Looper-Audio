@@ -2,6 +2,8 @@
 
 #include <app/AutomationGeometry.h>
 
+#include <cmath>
+
 using namespace looper;
 
 namespace

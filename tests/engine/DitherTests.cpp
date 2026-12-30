@@ -2,7 +2,9 @@
 
 #include <engine/Dither.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 using looper::engine::TpdfDither;

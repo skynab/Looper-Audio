@@ -2,6 +2,7 @@
 
 #include <engine/MetronomeMath.h>
 
+#include <cstdint>
 #include <vector>
 
 using namespace looper::engine;
