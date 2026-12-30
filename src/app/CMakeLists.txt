@@ -62,8 +62,12 @@ target_compile_definitions(LooperAudio PRIVATE
 # juce_recommended_warning_flags' "-Wfloat-equal" later on the same command
 # line. Linking one more tiny interface library, after that one, works
 # because linked libraries' flags are concatenated in link order.
+#
+# Not passed to MSVC: it has no such warning to turn off, and cl.exe treats
+# the flag as a fatal command-line error rather than ignoring it.
 add_library(looper_no_float_equal_warning INTERFACE)
-target_compile_options(looper_no_float_equal_warning INTERFACE -Wno-float-equal)
+target_compile_options(looper_no_float_equal_warning INTERFACE
+  $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-float-equal>)
 
 target_link_libraries(LooperAudio
   PRIVATE
