@@ -180,6 +180,67 @@ TEST_CASE("An undamped note keeps ringing", "[engine][piano]")
     REQUIRE(note.isRinging());
 }
 
+TEST_CASE("Striking a damped note lifts the damper", "[engine][piano]")
+{
+    // PianoNode reuses its voices, so a note struck after a release is usually
+    // struck on strings that were last damped. It has to ring exactly as a
+    // fresh one does. 0.85 is PianoNode's key release, 1.0 its transport stop.
+    for (float damping : { 0.85f, 1.0f })
+    {
+        auto fresh = makeNote(3);
+        fresh.strike(0.9f);
+        const double expected = peakDbAt(render(fresh, 0.6), 0.4, 0.1);
+
+        auto reused = makeNote(3);
+        reused.strike(0.9f);
+        render(reused, 0.3);
+        reused.damp(damping);
+        render(reused, 0.5);
+
+        reused.strike(0.9f);
+        const double actual = peakDbAt(render(reused, 0.6), 0.4, 0.1);
+
+        INFO("damping " << damping << ": fresh " << expected << " dB, reused " << actual << " dB");
+        REQUIRE(expected > -40.0);
+        REQUIRE(std::abs(actual - expected) < 1.0);
+    }
+}
+
+TEST_CASE("Every note moves the bridge, however many strings it has", "[engine][piano]")
+{
+    // bridgeMotion() is what drives the rest of the instrument with the pedal
+    // down. The single-strung bass has no unison to load, but it still stands
+    // on the bridge, and so does a note whose unison coupling is turned off.
+    for (int strings : { 1, 2, 3 })
+        for (float coupling : { 0.0f, 1.0f })
+        {
+            auto note = makeNote(strings, coupling, 55.0);
+            note.strike(0.9f);
+
+            float peak = 0.0f;
+            for (int i = 0; i < (int) (0.5 * kSampleRate); ++i)
+            {
+                note.process();
+                peak = std::max(peak, std::abs(note.bridgeMotion()));
+            }
+
+            INFO(strings << " strings, coupling " << coupling << ", peak " << peak);
+            REQUIRE(peak > 0.01f);
+        }
+}
+
+TEST_CASE("The unison load does not touch a single string", "[engine][piano]")
+{
+    // Moving the bridge must not come with being loaded by it: that load is
+    // the strings of a unison acting on *each other*, and one string has none.
+    auto uncoupled = makeNote(1, 0.0f, 55.0);
+    auto coupled   = makeNote(1, 1.0f, 55.0);
+    uncoupled.strike(0.9f);
+    coupled.strike(0.9f);
+
+    REQUIRE(render(uncoupled, 0.5) == render(coupled, 0.5));
+}
+
 TEST_CASE("Adding strings does not shift the pitch", "[engine][piano]")
 {
     // The detuning is spread symmetrically about the nominal pitch, so a

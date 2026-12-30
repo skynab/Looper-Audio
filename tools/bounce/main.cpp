@@ -1597,6 +1597,7 @@ int main(int argc, char** argv)
     bool pianoDamps      = false;
     bool pianoTopRings   = false;
     bool pianoAffordsPolyphony = false;
+    bool pianoReplays    = false;
     {
         auto renderPiano = [&](const std::vector<int>& notes, double renderSeconds,
                                double releaseAt, double* elapsedSecondsOut)
@@ -1671,6 +1672,43 @@ int main(int argc, char** argv)
                   << " topWholeRms=" << topNote.getRMSLevel(0, 0, topNote.getNumSamples())
                   << " topPeak=" << topNote.getMagnitude(0, 0, topNote.getNumSamples()) << "\n";
 
+        // A key played again after its release must sound like the first time.
+        // The pool hands the second strike the voice the first one damped, so
+        // a damper that never lifts leaves the piano playing each voice once.
+        {
+            const int half = (int) (0.5 * sampleRate);
+            juce::AudioBuffer<float> mix(2, half * 3);
+            mix.clear();
+
+            PianoNode piano;
+            piano.prepare(sampleRate, half);
+
+            // Strike, release, strike again: one half-second block each.
+            for (int step = 0; step < 3; ++step)
+            {
+                ProcessContext context;
+                context.sampleRate        = sampleRate;
+                context.numSamples        = half;
+                context.transport.playing = true;
+                OfflineRenderer::fillTransport(context, step * half, half, bpm, sampleRate);
+
+                juce::MidiBuffer blockMidi;
+                blockMidi.addEvent(step == 1 ? juce::MidiMessage::noteOff(1, 60)
+                                             : juce::MidiMessage::noteOn(1, 60, 0.85f), 0);
+
+                juce::AudioBuffer<float> block(mix.getArrayOfWritePointers(), 2, step * half, half);
+                piano.process(block, blockMidi, context);
+            }
+
+            const int   offset = (int) (0.3 * sampleRate);
+            const int   count  = (int) (0.15 * sampleRate);
+            const float first  = mix.getRMSLevel(0, offset, count);
+            const float second = mix.getRMSLevel(0, 2 * half + offset, count);
+
+            pianoReplays = first > 0.002f && second > first * 0.8f && second < first * 1.25f;
+            std::cout << "piano replay: first=" << first << " second=" << second << "\n";
+        }
+
         // Worst case: every voice sounding, in the bass where the strings are
         // longest and the stiffness cascade is deepest.
         std::vector<int> everything;
@@ -1701,6 +1739,8 @@ int main(int argc, char** argv)
     bool pianoPedalLifts      = false;
     bool pianoResonates       = false;
     bool pianoPedalStaysStable = false;
+    bool pianoBassResonates    = false;
+    bool pianoBassStaysStable  = false;
     {
         auto renderPedalled = [&](bool pedal, double liftAt, const std::vector<int>& notes,
                                   double lengthSeconds, bool holdKeys = false)
@@ -1823,6 +1863,34 @@ int main(int argc, char** argv)
         pianoPedalStaysStable = std::isfinite(latePeak) && earlyPeak > 0.001f
                              && earlyPeak < 2.0f
                              && latePeak < earlyPeak;
+
+        // Both again for the single-strung bass alone. The pair above is
+        // double-strung, so it says nothing about whether the lowest keys
+        // reach the soundboard; and they are the longest-ringing strings on
+        // the instrument, so they are the ones to check for a runaway.
+        const auto bassDry = renderPedalled(false, 0.0, { 24, 31 }, 2.0, /*holdKeys=*/true);
+        const auto bassPed = renderPedalled(true,  0.0, { 24, 31 }, 2.0, /*holdKeys=*/true);
+
+        double bassDifference = 0.0;
+        double bassReference  = 0.0;
+        for (int i = 0; i < bassDry.getNumSamples(); ++i)
+        {
+            bassDifference += std::abs(bassPed.getSample(0, i) - bassDry.getSample(0, i));
+            bassReference  += std::abs(bassDry.getSample(0, i));
+        }
+        pianoBassResonates = bassReference > 1.0 && bassDifference > bassReference * 0.01;
+
+        const auto bassSustained = renderPedalled(true, 0.0, { 21, 23, 24, 26, 28, 29, 31 }, 12.0);
+        const float bassEarly = bassSustained.getMagnitude(0, (int) (0.5 * sampleRate),
+                                                           (int) (0.5 * sampleRate));
+        const float bassLate  = bassSustained.getMagnitude(0, (int) (11.0 * sampleRate),
+                                                           (int) (0.5 * sampleRate));
+        pianoBassStaysStable = std::isfinite(bassLate) && bassEarly > 0.001f
+                            && bassEarly < 2.0f && bassLate < bassEarly;
+
+        std::cout << "piano bass: resonanceDelta=" << bassDifference
+                  << " resonanceRef=" << bassReference
+                  << " earlyPeak=" << bassEarly << " latePeak=" << bassLate << "\n";
     }
 
     // Cascaded gain stages (docs/PLAN.md §33 phase 3).
@@ -3612,6 +3680,9 @@ int main(int argc, char** argv)
               << "  pianoPedalLifts=" << (pianoPedalLifts ? 1 : 0)
               << "  pianoResonates=" << (pianoResonates ? 1 : 0)
               << "  pianoPedalStaysStable=" << (pianoPedalStaysStable ? 1 : 0)
+              << "  pianoReplays=" << (pianoReplays ? 1 : 0)
+              << "  pianoBassResonates=" << (pianoBassResonates ? 1 : 0)
+              << "  pianoBassStaysStable=" << (pianoBassStaysStable ? 1 : 0)
               << "  tremoloModulates=" << (tremoloModulates ? 1 : 0)
               << "  gateClosesQuiet=" << (gateClosesQuiet ? 1 : 0)
               << "  metalToneHasBody=" << (metalToneHasBody ? 1 : 0)
@@ -3659,6 +3730,7 @@ int main(int argc, char** argv)
                  && pianoSounds && pianoDamps && pianoTopRings && pianoAffordsPolyphony
                  && pianoPedalSustains && pianoPedalLifts && pianoResonates
                  && pianoPedalStaysStable
+                 && pianoReplays && pianoBassResonates && pianoBassStaysStable
                  && generativeLoopWorks
                  && drumPadMixWorks && drumPadPitchWorks
                  && pluginHostWorks

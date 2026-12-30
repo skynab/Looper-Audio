@@ -183,11 +183,18 @@ public:
     }
 
     // ---- playing ----
-    /** Strikes every string of the unison together, as one hammer does. */
+    /** Strikes every string of the unison together, as one hammer does.
+
+        Lifts the damper first, as pressing a real key does: a string keeps its
+        damping until told otherwise, and PianoNode reuses voices, so without
+        this every note after a voice's first release would be stopped dead. */
     void strike(float velocity)
     {
         for (int i = 0; i < stringCount_; ++i)
+        {
+            strings_[(size_t) i].mute(0.0f);
             strings_[(size_t) i].strike(velocity);
+        }
 
         damping_ = 0.0f;
     }
@@ -243,22 +250,26 @@ public:
         for (int i = 0; i < stringCount_; ++i)
             bridge += strings_[(size_t) i].process();
 
+        // The bridge is mass-controlled: it is heavy, it moves with the low
+        // modes and barely responds to the high ones. Lowpassing what it
+        // passes back is therefore the physical description, not a safety
+        // measure — but it is also what makes the load below stable.
+        //
+        // Without it, the load is broadband feedback around the string's own
+        // loop, and a delay turns negative feedback positive at every
+        // frequency where it lands half a period out. Low down that never
+        // mattered, because the loop's own damping swamped it. Once the
+        // damping cap (see GuitarString::updateDamping) left the top octave's
+        // loop nearly lossless, a treble note fed back louder each pass and
+        // ran away to NaN within a second.
+        //
+        // Tracked for every note, not only a coupled unison: this is also what
+        // drives the soundboard (see bridgeMotion), and a single bass string
+        // moves the bridge as surely as three treble ones do.
+        bridgeState_ += bridgeCoeff_ * (bridge - bridgeState_);
+
         if (coupling_ > 0.0f && stringCount_ > 1)
         {
-            // The bridge is mass-controlled: it is heavy, it moves with the
-            // low modes and barely responds to the high ones. Lowpassing what
-            // it passes back is therefore the physical description, not a
-            // safety measure — but it is also what makes this stable.
-            //
-            // Without it, the load is broadband feedback around the string's
-            // own loop, and a delay turns negative feedback positive at every
-            // frequency where it lands half a period out. Low down that never
-            // mattered, because the loop's own damping swamped it. Once the
-            // damping cap (see GuitarString::updateDamping) left the top
-            // octave's loop nearly lossless, a treble note fed back louder
-            // each pass and ran away to NaN within a second.
-            bridgeState_ += bridgeCoeff_ * (bridge - bridgeState_);
-
             // Negative: the bridge is a *load*, not a source. Feeding the sum
             // back in phase would reinforce the very motion that is supposed
             // to be dying quickly, and the note would have no double decay at
