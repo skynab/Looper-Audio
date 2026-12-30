@@ -34,7 +34,7 @@ jobs:
             libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
             libxinerama-dev libxrandr-dev libxrender-dev \
             libglu1-mesa-dev mesa-common-dev \
-            xvfb xauth
+            xvfb xauth openbox x11-utils
 
       # Cache the CPM-downloaded sources (JUCE, Catch2) between runs.
       - name: Cache CPM sources
@@ -56,8 +56,16 @@ jobs:
         if: runner.os != 'Linux'
         run: ctest --test-dir build -C Release --output-on-failure
 
-      # The export dialog tests open a real window, and JUCE crashes without an
-      # X display, which the Linux runner doesn't have. Xvfb provides one.
+      # The export dialog tests open a real window. That needs an X display (Xvfb)
+      # and a window manager: JUCE uses the WM_PROTOCOLS atom without creating it,
+      # and the resulting X error ends the test program.
       - name: Test (Linux, virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+        run: |
+          cat > "$RUNNER_TEMP/run-tests.sh" <<'EOS'
+          set -e
+          openbox &
+          timeout 30 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; do sleep 0.2; done'
+          ctest --test-dir build -C Release --output-on-failure
+          EOS
+          xvfb-run -a bash "$RUNNER_TEMP/run-tests.sh"
