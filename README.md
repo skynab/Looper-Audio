@@ -423,6 +423,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **A crash no longer takes your work with it — [§46](docs/PLAN.md).** Unsaved changes are copied to
+> a recovery file about every ten seconds, never over your own project. If the app doesn't close
+> properly, the next launch offers to restore them.
+>
 > **There is a theremin — [§35](docs/PLAN.md).** **Add Theremin** (in the Mixer) makes a track with
 > the voice from [NatNet-Theremin](https://github.com/skynab/NatNet-Theremin): one gliding tone
 > with vibrato that fades in on held notes, through its own room reverb. Overlap notes to slide

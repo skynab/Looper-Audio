@@ -71,7 +71,8 @@ add_executable(looper_tests
   app/RecordSourceChoiceTests.cpp
   app/AutomationGeometryTests.cpp
   app/DragCommitTests.cpp
-  app/ClipLengthRepairTests.cpp)
+  app/ClipLengthRepairTests.cpp
+  app/RecoverySnapshotTests.cpp)
 
 target_link_libraries(looper_tests
   PRIVATE
@@ -111,6 +112,7 @@ if (LOOPER_BUILD_APP)
     gui/WaveformCacheTests.cpp
     gui/RowWrapLayoutTests.cpp
     gui/StemNamingTests.cpp
+    gui/RecoveryStoreTests.cpp
     gui/PaneLayoutTests.cpp
     gui/PaneWiringTests.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)

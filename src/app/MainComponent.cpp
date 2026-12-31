@@ -1296,6 +1296,11 @@ MainComponent::~MainComponent()
 
     saveDockLayout();
     stopTimer();
+
+    // Closing without going through the quit prompt: keep unsaved work.
+    if (! hasUnsavedChanges())
+        endRecovery();
+
     menuBar_.setModel(nullptr);
     engine_.deviceManager().removeChangeListener(this);
 }
@@ -7827,18 +7832,162 @@ void MainComponent::chooseProjectToOpen()
             return;
         }
 
-        history_.reset(song);
-        selectedTrackIndex_ = 0;
-
-        tempoSlider.setValue(song.bpm, juce::dontSendNotification);
-        uiTempoMap_.setTempo(song.bpm);
-        post(Cmd::SetTempo, song.bpm);
-        refreshFromModel();
+        showLoadedSong(song);
 
         projectFile_  = file;
         savedStateId_ = history_.stateId(); // what's on screen is what's on disk
         updateWindowTitle();
     });
+}
+
+/** Replaces the document with one read from disk, tempo changes included. */
+void MainComponent::showLoadedSong(const model::Song& song)
+{
+    history_.reset(song);
+    selectedTrackIndex_ = 0;
+
+    tempoSlider.setValue(song.bpm, juce::dontSendNotification);
+    post(Cmd::SetTempo, song.bpm);
+    refreshFromModel();
+    pushTempoMap();
+}
+
+/** Keeps the recovery snapshot in step with the document. Called every timer
+    tick; RecoverySchedule decides when there is anything to do. */
+void MainComponent::updateRecoverySnapshot()
+{
+    if (recoveryEnded_)
+        return;
+
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    switch (recoverySchedule_.next(history_.stateId(), hasUnsavedChanges(), now))
+    {
+        case RecoveryAction::None:
+            break;
+
+        case RecoveryAction::Write:
+            writeRecoverySnapshot();
+            break;
+
+        case RecoveryAction::Clear:
+            recovery_.clear();
+            recoverySchedule_.cleared();
+            break;
+    }
+}
+
+void MainComponent::writeRecoverySnapshot()
+{
+    recoverySchedule_.writeStarted(history_.stateId(), juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+    recovery_.write({ projectFile_.getFullPathName().toStdString(), model::serialize(history_.current()) },
+                    [self = juce::Component::SafePointer<MainComponent>(this)](bool ok)
+    {
+        if (self == nullptr || ok)
+            return;
+
+        self->recoverySchedule_.writeFailed();
+
+        // Once: it is retried every few seconds, and a full disk would
+        // otherwise put this up for the rest of the session.
+        if (! self->recoveryFailureShown_)
+        {
+            self->recoveryFailureShown_ = true;
+            self->showError("Could not autosave - save your project to keep your changes");
+        }
+    });
+}
+
+void MainComponent::endRecovery()
+{
+    recoveryEnded_ = true;
+    recovery_.clear();
+    recovery_.flush();
+}
+
+/** Asks about the newest of @p orphans, and then the next if that one is
+    deleted. Any not dealt with are offered again at the next launch. */
+void MainComponent::offerRecovery(std::vector<RecoveryStore::Orphan> orphans)
+{
+    if (orphans.empty())
+        return;
+
+    const auto&        newest = orphans.front();
+    const juce::String path   = juce::String::fromUTF8(newest.snapshot.projectPath.c_str());
+    const juce::String name   = path.isEmpty() ? juce::String("an untitled project")
+                                               : "\"" + juce::File(path).getFileNameWithoutExtension() + "\"";
+
+    const auto options = juce::MessageBoxOptions()
+                             .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                             .withTitle("Recover unsaved work?")
+                             .withMessage("Looper-Audio closed unexpectedly with unsaved changes to " + name
+                                          + ".\n\nThey were last autosaved on "
+                                          + newest.taken.toString(true, true, false) + ".")
+                             .withButton("Restore")
+                             .withButton("Delete")
+                             .withButton("Not Now")
+                             .withAssociatedComponent(this);
+
+    juce::AlertWindow::showAsync(options,
+        [self = juce::Component::SafePointer<MainComponent>(this), orphans](int result) mutable
+    {
+        if (self == nullptr)
+            return;
+
+        // JUCE numbers three buttons 1, 2, 0 — the last being Escape too.
+        if (result == 1)
+        {
+            self->confirmDiscardChanges([self, orphan = orphans.front()]
+            {
+                if (self != nullptr)
+                    self->restoreRecovered(orphan);
+            });
+        }
+        else if (result == 2)
+        {
+            orphans.front().file.deleteFile();
+            orphans.erase(orphans.begin());
+            self->offerRecovery(std::move(orphans));
+        }
+    });
+}
+
+void MainComponent::restoreRecovered(const RecoveryStore::Orphan& orphan)
+{
+    model::Song song;
+    std::string error;
+    if (! model::deserialize(orphan.snapshot.document, song, &error))
+    {
+        showError("Could not recover the project: " + juce::String(error));
+        return; // left on disk: a newer version may be able to read it
+    }
+
+    showLoadedSong(song);
+
+    const juce::String path    = juce::String::fromUTF8(orphan.snapshot.projectPath.c_str());
+    const juce::File   project = path.isEmpty() ? juce::File{} : juce::File(path);
+    const bool         keeps   = recoveryKeepsProjectFile(project.existsAsFile(),
+                                                          project.getLastModificationTime().toMilliseconds(),
+                                                          orphan.taken.toMilliseconds());
+
+    projectFile_  = keeps ? project : juce::File{};
+    savedStateId_ = 0; // no state has this id, so it reads as unsaved
+    updateWindowTitle();
+
+    // Into this session's own snapshot before the old one goes, so there is
+    // always a copy on disk.
+    recoverySchedule_.writeStarted(history_.stateId(), juce::Time::getMillisecondCounterHiRes() * 0.001);
+    recovery_.write({ projectFile_.getFullPathName().toStdString(), orphan.snapshot.document },
+                    [self = juce::Component::SafePointer<MainComponent>(this), orphan](bool ok)
+    {
+        if (ok)
+            orphan.file.deleteFile();
+        else if (self != nullptr)
+            self->recoverySchedule_.writeFailed();
+    });
+
+    showStatus(keeps ? "Recovered your unsaved work - save it to keep it"
+                     : "Recovered as a new project, because the original was saved more recently");
 }
 
 /** Asks what kind of file to write, then where to put it, then writes it.
@@ -8374,6 +8523,17 @@ double MainComponent::loopEndBeats() const
 
 void MainComponent::timerCallback()
 {
+    // Before the early return below: these only touch the document and its
+    // snapshot, never the engine, and an export can run for minutes.
+    if (! recoveryOffered_)
+    {
+        // Asked on the first tick rather than in the constructor, so that the
+        // window is on screen behind the question.
+        recoveryOffered_ = true;
+        offerRecovery(recovery_.findOrphans());
+    }
+    updateRecoverySnapshot();
+
     // A background render owns the engine right now. pump() frees the objects
     // the audio thread has handed back, and doing that against a render in
     // flight is a use-after-free — so nothing here touches the engine until it

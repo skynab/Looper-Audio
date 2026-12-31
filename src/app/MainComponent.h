@@ -39,6 +39,7 @@
 #include "ApplyEffectsDialog.h"
 #include "AudioEditorPane.h"
 #include "MasteringPane.h"
+#include "RecoveryStore.h"
 #include "WorkspaceLayouts.h"
 #include "FretboardPane.h"
 #include "FileBrowserPanel.h"
@@ -102,6 +103,11 @@ public:
         — and every destructive path must ask the same question the same way. */
     void confirmDiscardChanges(std::function<void()> onProceed);
 
+    /** Call once the user has agreed to quit: whatever is still unsaved was
+        discarded on purpose, so nothing is left to recover. Ending any other
+        way keeps the snapshot. */
+    void endRecovery();
+
     // juce::MenuBarModel
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu   getMenuForIndex(int topLevelMenuIndex, const juce::String& menuName) override;
@@ -156,6 +162,7 @@ private:
     bool                   writeProjectTo(const juce::File& file);
     void                   openProject();
     void                   chooseProjectToOpen();
+    void                   showLoadedSong(const model::Song& song);
     void                   updateWindowTitle();
     static bool            isSilentAudioFile(const juce::File& file);
     void                   exportAudioDialog();
@@ -516,6 +523,19 @@ private:
     juce::File         projectFile_;
     unsigned long long savedStateId_ = 0;
     juce::String       windowTitle_;
+
+    // Autosave: a copy of unsaved work for the next launch to offer if this
+    // one never ends properly — see RecoverySnapshot.h.
+    void updateRecoverySnapshot();
+    void writeRecoverySnapshot();
+    void offerRecovery(std::vector<RecoveryStore::Orphan> orphans);
+    void restoreRecovered(const RecoveryStore::Orphan& orphan);
+
+    RecoveryStore    recovery_ { settings_.getFile().getSiblingFile("Recovery") };
+    RecoverySchedule recoverySchedule_;
+    bool             recoveryOffered_       = false;
+    bool             recoveryEnded_         = false;
+    bool             recoveryFailureShown_  = false;
 
     // Where a fader was grabbed, so the whole drag can be committed as one
     // undo step when it is released rather than one step per pixel.

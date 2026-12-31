@@ -59,6 +59,7 @@ This is a living document. As sections mature they should graduate into their ow
 43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
 44. [The amp, in reach](#44-the-amp-in-reach-implemented)
 45. [Strings that bloom](#45-strings-that-bloom-implemented)
+46. [Autosave and crash recovery](#46-autosave-and-crash-recovery-implemented)
 
 ---
 
@@ -3658,3 +3659,30 @@ is loud and soon spent; across it, it hardly moves the bridge, so that half is q
 - **Bloom** on the fretboard is how much of the second there is: 60% on new tracks and the tone buttons, none
   in existing projects (format v52), where nothing extra is run and the sound is exactly what it was.
 - **A palm mute stops both alike**, so chugs stay tight.
+
+## 46. Autosave and crash recovery (implemented)
+
+Hosted plugins run inside the app, so a bad one could end it and take everything since the last save along.
+
+- **Unsaved work is copied to a snapshot** in a `Recovery` folder beside the app's settings, at most every ten
+  seconds and only when something has changed. The user's `.looper` file is never touched.
+- **Finding a snapshot at launch means the last session didn't end properly.** Saving, undoing back to the saved
+  state, New, Open and a normal quit all remove it. `RecoverySchedule` works that out from the document's state
+  instead of being told by each of them, so a new one can't forget to.
+- **The next launch asks:** Restore, Delete or Not Now. Restored work reads as unsaved and still belongs to its
+  original file, unless that file was saved more recently. Then it opens untitled, so Save can't replace newer
+  work with older.
+- **Two copies of the app don't offer each other's work.** Each session holds a system lock on its snapshot, which
+  goes when the process does, however it ends.
+- **Writing is on a background thread**, through a temporary file. A crash during a write leaves the previous
+  snapshot, and one cut short is recognised and refused.
+
+Opening a project now loads its **tempo changes** too: restoring shares that code, and it used to pass on only
+the first tempo.
+
+### Still open
+
+- **A recording in progress is not covered.** Finished takes are: they are files already, in
+  `Looper-Audio Recordings`, and the snapshot points at them.
+- **Hosted plugins' own settings are not covered**, because projects do not save them either: nothing calls
+  `PluginNode::saveState`.
