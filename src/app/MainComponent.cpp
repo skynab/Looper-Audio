@@ -6169,7 +6169,14 @@ void MainComponent::importMidiFileDialog()
             msg += " (bends limited to 2 semitones on " + juce::String(result.tracksWithBendsLimited) + " track(s))";
         if (result.tracksWithControlsDropped > 0)
             msg += " (bend and volume moves left out on " + juce::String(result.tracksWithControlsDropped)
-                 + " piano track(s))";
+                 + " track(s) that can't play them)";
+        if (! result.drumsWithoutSounds.empty())
+        {
+            juce::StringArray names;
+            for (const auto& name : result.drumsWithoutSounds)
+                names.add(name);
+            msg += " (load a sample to hear: " + names.joinIntoString(", ") + ")";
+        }
         showStatus(msg);
     });
 }
@@ -6191,7 +6198,7 @@ void MainComponent::exportMidiFileDialog()
         if (ok)
             showStatus("Exported: " + file.getFileName());
         else
-            showError("MIDI export failed (it needs notes on a synth, guitar, piano or theremin track)");
+            showError("MIDI export failed (no track has any notes)");
     });
 }
 

@@ -3428,14 +3428,14 @@ Project format v45.
 - **The piano and drums ignore bend and volume**, so those lanes are not offered there.
 - **One wheel moves every held guitar string alike.** Bending one note of a held pair against the
   other needs a bend per note, which a pattern cannot hold.
-- **MIDI files leave out drums, session clips, palm mutes and track names**, and import a drum part as
-  a synth.
+- **MIDI files leave out session clips, palm mutes and track names.** Drums carry their notes but not
+  their kit, so a kit's own samples have to be loaded again.
 
 ### MIDI files
 
 Import and export carry bend, volume and the pedal both ways (`MidiFileIO.h`).
 
-- **Export covers synth, guitar, piano and theremin tracks.** It was synth only, so there was no
+- **Export covers synth, guitar, piano, theremin and drum tracks.** It was synth only, so there was no
   pedalling to write. Each track gets a channel of its own, because bend and volume act on a whole
   channel, and pianos and guitars are named as such.
 - **A clip is written as it plays**, its pattern looped for the clip's length. Only the first time
@@ -3445,4 +3445,8 @@ Import and export carry bend, volume and the pedal both ways (`MidiFileIO.h`).
 - **The file's own bend range is honoured**, and anything past two semitones is limited and reported.
 - **Channel volume and expression multiply.** One that never moves sets the track's fader instead of
   drawing a flat line in every clip.
+- **Drums are translated, not copied.** They use channel 10, where each note number is a set drum
+  (`GeneralMidiDrums.h`). The built-in kits agree except for the clap, on a tom's number, so that is
+  moved both ways. On import a drum goes to the nearest Studio pad. One with nothing close, such as a
+  cowbell, gets an empty pad with its name on, and the import message lists it.
 - **The synth has a pedal lane too.** It always followed the pedal, so an imported one must be visible.

@@ -3,6 +3,7 @@
 #include <engine/MidiFileIO.h>
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace looper;
@@ -192,4 +193,70 @@ TEST_CASE("A piano says when it had to leave a control out", "[engine][midifile]
     REQUIRE(pattern.pedals.size() == 2);
     REQUIRE(near(pattern.pedals[1].beat, 3.0, 0.001));
     REQUIRE(pattern.lengthBeats > 3.0);
+}
+
+TEST_CASE("Every built-in pad comes back to itself through the drum map", "[engine][midifile]")
+{
+    const auto kit = engine::GeneralMidiDrums::studioKit();
+    for (const auto& pad : kit.pads)
+    {
+        INFO(pad.label);
+        REQUIRE(engine::GeneralMidiDrums::toPad(engine::GeneralMidiDrums::toFile(pad.noteNumber, kit))
+                == pad.noteNumber);
+    }
+    REQUIRE(engine::GeneralMidiDrums::toFile(45, kit) == 39); // the clap, not a tom
+
+    // A pad of the user's own on 45 is whatever they say it is.
+    model::DrumKit own;
+    own.pads.push_back({ 45, "Low Tom", "tom.wav" });
+    REQUIRE(engine::GeneralMidiDrums::toFile(45, own) == 45);
+}
+
+TEST_CASE("A drum track comes back as drums, with a kit that sounds", "[engine][midifile]")
+{
+    model::Song song;
+    addClip(song, model::TrackType::Instrument, 4.0, 4.0).pattern.notes.push_back({ 0.0, 1.0, 60, 0.8f });
+    auto& clip = addClip(song, model::TrackType::Drum, 4.0, 2.0);
+    clip.pattern.notes = { { 0.0, 0.25, 36, 1.0f }, { 1.0, 0.25, 45, 0.8f }, { 1.5, 0.25, 42, 0.5f } };
+    song.tracks.back().drumKit = engine::GeneralMidiDrums::studioKit();
+
+    engine::MidiImportResult result;
+    const auto               restored = roundTrip(song, &result);
+    REQUIRE(restored.tracks.size() == 2);
+    REQUIRE(restored.tracks[0].type == model::TrackType::Instrument);
+
+    const auto& drums = restored.tracks[1];
+    REQUIRE(drums.type == model::TrackType::Drum);
+    REQUIRE(drums.drumKit == song.tracks[1].drumKit);
+    const auto& notes = drums.clips.at(0).pattern.notes;
+    REQUIRE(notes.size() == 6); // twice round
+    REQUIRE(notes[1].noteNumber == 45);
+    REQUIRE(notes[4].noteNumber == 45);
+    REQUIRE(near(notes[4].startBeats, 3.0, 0.001));
+    REQUIRE(result.drumsWithoutSounds.empty());
+}
+
+TEST_CASE("Another program's drums land on the nearest pads", "[engine][midifile]")
+{
+    engine::MidiImportResult result;
+    const auto song = importTrack({ at(0, M::programChange(10, 0)), at(0, M::noteOn(10, 35, 0.8f)),
+                                    at(0, M::noteOn(10, 49, 0.4f)), at(0, M::noteOn(10, 57, 0.9f)),
+                                    at(1, M::noteOn(10, 45, 0.8f)), at(1, M::noteOn(10, 56, 0.8f)),
+                                    at(2, M::noteOn(10, 56, 0.8f)) }, result);
+    REQUIRE(song.tracks.size() == 1);
+    const auto& track = song.tracks[0];
+    REQUIRE(track.type == model::TrackType::Drum); // not a piano, for all it says program 0
+    const auto& notes = track.clips.at(0).pattern.notes;
+
+    REQUIRE(notes.size() == 5); // the two crashes struck together are one, the louder
+    REQUIRE(notes[0].noteNumber == 36);
+    REQUIRE(notes[1].noteNumber == 49);
+    REQUIRE(near(notes[1].velocity, 0.9, 0.01));
+    REQUIRE(notes[2].noteNumber == 47); // a tom, not the clap that shares its number
+
+    // The cowbell has no pad in the kit, so it gets a named, empty one.
+    REQUIRE(result.drumsWithoutSounds == std::vector<std::string> { "Cowbell" });
+    REQUIRE(track.drumKit.pads.back().noteNumber == 56);
+    REQUIRE(track.drumKit.pads.back().label == "Cowbell");
+    REQUIRE(track.drumKit.pads.back().sound.empty());
 }

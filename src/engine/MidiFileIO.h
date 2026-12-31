@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include <juce_core/juce_core.h>
 
 #include "engine/ControlCurve.h"
+#include "engine/GeneralMidiDrums.h"
 #include "engine/MidiCapture.h"
 #include "engine/Pattern.h"
 #include "engine/PatternPlayback.h"
@@ -37,15 +39,22 @@ struct MidiImportResult
     int  extraTempoEventsIgnored    = 0;
     int  tracksWithBendsLimited     = 0; // bent further than a pattern can hold
     int  tracksWithControlsDropped  = 0; // moved a control their instrument ignores
+
+    /** Drums the kit has nothing like: each has an empty pad, by this name. */
+    std::vector<std::string> drumsWithoutSounds;
 };
 
 /** What MIDI files say about instruments, and which of ours follow what. */
 struct MidiFileRules
 {
+    /** Drums, in every MIDI file. */
+    static constexpr int kDrumChannel = 10;
+
     static bool isExported(model::TrackType type) noexcept
     {
         return type == model::TrackType::Instrument || type == model::TrackType::Guitar
-            || type == model::TrackType::Piano || type == model::TrackType::Theremin;
+            || type == model::TrackType::Piano || type == model::TrackType::Theremin
+            || type == model::TrackType::Drum;
     }
 
     static bool followsCurves(model::TrackType type) noexcept
@@ -115,13 +124,26 @@ public:
 
     bool hasNotes() const noexcept { return ! notes_.empty(); }
 
-    /** Adds what was read to @p song as a track of its own. */
-    void addTo(model::Song& song, MidiImportResult& result)
+    /** Adds what was read, from channel @p channel, to @p song as a track of its
+        own. */
+    void addTo(model::Song& song, MidiImportResult& result, int channel)
     {
-        const auto type = MidiFileRules::typeFor(program_);
+        // On the drum channel a program chooses a kit, not an instrument.
+        const auto type = channel == MidiFileRules::kDrumChannel ? model::TrackType::Drum
+                                                                 : MidiFileRules::typeFor(program_);
 
         Pattern pattern;
         pattern.notes = std::move(notes_);
+
+        model::DrumKit kit;
+        if (type == model::TrackType::Drum)
+        {
+            kit = GeneralMidiDrums::studioKit();
+            for (auto& name : GeneralMidiDrums::placeOnKit(pattern.notes, kit))
+                if (std::find(result.drumsWithoutSounds.begin(), result.drumsWithoutSounds.end(), name)
+                    == result.drumsWithoutSounds.end())
+                    result.drumsWithoutSounds.push_back(std::move(name));
+        }
 
         // Long enough to let the pedal up where the file does, if that is after
         // the last note: until then the notes are still sounding.
@@ -166,6 +188,8 @@ public:
 
         const auto name  = "MIDI " + juce::String(result.tracksImported + 1);
         auto&      track = model::addTrack(song, type, name.toStdString());
+        if (type == model::TrackType::Drum)
+            track.drumKit = std::move(kit);
         if (fixed < 1.0f)
             track.gainDb = std::max(-60.0f, 40.0f * std::log10(std::max(fixed, 1.0e-3f))); // MIDI's curve
 
@@ -312,8 +336,8 @@ private:
 };
 
 /** Imports @p file, appending one new track for each channel of each MIDI track
-    that has notes: a piano or guitar track where the file names one, a synth
-    otherwise. Pitch bend, volume and the sustain pedal come with it. Each
+    that has notes: a drum track for the drum channel, a piano or guitar track
+    where the file names one, a synth otherwise. Pitch bend, volume and the sustain pedal come with it. Each
     imported track gets one clip spanning its whole content, starting at beat
     0 — the same "single clip, unbounded window" convention already used
     elsewhere, not multi-clip splitting a single imported track doesn't need.
@@ -397,9 +421,9 @@ inline MidiImportResult importMidiFile(const juce::File& file, model::Song& song
             channel.addNote(beat, endBeat, msg.getNoteNumber(), msg.getFloatVelocity());
         }
 
-        for (auto& channel : channels)
-            if (channel.hasNotes())
-                channel.addTo(song, result);
+        for (int c = 0; c < (int) channels.size(); ++c)
+            if (channels[(size_t) c].hasNotes())
+                channels[(size_t) c].addTo(song, result, c + 1);
     }
 
     result.ok = result.tracksImported > 0;
@@ -414,8 +438,9 @@ inline MidiImportResult importMidiFile(const juce::File& file, model::Song& song
     order PatternPlayback sends them in and matters for the same reasons.
 */
 inline void appendClipAsMidi(std::vector<juce::MidiMessage>& out, const model::Clip& clip,
-                             model::TrackType type, int channel)
+                             const model::Track& track, int channel)
 {
+    const auto   type    = track.type;
     const auto&  pattern = clip.pattern;
     const double loop    = std::max(1.0 / 16.0, pattern.lengthBeats);
     const double clipEnd = clip.startBeats + clip.lengthBeats;
@@ -486,7 +511,9 @@ inline void appendClipAsMidi(std::vector<juce::MidiMessage>& out, const model::C
         {
             if (note.startBeats >= span)
                 break;
-            const int  number   = juce::jlimit(0, 127, note.noteNumber);
+            const int  number   = juce::jlimit(0, 127, type == model::TrackType::Drum
+                                                           ? GeneralMidiDrums::toFile(note.noteNumber, track.drumKit)
+                                                           : note.noteNumber);
             const auto velocity = (juce::uint8) juce::jlimit(1, 127, (int) std::lround(note.velocity * 127.0));
             add(juce::MidiMessage::noteOn(channel, number, velocity), start + note.startBeats);
             add(juce::MidiMessage::noteOff(channel, number), start + std::min(span, note.startBeats + note.lengthBeats));
@@ -512,10 +539,11 @@ inline void appendClipAsMidi(std::vector<juce::MidiMessage>& out, const model::C
     if (pedalDown) add(pedalMessage(false), clipEnd);
 }
 
-/** Exports every synth, guitar, piano and theremin track's clips to @p file as
-    a Type-1 Standard MIDI File: one MidiMessageSequence per track, each on a
-    channel of its own so that one track's bends don't reach another, with the
-    whole arrangement laid out as it plays. Drum and audio tracks are skipped.
+/** Exports every synth, guitar, piano, theremin and drum track's clips to @p file
+    as a Type-1 Standard MIDI File: one MidiMessageSequence per track, each on a
+    channel of its own so that one track's bends don't reach another (drums all
+    share theirs, and have none), with the whole arrangement laid out as it
+    plays. Audio tracks are skipped.
     Plus one tempo meta-event from song.bpm. Returns false if there was nothing
     to write or the file couldn't be opened. */
 inline bool exportMidiFile(const juce::File& file, const model::Song& song)
@@ -531,16 +559,19 @@ inline bool exportMidiFile(const juce::File& file, const model::Song& song)
     tempoTrack.addEvent(juce::MidiMessage::tempoMetaEvent(microsecondsPerQuarterNote));
     midiFile.addTrack(tempoTrack);
 
-    int exportedTracks = 0;
+    int exportedTracks = 0, melodicTracks = 0;
     for (const auto& track : song.tracks)
     {
         if (! MidiFileRules::isExported(track.type))
             continue;
 
-        // Sixteen channels, less the tenth, which is drums everywhere.
-        int channel = 1 + exportedTracks % 15;
-        if (channel >= 10)
+        // Sixteen channels, less the drums'.
+        const bool isDrums = track.type == model::TrackType::Drum;
+        int        channel = 1 + melodicTracks % 15;
+        if (channel >= MidiFileRules::kDrumChannel)
             ++channel;
+        if (isDrums)
+            channel = MidiFileRules::kDrumChannel;
 
         std::vector<const model::Clip*> clips;
         for (const auto& clip : track.clips)
@@ -551,7 +582,7 @@ inline bool exportMidiFile(const juce::File& file, const model::Song& song)
 
         std::vector<juce::MidiMessage> messages;
         for (const auto* clip : clips)
-            appendClipAsMidi(messages, *clip, track.type, channel);
+            appendClipAsMidi(messages, *clip, track, channel);
 
         if (std::none_of(messages.begin(), messages.end(),
                          [](const juce::MidiMessage& m) { return m.isNoteOn(); }))
@@ -582,6 +613,7 @@ inline bool exportMidiFile(const juce::File& file, const model::Song& song)
         seq.updateMatchedPairs();
         midiFile.addTrack(seq);
         ++exportedTracks;
+        melodicTracks += isDrums ? 0 : 1;
     }
 
     if (exportedTracks == 0)
