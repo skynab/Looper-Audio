@@ -226,6 +226,28 @@ public:
         fileGrid_.setBounds(area);
     }
 
+    /** Asks before deleting @p file for good. Public so that a test can press
+        both buttons. */
+    void confirmAndDelete(const juce::File& file)
+    {
+        const auto opts = juce::MessageBoxOptions()
+                              .withIconType(juce::MessageBoxIconType::WarningIcon)
+                              .withTitle(file.isDirectory() ? "Delete Folder" : "Delete File")
+                              .withMessage("Permanently delete \"" + file.getFileName()
+                                          + "\"? This cannot be undone.")
+                              .withButton("Delete")
+                              .withButton("Cancel");
+
+        juce::AlertWindow::showAsync(opts, [this, file](int result)
+        {
+            if (result == 1) // "Delete": JUCE numbers two buttons 1, 0, and Escape is 0 too
+            {
+                file.deleteRecursively();
+                refreshCurrentView();
+            }
+        });
+    }
+
 private:
     void promptAddBookmark()
     {
@@ -339,26 +361,6 @@ private:
             textPromptDialog_.reset();
             refreshCurrentView();
         }), false);
-    }
-
-    void confirmAndDelete(const juce::File& file)
-    {
-        const auto opts = juce::MessageBoxOptions()
-                              .withIconType(juce::MessageBoxIconType::WarningIcon)
-                              .withTitle(file.isDirectory() ? "Delete Folder" : "Delete File")
-                              .withMessage("Permanently delete \"" + file.getFileName()
-                                          + "\"? This cannot be undone.")
-                              .withButton("Delete")
-                              .withButton("Cancel");
-
-        juce::AlertWindow::showAsync(opts, [this, file](int result)
-        {
-            if (result == 0) // "Delete", the first button added
-            {
-                file.deleteRecursively();
-                refreshCurrentView();
-            }
-        });
     }
 
     // juce::FileBrowserListener

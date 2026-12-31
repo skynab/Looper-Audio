@@ -94,6 +94,7 @@ catch_discover_tests(looper_tests)
 if (LOOPER_BUILD_APP)
   add_executable(looper_gui_tests
     gui/FretboardPaneTests.cpp
+    gui/FileBrowserPanelTests.cpp
     gui/ArrangementViewTests.cpp
     gui/ArticulationTests.cpp
     gui/MidiFileTests.cpp
