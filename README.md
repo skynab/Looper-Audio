@@ -381,6 +381,9 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **No more clicks from the controls — [§41](docs/PLAN.md).** Switching effects on and off, adding and
+> removing them, muting, soloing, and moving any fader or effect slider are all smooth while playing.
+>
 > **Delays can keep time — [§40](docs/PLAN.md).** A track's delay can follow the song's tempo, bounce from
 > side to side, and wear its repeats down like tape. Moving any delay's time no longer clicks, and every
 > slider in the effects panel now says what it is.

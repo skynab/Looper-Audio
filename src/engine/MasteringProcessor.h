@@ -9,6 +9,7 @@
 #include "engine/Exciter.h"
 #include "engine/Maximizer.h"
 #include "engine/ReverbEffect.h"
+#include "engine/SwitchFade.h"
 #include "engine/ShelfPeakFilter.h"
 #include "engine/StereoWidener.h"
 
@@ -66,7 +67,8 @@ public:
 
         exciter_.prepare(sampleRate_);
         reverb_.prepare(sampleRate_, blockSize);
-        reverb_.setEnabled(true); // gated by reverbAmount, like the send bus
+        fade_.prepare(sampleRate_, blockSize);
+        outputGain_.prepare(sampleRate_);
         maximizer_.prepare(sampleRate_, 2);
     }
 
@@ -111,7 +113,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
         {
             reduction_.store(0.0f, std::memory_order_relaxed);
             return;
@@ -175,12 +177,11 @@ public:
         // Reverb is a whole-buffer effect and already knows how to mix wet
         // against dry, so it's reused rather than reimplemented.
         const float reverbAmount = reverbAmount_.load(std::memory_order_relaxed);
+        reverb_.setEnabled(reverbAmount > 0.0f);
         if (reverbAmount > 0.0f)
-        {
             reverb_.setMix(reverbAmount);
-            reverb_.setRoomSize(reverbRoom_.load(std::memory_order_relaxed));
-            reverb_.process(buffer);
-        }
+        reverb_.setRoomSize(reverbRoom_.load(std::memory_order_relaxed));
+        reverb_.process(buffer);
 
         // Limiter last: nothing after it may add level, or the ceiling it
         // just guaranteed stops being a guarantee.
@@ -198,12 +199,18 @@ public:
 
         reduction_.store(maximizer_.currentReductionDb(), std::memory_order_relaxed);
 
-        const float outputGain = std::pow(10.0f, outputGainDb_.load(std::memory_order_relaxed) / 20.0f);
-        if (outputGain != 1.0f)
-            buffer.applyGain(0, numSamples, outputGain);
+        outputGain_.set(std::pow(10.0f, outputGainDb_.load(std::memory_order_relaxed) / 20.0f));
+        for (int n = 0; n < numSamples; ++n)
+            if (const float gain = outputGain_.next(); gain != 1.0f)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    buffer.getWritePointer(ch)[n] *= gain;
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
+    Glide      outputGain_;
     static constexpr int kBands = 3;
 
     double sampleRate_ = 48000.0;

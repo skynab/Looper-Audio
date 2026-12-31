@@ -1241,17 +1241,41 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
         trackOutputs_[(size_t) i] = tracks_[(size_t) i].blockOutput();
     }
 
-    if (sendBusEnabled_.load(std::memory_order_relaxed))
+    // Switching the bus off, or to its other effect, fades the return out first;
+    // the effect left behind forgets its tail, so it can't come back later.
+    const bool  sendOn     = sendBusEnabled_.load(std::memory_order_relaxed);
+    const int   sendWanted = sendBusEffectType_.load(std::memory_order_relaxed); // 1 = delay, 0 = reverb
+    const float sendLevel  = sendReturnGain_.load(std::memory_order_relaxed);
+    if (sendBusPlaying_ < 0)
+        sendBusPlaying_ = sendWanted;
+
+    sendReturnNow_.set(sendOn && sendWanted == sendBusPlaying_ ? sendLevel : 0.0f);
+    if (sendOn || sendReturnNow_.moving())
     {
-        if (sendBusEffectType_.load(std::memory_order_relaxed) == 1) // 1 = delay, 0 = reverb
+        if (sendBusPlaying_ == 1)
             sendBusDelay_.process(sendBus_);
         else
             sendBusReverb_.process(sendBus_);
 
-        const float returnGain = sendReturnGain_.load(std::memory_order_relaxed);
-        const int   channels   = juce::jmin(output.getNumChannels(), sendBus_.getNumChannels());
-        for (int ch = 0; ch < channels; ++ch)
-            output.addFrom(ch, 0, sendBus_, ch, 0, numSamples, returnGain);
+        const int channels = juce::jmin(output.getNumChannels(), sendBus_.getNumChannels(), 2);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float gain = sendReturnNow_.next();
+            for (int ch = 0; ch < channels; ++ch)
+                output.addSample(ch, i, sendBus_.getSample(ch, i) * gain);
+        }
+
+        if (! sendReturnNow_.moving() && (! sendOn || sendWanted != sendBusPlaying_))
+        {
+            sendBusDelay_.reset();
+            sendBusReverb_.reset();
+            sendBusPlaying_ = sendWanted;
+        }
+    }
+    else
+    {
+        sendReturnNow_.next(); // it has been off, so coming on is a change
+        sendBusPlaying_ = sendWanted;
     }
 
     if (applyMasterBus)
@@ -1420,6 +1444,8 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
     master_.prepare(sampleRate, blockSize);
 
     sendBus_.setSize(2, blockSize);
+    sendReturnNow_.prepare(sampleRate);
+    sendBusPlaying_ = -1;
 
     // Prepared here, never on the audio thread, and cleared once: nothing ever
     // writes to it, so it stays silent for the engine's lifetime.

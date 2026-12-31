@@ -52,12 +52,13 @@ public:
         // it has; process() below copes with a mismatch rather than assuming.
         instance_->setPlayConfigDetails(2, 2, sampleRate, blockSize);
         instance_->prepareToPlay(sampleRate, blockSize);
+        fade_.prepare(sampleRate, blockSize);
         prepared_ = true;
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (instance_ == nullptr || ! prepared_ || bypassed_)
+        if (instance_ == nullptr || ! prepared_ || ! fade_.begin(! bypassed_, buffer))
             return;
 
         midi_.clear();
@@ -79,10 +80,12 @@ public:
 
             for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
                 buffer.copyFrom(ch, 0, scratch_, ch, 0, buffer.getNumSamples());
+            fade_.end(buffer);
             return;
         }
 
         instance_->processBlock(buffer, midi_);
+        fade_.end(buffer);
     }
 
     void setEnabled(bool enabled) override { bypassed_ = ! enabled; }
@@ -118,6 +121,7 @@ public:
     juce::AudioPluginInstance* instance() const noexcept { return instance_.get(); }
 
 private:
+    SwitchFade                                 fade_;
     std::unique_ptr<juce::AudioPluginInstance> instance_;
     juce::MidiBuffer                           midi_;
     juce::AudioBuffer<float>                   scratch_;

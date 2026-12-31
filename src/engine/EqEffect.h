@@ -6,6 +6,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/ShelfPeakFilter.h"
+#include "engine/SwitchFade.h"
 #include "model/Effects.h"
 
 namespace looper::engine
@@ -21,8 +22,9 @@ namespace looper::engine
 class EqEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         for (auto* band : { &bassLeft_, &bassRight_ })
         {
             band->setShape(ShelfPeakFilter::Shape::LowShelf);
@@ -51,7 +53,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         const float bassDb   = bassDb_.load(std::memory_order_relaxed);
@@ -83,9 +85,13 @@ public:
                 buffer.setSample(1, i, s);
             }
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
+
     ShelfPeakFilter bassLeft_, bassRight_;
     ShelfPeakFilter midLeft_, midRight_;
     ShelfPeakFilter trebleLeft_, trebleRight_;

@@ -54,6 +54,7 @@ This is a living document. As sections mature they should graduate into their ow
 38. [A richer synth](#38-a-richer-synth-implemented)
 39. [Room and hall reverbs](#39-room-and-hall-reverbs-implemented)
 40. [A better delay](#40-a-better-delay-implemented)
+41. [No clicks from the controls](#41-no-clicks-from-the-controls-implemented)
 
 ---
 
@@ -3559,3 +3560,29 @@ all do now.
 ### Still open
 
 - **The master and send-bus delays have only the click fix**, not the new controls.
+
+## 41. No clicks from the controls (implemented)
+
+Anything that jumps while sound is passing through it puts a step in the sound, and a step is a click. Every
+effect was measured being switched and moved while a steady tone played, against the sharpest corner in the
+tone itself:
+
+| Moved | Before |
+|---|---|
+| Switching any effect on or off, or changing a filter's mode | 1,600 to 10,000 times sharper |
+| Compressor make-up, drive amount and level | 220 to 1,400 |
+| Chorus, wobble and reverb mix; chorus and tremolo depth | 130 to 400 |
+| Cutoff, resonance, EQ gain, reverb size | 3 to 4: fine as they were |
+
+- **`Glide`** takes a control to its new value over 10ms, whatever the block size. **`SwitchFade`** crosses
+  between the plain sound and an effect's. Both are exact, and do nothing, while a setting is steady.
+- **An effect switched off forgets its tail.** A delay or reverb used to keep it, and play it when switched
+  back on, however much later.
+- **Adding, removing or moving an effect** crosses from the old chain to the new over a block.
+- **Volume, pan, send, mute and solo** move from where they were over a block; they stepped, or cut. A muted
+  track that has been heard goes on playing silently underneath, as in other DAWs, so unmuting comes in at
+  the right place. It used to freeze: a note whose end was missed came back and hung. The cost is that
+  muting no longer saves processing, except on a track muted since playback was set up.
+- **The send bus** fades when switched off or between reverb and delay.
+
+`tests/gui/ClickTests.cpp` keeps all of this true.

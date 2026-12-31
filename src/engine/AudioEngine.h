@@ -23,6 +23,7 @@
 #include "engine/TimeStretch.h"
 #include "engine/ClipSlot.h"
 #include "engine/DelayEffect.h"
+#include "engine/Glide.h"
 #include "engine/EqEffect.h"
 #include "engine/FilterEffect.h"
 #include "engine/ReverbEffect.h"
@@ -688,6 +689,9 @@ private:
     juce::AudioBuffer<float> sendBus_;
     ReverbEffect             sendBusReverb_;
     DelayEffect              sendBusDelay_;
+    // Audio thread: the return's level on its way, and which effect is heard.
+    Glide                    sendReturnNow_;
+    int                      sendBusPlaying_ = -1; // -1 before the first block
     std::atomic<bool>        sendBusEnabled_    { false };
     std::atomic<int>         sendBusEffectType_ { 0 };
     std::atomic<float>       sendReturnGain_    { 0.0f };

@@ -159,6 +159,9 @@ struct InstrumentTrack
         audioPlayer.prepare(sampleRate, blockSize);
         trackMidi.ensureSize(2048);
         scratch.setSize(2, juce::jmax(1, blockSize));
+        leavingScratch_.setSize(2, juce::jmax(1, blockSize));
+        settled_ = false;
+        wasHeard_ = false;
     }
 
 private:
@@ -211,6 +214,19 @@ private:
             trackMidi.addEvent(PerformanceControls::volumeMessage(missedVolumeValue_), 0);
         missedBend_ = missedVolume_ = false; // set again below if still muted
     }
+
+    // Audio thread: where this track's level had got to at the end of the last
+    // block, so that a fader, a mute or a solo moves from there.
+    void rememberLevels() noexcept
+    {
+        lastGainDb_ = gainDb.load(std::memory_order_relaxed);
+        lastPan_    = pan.load(std::memory_order_relaxed);
+        lastSend_   = sendLevel.load(std::memory_order_relaxed);
+    }
+    float lastAudible_ = 0.0f, lastGainDb_ = 0.0f, lastPan_ = 0.0f, lastSend_ = 0.0f;
+    bool  settled_  = false; // a block has been rendered since prepare()
+    bool  wasHeard_ = false; // and at least one of them was audible
+    juce::AudioBuffer<float> leavingScratch_;
 
     void rememberMissedControls()
     {
@@ -323,13 +339,23 @@ public:
         const bool audible = ! muted.load(std::memory_order_relaxed)
                            && (bus || ! anySoloActive || solo.load(std::memory_order_relaxed));
 
-        if (! audible)
+        // Once a track has been heard, muting it only turns it down: it goes on
+        // playing underneath, so it fades rather than stopping dead, and comes
+        // back in the right place with no old note stuck or left ringing. One
+        // that was muted from the start costs nothing, which is what keeps a
+        // render of one soloed stem from rendering every other track too.
+        if (! audible && ! wasHeard_)
         {
+            settled_      = true;
+            lastAudible_  = 0.0f;
+            rememberLevels();
             rememberMissedControls();
             channelPeak_[0].store(0.0f, std::memory_order_relaxed);
             channelPeak_[1].store(0.0f, std::memory_order_relaxed);
             return;
         }
+
+        wasHeard_ = true;
 
         const int numSamples = context.numSamples;
 
@@ -356,11 +382,32 @@ public:
         // send is taken — so lowering the fader doesn't change the effect, and
         // the send carries the processed sound.
         EffectChain* incomingChain = nullptr;
+        EffectChain* leavingChain  = nullptr;
+        bool         chainChanged  = false;
         while (effectChainInbox_.pop(incomingChain))
         {
-            if (effectChain_ != nullptr)
+            if (! chainChanged)
+                leavingChain = effectChain_;
+            else if (effectChain_ != nullptr)
                 effectChainReclaim_.push(effectChain_);
             effectChain_ = incomingChain;
+            chainChanged = true;
+        }
+
+        // Adding, removing or moving an effect replaces the whole chain. The old
+        // one plays this block too, and the sound crosses from it to the new.
+        const bool crossChains = chainChanged && settled_ && numSamples <= leavingScratch_.getNumSamples();
+        if (crossChains)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                leavingScratch_.copyFrom(ch, 0, scratch, ch, 0, numSamples);
+            if (leavingChain != nullptr)
+            {
+                juce::AudioBuffer<float> view(leavingScratch_.getArrayOfWritePointers(), 2, numSamples);
+                leavingChain->setBpm(context.transport.bpm);
+                leavingChain->setSidechainInput(sidechainInput);
+                leavingChain->process(view);
+            }
         }
 
         if (effectChain_ != nullptr)
@@ -374,6 +421,36 @@ public:
             effectChain_->process(scratch);
         }
 
+        if (crossChains)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                scratch.applyGainRamp(ch, 0, numSamples, 0.0f, 1.0f);
+                scratch.addFromWithRamp(ch, 0, leavingScratch_.getReadPointer(ch), numSamples, 1.0f, 0.0f);
+            }
+        if (leavingChain != nullptr)
+            effectChainReclaim_.push(leavingChain);
+
+        // Where the level sets out from this block: wherever it had got to.
+        // Nothing before the first block counts as a change.
+        if (! settled_)
+        {
+            settled_     = true;
+            lastAudible_ = audible ? 1.0f : 0.0f;
+            rememberLevels();
+        }
+        const float audibleStart = lastAudible_, audibleEnd = audible ? 1.0f : 0.0f;
+        const float fromGainDb = lastGainDb_, fromPan = lastPan_, fromSend = lastSend_;
+        lastAudible_ = audibleEnd;
+        rememberLevels();
+
+        if (audibleStart <= 0.0f && audibleEnd <= 0.0f)
+        {
+            channelPeak_[0].store(0.0f, std::memory_order_relaxed);
+            channelPeak_[1].store(0.0f, std::memory_order_relaxed);
+            hasBlockOutput_ = false;
+            return;
+        }
+
         // Readable by other tracks as a sidechain source from here on: the
         // track's own sound, after its inserts but before its fader — the same
         // point the send is taken from, and for the same reason. Pulling a
@@ -381,9 +458,7 @@ public:
         // something else.
         hasBlockOutput_ = true;
 
-        const float staticGainDb = gainDb.load(std::memory_order_relaxed);
-        const float staticPan    = pan.load(std::memory_order_relaxed);
-        const float staticSend   = sendLevel.load(std::memory_order_relaxed);
+        const float staticGainDb = lastGainDb_, staticPan = lastPan_, staticSend = lastSend_;
 
         // Automation is evaluated at both ends of the block and ramped across
         // it, rather than held at one value per block. Within a straight
@@ -394,12 +469,12 @@ public:
         const double beatAtStart = context.transport.ppqPosition;
         const double beatAtEnd   = beatAtStart + beatsPerBlock(context);
 
-        const float gainStart = decibelsAt(automationGain(), beatAtStart, staticGainDb);
-        const float gainEnd   = decibelsAt(automationGain(), beatAtEnd, staticGainDb);
-        const float panStart  = automationPan() != nullptr ? automationPan()->valueAt(beatAtStart, staticPan) : staticPan;
+        const float gainStart = decibelsAt(automationGain(), beatAtStart, fromGainDb) * audibleStart;
+        const float gainEnd   = decibelsAt(automationGain(), beatAtEnd, staticGainDb) * audibleEnd;
+        const float panStart  = automationPan() != nullptr ? automationPan()->valueAt(beatAtStart, fromPan) : fromPan;
         const float panEnd    = automationPan() != nullptr ? automationPan()->valueAt(beatAtEnd, staticPan) : staticPan;
-        const float sendStart = automationSend() != nullptr ? automationSend()->valueAt(beatAtStart, staticSend) : staticSend;
-        const float sendEnd   = automationSend() != nullptr ? automationSend()->valueAt(beatAtEnd, staticSend) : staticSend;
+        const float sendStart = audibleStart * (automationSend() != nullptr ? automationSend()->valueAt(beatAtStart, fromSend) : fromSend);
+        const float sendEnd   = audibleEnd * (automationSend() != nullptr ? automationSend()->valueAt(beatAtEnd, staticSend) : staticSend);
 
         const int channels = juce::jmin(mix.getNumChannels(), scratch.getNumChannels());
 

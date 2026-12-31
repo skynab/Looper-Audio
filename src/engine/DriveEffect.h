@@ -5,6 +5,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include "engine/SwitchFade.h"
 #include "engine/Oversampler.h"
 #include "engine/Waveshaper.h"
 
@@ -65,8 +66,11 @@ public:
         engine::CabinetSim::setUseImpulseResponse. */
     void setCabinetIr(bool use) { cabinetIr_.store(use, std::memory_order_relaxed); }
 
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
+        for (auto* glide : { &driveNow_, &toneNow_, &makeUpNow_ })
+            glide->prepare(sampleRate);
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
 
         for (auto& channel : channels_)
@@ -118,7 +122,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         const float drive   = juce::jlimit(0.1f, 100.0f, drive_.load(std::memory_order_relaxed));
@@ -134,6 +138,11 @@ public:
         // as the drive rises. Not exact loudness matching — just enough that
         // sweeping the knob auditions the *tone* rather than the level.
         const float makeUp = level / std::sqrt(juce::jmax(1.0f, drive));
+
+        driveNow_.set(drive);
+        toneNow_.set(tone);
+        makeUpNow_.set(makeUp);
+        const auto driveFrom = driveNow_, toneFrom = toneNow_, makeUpFrom = makeUpNow_;
 
         const int numChannels = juce::jmin(buffer.getNumChannels(), (int) kMaxChannels);
 
@@ -162,7 +171,11 @@ public:
             // nothing. Reshaping the wave between stages is what gives the
             // next one something to work on, and it is where the character
             // actually comes from.
-            const float perStageDrive = drive;
+            driveNow_  = driveFrom; // each channel makes the same journey
+            toneNow_   = toneFrom;
+            makeUpNow_ = makeUpFrom;
+            const float perStageDrive = driveNow_.value();
+            const bool  driveMoving   = driveNow_.moving();
 
             for (int stage = 0; stage < stages; ++stage)
             {
@@ -175,6 +188,11 @@ public:
             for (int n = 0; n < buffer.getNumSamples(); ++n)
             {
                 float x = samples[n];
+
+                const float driveHere = driveNow_.next();
+                if (driveMoving)
+                    for (int stage = 0; stage < stages; ++stage)
+                        state.shapers[(size_t) stage].setDrive(driveHere);
 
                 // Pre-emphasis, as a genuine **bandpass**. The bass cut below
                 // is what keeps a low string from dominating the clipper and
@@ -241,14 +259,19 @@ public:
                 // and brighter around a fixed corner.
                 state.tiltState += tiltCoeff_ * (x - state.tiltState);
                 const float high = x - state.tiltState;
-                x = state.tiltState + high * (0.25f + 1.75f * tone);
+                x = state.tiltState + high * (0.25f + 1.75f * toneNow_.next());
 
-                samples[n] = x * makeUp;
+                samples[n] = x * makeUpNow_.next();
             }
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
+    Glide      driveNow_, toneNow_, makeUpNow_;
+
     static constexpr size_t kMaxChannels = 2;
 
 public:

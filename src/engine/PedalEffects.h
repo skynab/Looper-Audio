@@ -6,6 +6,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/PedalDsp.h"
+#include "engine/SwitchFade.h"
 
 namespace looper::engine
 {
@@ -24,9 +25,11 @@ namespace looper::engine
 class CompressorEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         compressor_.prepare(sampleRate);
+        makeUpNow_.prepare(sampleRate);
     }
 
     void setEnabled(bool enabled)     { enabled_.store(enabled, std::memory_order_relaxed); }
@@ -54,7 +57,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         compressor_.setThresholdDb(thresholdDb_.load(std::memory_order_relaxed));
@@ -62,8 +65,8 @@ public:
         compressor_.setAttackMs(attackMs_.load(std::memory_order_relaxed));
         compressor_.setReleaseMs(releaseMs_.load(std::memory_order_relaxed));
 
-        const float makeUp = juce::Decibels::decibelsToGain(
-            juce::jlimit(-12.0f, 24.0f, makeUpDb_.load(std::memory_order_relaxed)));
+        makeUpNow_.set(juce::Decibels::decibelsToGain(
+            juce::jlimit(-12.0f, 24.0f, makeUpDb_.load(std::memory_order_relaxed))));
 
         const int numChannels = buffer.getNumChannels();
         const int numSamples  = buffer.getNumSamples();
@@ -95,14 +98,18 @@ public:
                     peak = juce::jmax(peak, std::abs(buffer.getSample(channel, n)));
             }
 
-            const float gain = compressor_.gainFor(peak) * makeUp;
+            const float gain = compressor_.gainFor(peak) * makeUpNow_.next();
 
             for (int channel = 0; channel < numChannels; ++channel)
                 buffer.setSample(channel, n, buffer.getSample(channel, n) * gain);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
+    Glide      makeUpNow_;
     Compressor compressor_;
 
     // Borrowed for one block, set from the same thread that calls process().
@@ -125,7 +132,7 @@ private:
 class GateEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/) { gate_.prepare(sampleRate); }
+    void prepare(double sampleRate, int blockSize) { fade_.prepare(sampleRate, blockSize); gate_.prepare(sampleRate); }
 
     void setEnabled(bool enabled)     { enabled_.store(enabled, std::memory_order_relaxed); }
     void setThresholdDb(float db)     { thresholdDb_.store(db, std::memory_order_relaxed); }
@@ -136,7 +143,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         gate_.setThresholdDb(thresholdDb_.load(std::memory_order_relaxed));
@@ -159,9 +166,12 @@ public:
             for (int channel = 0; channel < numChannels; ++channel)
                 buffer.setSample(channel, n, buffer.getSample(channel, n) * gain);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
     Gate gate_;
 
     std::atomic<bool>  enabled_     { false };
@@ -177,7 +187,7 @@ private:
 class TremoloEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/) { tremolo_.prepare(sampleRate); }
+    void prepare(double sampleRate, int blockSize) { fade_.prepare(sampleRate, blockSize); tremolo_.prepare(sampleRate); }
 
     void setEnabled(bool enabled) { enabled_.store(enabled, std::memory_order_relaxed); }
     void setRateHz(float hz)      { rateHz_.store(hz, std::memory_order_relaxed); }
@@ -185,7 +195,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         tremolo_.setRateHz(rateHz_.load(std::memory_order_relaxed));
@@ -199,9 +209,12 @@ public:
             for (int channel = 0; channel < numChannels; ++channel)
                 buffer.setSample(channel, n, buffer.getSample(channel, n) * gain);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
     Tremolo tremolo_;
 
     std::atomic<bool>  enabled_ { false };
@@ -215,8 +228,9 @@ private:
 class ChorusEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         for (auto& channel : channels_)
             channel.prepare(sampleRate);
 
@@ -226,6 +240,9 @@ public:
         if (channels_.size() > 1)
             for (int n = 0; n < kStereoOffsetSamples; ++n)
                 channels_[1].processSample(0.0f);
+
+        // That ran on default settings; the real ones aren't a change from them.
+        channels_[1].settle();
     }
 
     void setEnabled(bool enabled) { enabled_.store(enabled, std::memory_order_relaxed); }
@@ -235,8 +252,13 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
+        {
+            if (fade_.justStopped())
+                for (auto& channel : channels_)
+                    channel.forget();
             return;
+        }
 
         const float rate  = rateHz_.load(std::memory_order_relaxed);
         const float depth = depth_.load(std::memory_order_relaxed);
@@ -255,9 +277,12 @@ public:
             for (int n = 0; n < buffer.getNumSamples(); ++n)
                 samples[n] = chorus.processSample(samples[n]);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
     // A quarter of a second at 48kHz — enough that the two channels' LFOs are
     // audibly apart whatever the rate.
     static constexpr int kStereoOffsetSamples = 12000;
@@ -289,8 +314,9 @@ private:
 class WobbleEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         for (auto& channel : channels_)
             channel.prepare(sampleRate);
     }
@@ -305,7 +331,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         const float  rateBeats    = rateBeats_.load(std::memory_order_relaxed);
@@ -330,9 +356,12 @@ public:
             for (int n = 0; n < buffer.getNumSamples(); ++n)
                 samples[n] = wobble.processSample(samples[n], bpm);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
     std::array<Wobble, 2> channels_;
 
     std::atomic<bool>   enabled_      { false };
@@ -360,8 +389,9 @@ private:
 class EqPedalEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         for (auto& band : channels_)
             band.prepare(sampleRate);
     }
@@ -380,7 +410,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         ThreeBandEq::Settings wanted;
@@ -406,9 +436,12 @@ public:
             for (int n = 0; n < numSamples; ++n)
                 samples[n] = band.processSample(samples[n]);
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
     static constexpr size_t kMaxChannels = 2;
 
     std::array<ThreeBandEq, kMaxChannels> channels_;

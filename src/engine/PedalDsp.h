@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "engine/DelayLine.h"
+#include "engine/Glide.h"
 #include "engine/SequencerMath.h"
 #include "engine/ShelfPeakFilter.h"
 #include "engine/StateVariableFilter.h"
@@ -333,13 +334,14 @@ public:
     void prepare(double sampleRate) noexcept
     {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+        depth_.prepare(sampleRate_);
         reset();
     }
 
     void reset() noexcept { phase_ = 0.0; }
 
     void setRateHz(float hz) noexcept  { rateHz_ = std::clamp(hz, 0.05f, 20.0f); }
-    void setDepth(float depth) noexcept { depth_ = std::clamp(depth, 0.0f, 1.0f); }
+    void setDepth(float depth) noexcept { depth_.set(std::clamp(depth, 0.0f, 1.0f)); }
 
     /** The gain for this sample, and the phase advances. Like the compressor,
         the gain is returned rather than applied so both channels move
@@ -350,7 +352,7 @@ public:
         // Starts at full and dips: a tremolo that began silent would swallow
         // the front of any note played on the beat.
         const float lfo  = 0.5f * (1.0f + (float) std::cos(kTwoPi * phase_));
-        const float gain = 1.0f - depth_ * (1.0f - lfo);
+        const float gain = 1.0f - depth_.next() * (1.0f - lfo);
 
         phase_ += (double) rateHz_ / sampleRate_;
         if (phase_ >= 1.0)
@@ -365,7 +367,7 @@ private:
     double sampleRate_ = 48000.0;
     double phase_      = 0.0;
     float  rateHz_     = 5.0f;
-    float  depth_      = 0.5f;
+    Glide  depth_ { 0.5f };
 };
 
 /**
@@ -401,7 +403,21 @@ public:
         // the audio thread never resizes it.
         const int maxSamples = (int) std::ceil((kMaxDelayMs + kMaxDepthMs) * 0.001 * sampleRate_) + 4;
         line_.prepare(maxSamples);
+
+        // Moving the depth moves the delay, which bends the pitch: gently.
+        depth_.prepare(sampleRate_, 0.050);
+        mix_.prepare(sampleRate_);
         reset();
+    }
+
+    /** Empties the line, leaving the sweep where it is. */
+    void forget() noexcept { line_.reset(); }
+
+    /** Takes the next settings outright rather than gliding to them. */
+    void settle() noexcept
+    {
+        depth_.settle();
+        mix_.settle();
     }
 
     void reset() noexcept
@@ -411,13 +427,13 @@ public:
     }
 
     void setRateHz(float hz) noexcept  { rateHz_ = std::clamp(hz, 0.05f, 8.0f); }
-    void setDepth(float depth) noexcept { depth_ = std::clamp(depth, 0.0f, 1.0f); }
-    void setMix(float mix) noexcept     { mix_ = std::clamp(mix, 0.0f, 1.0f); }
+    void setDepth(float depth) noexcept { depth_.set(std::clamp(depth, 0.0f, 1.0f)); }
+    void setMix(float mix) noexcept     { mix_.set(std::clamp(mix, 0.0f, 1.0f)); }
 
     float processSample(float input) noexcept
     {
         const double centreSamples = kCentreDelayMs * 0.001 * sampleRate_;
-        const double swingSamples  = (double) depth_ * kMaxDepthMs * 0.001 * sampleRate_;
+        const double swingSamples  = (double) depth_.next() * kMaxDepthMs * 0.001 * sampleRate_;
 
         // Half a cycle apart: one copy drifts sharp as the other drifts flat.
         const double lfoA = std::sin(kTwoPi * phase_);
@@ -434,7 +450,8 @@ public:
             phase_ -= 1.0;
 
         const float wet = 0.5f * (wetA + wetB);
-        return input * (1.0f - mix_) + wet * mix_;
+        const float mix = mix_.next();
+        return input * (1.0f - mix) + wet * mix;
     }
 
 private:
@@ -447,8 +464,7 @@ private:
     double    sampleRate_ = 48000.0;
     double    phase_      = 0.0;
     float     rateHz_     = 0.6f;
-    float     depth_      = 0.5f;
-    float     mix_        = 0.5f;
+    Glide     depth_ { 0.5f }, mix_ { 0.5f };
 };
 
 /**
@@ -484,6 +500,7 @@ public:
     {
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         filter_.prepare(sampleRate_);
+        mix_.prepare(sampleRate_);
         reset();
     }
 
@@ -501,7 +518,7 @@ public:
     void setDepth(float depth) noexcept       { depth_ = std::clamp(depth, 0.0f, 1.0f); }
     void setBaseCutoffHz(float hz) noexcept   { baseCutoffHz_ = std::clamp(hz, 40.0f, 4000.0f); }
     void setResonance(float q) noexcept       { filter_.setResonance(std::max(0.1f, q)); }
-    void setMix(float mix) noexcept           { mix_ = std::clamp(mix, 0.0f, 1.0f); }
+    void setMix(float mix) noexcept           { mix_.set(std::clamp(mix, 0.0f, 1.0f)); }
 
     /** Advances the LFO by one sample at @p bpm and returns the filtered,
         mixed result. */
@@ -523,7 +540,8 @@ public:
         }
 
         const float wet = filter_.processSample(input);
-        return input * (1.0f - mix_) + wet * mix_;
+        const float mix = mix_.next();
+        return input * (1.0f - mix) + wet * mix;
     }
 
     /** The filter's cutoff as of the last processSample() call, in Hz. Used
@@ -541,7 +559,7 @@ private:
     float  rateBeats_    = 0.25f; // a sixteenth note, a common wobble rate
     float  depth_        = 0.7f;
     float  baseCutoffHz_ = 200.0f;
-    float  mix_          = 1.0f;
+    Glide  mix_ { 1.0f };
     float  cutoffHz_     = 200.0f;
 };
 

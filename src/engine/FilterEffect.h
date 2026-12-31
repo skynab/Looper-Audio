@@ -5,6 +5,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/StateVariableFilter.h"
+#include "engine/SwitchFade.h"
 
 namespace looper::engine
 {
@@ -17,8 +18,10 @@ namespace looper::engine
 class FilterEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
+        playedMode_ = -1;
         left_.prepare(sampleRate);
         right_.prepare(sampleRate);
     }
@@ -30,12 +33,18 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
             return;
 
         const auto  mode      = (StateVariableFilter::Mode) mode_.load(std::memory_order_relaxed);
         const float cutoff    = cutoff_.load(std::memory_order_relaxed);
         const float resonance = resonance_.load(std::memory_order_relaxed);
+
+        // The three modes come out of the filter at quite different levels, so a
+        // change of mode crosses from the old one over the block.
+        const bool newMode = playedMode_ >= 0 && playedMode_ != (int) mode;
+        auto       oldLeft = left_, oldRight = right_;
+        playedMode_        = (int) mode;
 
         for (auto* svf : { &left_, &right_ })
         {
@@ -48,12 +57,26 @@ public:
         const int numChannels = buffer.getNumChannels();
         for (int i = 0; i < numSamples; ++i)
         {
-            if (numChannels > 0) buffer.setSample(0, i, left_.processSample(buffer.getSample(0, i)));
-            if (numChannels > 1) buffer.setSample(1, i, right_.processSample(buffer.getSample(1, i)));
+            const float along = newMode ? (float) (i + 1) / (float) numSamples : 1.0f;
+            for (int ch = 0; ch < juce::jmin(numChannels, 2); ++ch)
+            {
+                const float in  = buffer.getSample(ch, i);
+                float       out = (ch == 0 ? left_ : right_).processSample(in);
+                if (newMode)
+                {
+                    const float old = (ch == 0 ? oldLeft : oldRight).processSample(in);
+                    out             = old + along * (out - old);
+                }
+                buffer.setSample(ch, i, out);
+            }
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade          fade_;
+    int                 playedMode_ = -1; // audio thread; -1 before the first block
     StateVariableFilter left_, right_;
     std::atomic<bool>   enabled_   { false };
     std::atomic<float>  cutoff_    { 1000.0f };

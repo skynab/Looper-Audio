@@ -99,6 +99,7 @@ if (LOOPER_BUILD_APP)
     gui/MidiFileTests.cpp
     gui/SynthSoundTests.cpp
     gui/DelayEffectTests.cpp
+    gui/ClickTests.cpp
     gui/AudioExportTests.cpp
   gui/AudioEditorPaneTests.cpp
   gui/AudioFileTypesTests.cpp

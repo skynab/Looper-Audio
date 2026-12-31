@@ -6,6 +6,7 @@
 
 #include "engine/Reverb.h"
 #include "engine/SpaceReverb.h"
+#include "engine/SwitchFade.h"
 
 namespace looper::engine
 {
@@ -19,10 +20,22 @@ namespace looper::engine
 class ReverbEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/) 
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
+        mixNow_.prepare(sampleRate);
         reverb_.prepare(sampleRate);
         space_.prepare(sampleRate);
+        fresh_    = true;
+        arriving_ = false;
+    }
+
+    /** Forgets whatever is still ringing. Audio thread. */
+    void reset() noexcept
+    {
+        reverb_.reset();
+        space_.reset();
+        mixNow_.settle();
         fresh_    = true;
         arriving_ = false;
     }
@@ -36,8 +49,13 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed))
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
+        {
+            if (fade_.justStopped())
+                reset();
             return;
+        }
+        mixNow_.set(mix_.load(std::memory_order_relaxed));
 
         const int wanted = style_.load(std::memory_order_relaxed);
         if (fresh_)
@@ -57,23 +75,32 @@ public:
             space_.reset();
             playing_ = wanted;
         }
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_;
+    Glide      mixNow_;
+
     void processClassic(juce::AudioBuffer<float>& buffer, bool fadeIn, bool fadeOut)
     {
-        const float mix = mix_.load(std::memory_order_relaxed);
         reverb_.setRoomSize(roomSize_.load(std::memory_order_relaxed));
         reverb_.setDamping(damping_.load(std::memory_order_relaxed));
         reverb_.setWidth(1.0f);
-        reverb_.setWet(mix);
-        reverb_.setDry(1.0f - mix);
+        reverb_.setWet(mixNow_.value());
+        reverb_.setDry(1.0f - mixNow_.value());
+        const bool mixMoving = mixNow_.moving();
 
         forEachSample(buffer, [&](float& left, float& right, int i, int numSamples)
         {
             const float along = (float) (i + 1) / (float) numSamples;
-            if (fadeOut)
-                reverb_.setWet(mix * (1.0f - along));
+            const float mix   = mixNow_.next();
+            if (fadeOut || mixMoving)
+            {
+                reverb_.setWet(fadeOut ? mix * (1.0f - along) : mix);
+                reverb_.setDry(1.0f - mix);
+            }
 
             // Fading in turns down what the reverb hears and not the dry sound
             // it passes through, so the difference is put back.
@@ -95,13 +122,13 @@ private:
 
     void processSpace(juce::AudioBuffer<float>& buffer, bool fadeIn, bool fadeOut)
     {
-        const float mix = mix_.load(std::memory_order_relaxed);
         space_.configure(playing_ == 1 ? SpaceReverb::Space::Room : SpaceReverb::Space::Hall,
                          roomSize_.load(std::memory_order_relaxed), damping_.load(std::memory_order_relaxed));
 
         forEachSample(buffer, [&](float& left, float& right, int i, int numSamples)
         {
             const float along = (float) (i + 1) / (float) numSamples;
+            const float mix   = mixNow_.next();
             const float wet   = fadeOut ? mix * (1.0f - along) : mix;
             const float heard = fadeIn ? along : 1.0f;
             float       l = left * heard, r = right * heard;

@@ -8,6 +8,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/DelayLine.h"
+#include "engine/SwitchFade.h"
 
 namespace looper::engine
 {
@@ -27,11 +28,22 @@ namespace looper::engine
 class DelayEffect
 {
 public:
-    void prepare(double sampleRate, int /*blockSize*/)
+    void prepare(double sampleRate, int blockSize)
     {
+        fade_.prepare(sampleRate, blockSize);
         sampleRate_ = sampleRate;
         for (auto& line : lines_)
             line.prepare((int) (sampleRate * kMaxSeconds));
+        lowPass_ = {};
+        lowCut_  = {};
+        fresh_   = true;
+    }
+
+    /** Forgets every echo still to come. Audio thread. */
+    void reset() noexcept
+    {
+        for (auto& line : lines_)
+            line.reset();
         lowPass_ = {};
         lowCut_  = {};
         fresh_   = true;
@@ -50,8 +62,14 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer)
     {
-        if (! enabled_.load(std::memory_order_relaxed) || sampleRate_ <= 0.0)
+        if (sampleRate_ <= 0.0)
             return;
+        if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
+        {
+            if (fade_.justStopped())
+                reset();
+            return;
+        }
 
         const int numSamples  = buffer.getNumSamples();
         const int numChannels = juce::jmin(buffer.getNumChannels(), 2);
@@ -67,7 +85,7 @@ public:
         if (fresh_)
         {
             delay_ = nextDelay_ = wantedDelay;
-            fade_        = 1.0f;
+            crossing_        = 1.0f;
             feedbackNow_ = wantedFeedback;
             mixNow_      = wantedMix;
             pingNow_     = wantedPing;
@@ -84,17 +102,17 @@ public:
 
         for (int i = 0; i < numSamples; ++i)
         {
-            if (fade_ >= 1.0f && wantedDelay != delay_)
+            if (crossing_ >= 1.0f && wantedDelay != delay_)
             {
                 nextDelay_ = wantedDelay;
-                fade_      = 0.0f;
+                crossing_      = 0.0f;
             }
-            if (fade_ < 1.0f)
+            if (crossing_ < 1.0f)
             {
-                fade_ += fadeStep;
-                if (fade_ >= 1.0f)
+                crossing_ += fadeStep;
+                if (crossing_ >= 1.0f)
                 {
-                    fade_  = 1.0f;
+                    crossing_  = 1.0f;
                     delay_ = nextDelay_;
                 }
             }
@@ -109,8 +127,8 @@ public:
                 const auto c = (size_t) ch;
                 dry[c] = buffer.getSample(ch, i);
                 wet[c] = lines_[c].read(delay_);
-                if (fade_ < 1.0f)
-                    wet[c] += fade_ * (lines_[c].read(nextDelay_) - wet[c]);
+                if (crossing_ < 1.0f)
+                    wet[c] += crossing_ * (lines_[c].read(nextDelay_) - wet[c]);
 
                 if (tone > 0.0f)
                 {
@@ -143,9 +161,13 @@ public:
         // Exactly, so that a steady setting adds nothing from here on.
         feedbackNow_ = wantedFeedback;
         mixNow_      = wantedMix;
+
+        fade_.end(buffer);
     }
 
 private:
+    SwitchFade fade_; // on and off
+
     static constexpr double kMaxSeconds  = 4.0;
     static constexpr double kFadeSeconds = 0.025;
 
@@ -175,7 +197,7 @@ private:
     // Audio thread: where each setting has got to on its way to the wanted one.
     bool  fresh_ = true;
     int   delay_ = 0, nextDelay_ = 0;
-    float fade_  = 1.0f; // from delay_ to nextDelay_
+    float crossing_ = 1.0f; // from delay_ to nextDelay_
     float feedbackNow_ = 0.0f, mixNow_ = 0.0f, pingNow_ = 0.0f;
 
     std::atomic<bool>   enabled_  { false };
