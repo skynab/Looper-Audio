@@ -2922,6 +2922,39 @@ int main(int argc, char** argv)
     // individually valid and still come out silent, thin, or clipping once
     // they're combined, and no per-field test sees that. Values come from
     // presetForSynthTone rather than being restated here.
+    // Every synth voice at once with everything on, faster than realtime by a
+    // margin that leaves room for the rest of a song.
+    bool synthAffordable = false;
+    {
+        SynthInstrumentNode synth;
+        synth.prepare(sampleRate, 512);
+        synth.setWaveform(1);
+        synth.setSustain(1.0f);
+        synth.setUnisonVoices(7);
+        synth.setSubOscEnabled(true);
+        synth.setFilterEnabled(true);
+        synth.setFilterEnvAmount(2000.0f);
+        synth.setCharacter(1.0f, 1.0f, 0.5f, true);
+
+        juce::AudioBuffer<float> block(2, 512);
+        juce::MidiBuffer         notes;
+        for (int i = 0; i < 32; ++i)
+            notes.addEvent(juce::MidiMessage::noteOn(1, 36 + i, 0.8f), 0);
+
+        const int  blocks = (int) (2.0 * sampleRate / 512.0);
+        const auto start  = std::chrono::steady_clock::now();
+        for (int i = 0; i < blocks; ++i)
+        {
+            block.clear();
+            synth.process(block, notes, ProcessContext {});
+            notes.clear();
+        }
+        const double seconds  = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const double realtime = blocks * 512.0 / sampleRate / seconds;
+        std::cout << "synth: voices=32x7 realtime=" << realtime << "x\n";
+        synthAffordable = realtime > 3.0;
+    }
+
     bool cyberBassHasWeight = false;
     {
         const auto preset = looper::model::presetForSynthTone(SynthTone::CyberBass);
@@ -4201,6 +4234,7 @@ int main(int argc, char** argv)
               << "  thereminPlays=" << (thereminPlays ? 1 : 0)
               << "  thereminRoomRings=" << (thereminRoomRings ? 1 : 0)
               << "  thereminAffordable=" << (thereminAffordable ? 1 : 0)
+              << "  synthAffordable=" << (synthAffordable ? 1 : 0)
               << "  pianoBassResonates=" << (pianoBassResonates ? 1 : 0)
               << "  pianoUnstruckAnswer=" << (pianoUnstruckAnswer ? 1 : 0)
               << "  pianoUnstruckNeedPedal=" << (pianoUnstruckNeedPedal ? 1 : 0)
@@ -4256,7 +4290,7 @@ int main(int argc, char** argv)
                  && guitarBends && guitarChordStays && guitarSwells
                  && synthBends && thereminBends && curvesSwell && curvesLetGo
                  && mutedTrackCatchesUp && sessionPedalHolds
-                 && thereminPlays && thereminRoomRings && thereminAffordable
+                 && thereminPlays && thereminRoomRings && thereminAffordable && synthAffordable
                  && pianoTrackPlays && pianoTrackPedals && pianoIdleIsSilent && pianoSoundboardOk
                  && pianoReplays && pianoBassResonates && pianoBassStaysStable && pianoUnstruckAnswer
                  && pianoUnstruckNeedPedal && pianoUnstruckBounded

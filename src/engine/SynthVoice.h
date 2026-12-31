@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -79,6 +80,66 @@ struct SynthVoiceSettings
     bool  filterSteep    = false;
 
     float outputGain = 1.0f;
+};
+
+/**
+    juce::ADSR, given new settings only when they really are new.
+
+    Setting them recalculates the release as though it started from the sustain
+    level. Doing that every block, as the voices are refreshed, cut a note with
+    no sustain dead the moment it was let go, and dragged one with a little
+    sustain out far beyond its release time.
+*/
+class NoteEnvelope
+{
+public:
+    /** Settings that arrive during a release wait for the next note. */
+    void setParameters(const juce::ADSR::Parameters& p) noexcept
+    {
+        if (p.attack == wanted_.attack && p.decay == wanted_.decay
+            && p.sustain == wanted_.sustain && p.release == wanted_.release)
+            return;
+        wanted_  = p;
+        changed_ = true;
+        if (! releasing_)
+            apply();
+    }
+
+    void setSampleRate(double rate) noexcept
+    {
+        adsr_.setSampleRate(rate);
+        adsr_.reset();
+        releasing_ = false;
+        changed_   = true; // the rates depend on it
+        apply();
+    }
+
+    void noteOn() noexcept
+    {
+        releasing_ = false;
+        apply();
+        adsr_.noteOn();
+    }
+
+    void noteOff() noexcept { adsr_.noteOff(); releasing_ = true; }
+    void reset() noexcept   { adsr_.reset(); releasing_ = false; }
+
+    float getNextSample() noexcept     { return adsr_.getNextSample(); }
+    bool  isActive() const noexcept    { return adsr_.isActive(); }
+    bool  stopsAtOnce() const noexcept { return adsr_.getParameters().release <= 0.0f; }
+
+private:
+    void apply() noexcept
+    {
+        if (changed_)
+            adsr_.setParameters(wanted_);
+        changed_ = false;
+    }
+
+    juce::ADSR             adsr_;
+    juce::ADSR::Parameters wanted_;
+    bool                   changed_   = true;
+    bool                   releasing_ = false;
 };
 
 /** Where the pitch wheel and the volume are, shared by every voice of a synth.
@@ -201,17 +262,22 @@ public:
 
     void stopNote(float /*velocity*/, bool allowTailOff) override
     {
-        if (allowTailOff)
+        if (allowTailOff && ! adsr_.stopsAtOnce())
         {
             adsr_.noteOff();
             filterEnv_.noteOff();
+            return;
         }
-        else
-        {
-            adsr_.reset();
-            filterEnv_.reset();
-            clearCurrentNote();
-        }
+
+        // Stopping dead leaves a step in the sound, which is a click. The voice
+        // may be needed for another note this instant, so the last few
+        // milliseconds are played out now and mixed in as they fall due.
+        captureTail();
+        adsr_.reset();
+        filterEnv_.reset();
+        for (auto* filter : { &filter_, &filterRight_, &secondFilter_, &secondFilterRight_ })
+            filter->reset();
+        clearCurrentNote();
     }
 
     void pitchWheelMoved(int) override {}
@@ -226,11 +292,13 @@ public:
             filterEnv_.setSampleRate(newRate);
             for (auto* filter : { &filter_, &filterRight_, &secondFilter_, &secondFilterRight_ })
                 filter->prepare(newRate);
+            tailLength_ = tailPosition_ = 0;
         }
     }
 
     void renderNextBlock(juce::AudioBuffer<float>& output, int startSample, int numSamples) override
     {
+        playTail(output, startSample, numSamples);
         if (! adsr_.isActive())
             return;
 
@@ -358,6 +426,42 @@ public:
     }
 
 private:
+    /** Plays the note on for a few milliseconds, fading out, into tail_. Any
+        earlier tail still playing is folded in. No allocation: AudioBuffer only
+        points at the arrays. */
+    void captureTail() noexcept
+    {
+        if (! adsr_.isActive())
+            return;
+
+        const int length = std::min((int) (kTailSeconds * getSampleRate()), kMaxTailSamples);
+
+        std::array<std::array<float, kMaxTailSamples>, 2> captured {};
+        float* const channels[] = { captured[0].data(), captured[1].data() };
+        juce::AudioBuffer<float> buffer(channels, 2, length);
+        renderNextBlock(buffer, 0, length);
+
+        for (int i = 0; i < length; ++i)
+        {
+            const float fade = 1.0f - (float) (i + 1) / (float) length;
+            captured[0][(size_t) i] *= fade;
+            captured[1][(size_t) i] *= fade;
+        }
+        tail_         = captured;
+        tailLength_   = length;
+        tailPosition_ = 0;
+    }
+
+    void playTail(juce::AudioBuffer<float>& output, int startSample, int numSamples) noexcept
+    {
+        const int count = std::min(numSamples, tailLength_ - tailPosition_);
+        if (count <= 0)
+            return;
+        for (int ch = 0; ch < output.getNumChannels(); ++ch)
+            output.addFrom(ch, startSample, tail_[(size_t) std::min(ch, 1)].data() + tailPosition_, count);
+        tailPosition_ += count;
+    }
+
     /** How far the note moves the filter: 1 at middle C, or with no tracking. */
     float keyTrackRatio() const noexcept
     {
@@ -477,7 +581,13 @@ private:
         subIncrement_ = (frequency_ * 0.5) / sampleRate; // one octave down
     }
 
-    juce::ADSR adsr_;
+    static constexpr double kTailSeconds    = 0.005;
+    static constexpr int    kMaxTailSamples = 960; // 5ms at 192kHz
+    std::array<std::array<float, kMaxTailSamples>, 2> tail_ {};
+    int tailLength_   = 0;
+    int tailPosition_ = 0;
+
+    NoteEnvelope adsr_;
     double     phase_     = 0.0;
     double     increment_ = 0.0; // radians per sample, refreshed each block (fast path only)
     double     frequency_ = 440.0;
@@ -503,7 +613,7 @@ private:
     float                  filterKeyTrack_ = 0.0f;
     int                    midiNote_       = 60;
 
-    juce::ADSR filterEnv_;
+    NoteEnvelope filterEnv_;
     float      filterEnvAmount_ = 0.0f;
 
     bool   subOscEnabled_ = false;

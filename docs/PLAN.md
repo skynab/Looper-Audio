@@ -3491,5 +3491,19 @@ screen. It now has a labelled control for everything, in two columns.
 ### Still open
 
 - **Nothing here says it sounds good**, as with the drums: the tests measure width, slope and drift.
-- **Sixteen notes at once.** A chord with a long release can use them up, and the note cut off to make
-  room stops dead.
+- **Changing the envelope while a note dies away** takes effect from the next note.
+
+### How notes end
+
+Three faults, all heard as clicks or as a release that ignored its setting:
+
+- **Releases were wrong unless the note had settled at its sustain level.** `juce::ADSR` recalculates
+  the release from the sustain level whenever it is given settings, and the voices were refreshed every
+  block. With no sustain (the Trap loop's pluck) a note let go early was cut dead; with a little,
+  it hung on for several times its release. `NoteEnvelope` passes settings on only when they change.
+- **A note cut off to make room stopped dead.** Its last 5ms are now rendered and faded as it goes, and
+  there are 32 voices instead of 16.
+- **A release of zero was a step.** It gets the same 5ms.
+
+This does change existing projects, where a note is let go before it reaches its sustain level: it now
+takes the release time shown.

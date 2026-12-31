@@ -172,3 +172,94 @@ TEST_CASE("Every synth setting at once stays finite and bounded", "[engine][synt
     REQUIRE(peak < 3.0f);
     REQUIRE(peak > 0.05f);
 }
+
+namespace
+{
+    /** A steady tone released after @p heldMs, one second in all. */
+    juce::AudioBuffer<float> playAndRelease(float decayMs, float sustain, float releaseMs, int heldMs)
+    {
+        engine::SynthInstrumentNode synth;
+        synth.prepare(kRate, 512);
+        synth.setAttackMs(5.0f);
+        synth.setDecayMs(decayMs);
+        synth.setSustain(sustain);
+        synth.setReleaseMs(releaseMs);
+
+        juce::AudioBuffer<float> out(2, 44100);
+        out.clear();
+        for (int block = 0; block < 100; ++block)
+        {
+            juce::MidiBuffer midi;
+            if (block == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 69, 1.0f), 0);
+            if (block == heldMs / 10)
+                midi.addEvent(juce::MidiMessage::noteOff(1, 69), 100);
+            juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), 2, block * 441, 441);
+            engine::ProcessContext   context;
+            synth.process(view, midi, context);
+        }
+        return out;
+    }
+
+    float peakAt(const juce::AudioBuffer<float>& audio, int ms)
+    {
+        return audio.getMagnitude(0, ms * 441 / 10, 441);
+    }
+
+    /** The sharpest corner in the sound: tiny for a low tone, large for a click. */
+    float sharpestCorner(const juce::AudioBuffer<float>& audio)
+    {
+        const float* x     = audio.getReadPointer(0);
+        float        worst = 0.0f;
+        for (int i = 1; i + 1 < audio.getNumSamples(); ++i)
+            worst = std::max(worst, std::abs(x[i + 1] - 2.0f * x[i] + x[i - 1]));
+        return worst;
+    }
+}
+
+TEST_CASE("A released note dies away over its release time, whatever its sustain", "[engine][synth]")
+{
+    for (const float sustain : { 0.0f, 0.1f, 0.9f })
+    {
+        INFO("sustain " << sustain);
+        const auto audio = playAndRelease(1000.0f, sustain, 200.0f, 100); // released early in the decay
+
+        const float before = peakAt(audio, 90);
+        REQUIRE(before > 0.2f);
+        REQUIRE(peakAt(audio, 195) > 0.3f * before); // about half way down
+        REQUIRE(peakAt(audio, 195) < 0.7f * before);
+        REQUIRE(peakAt(audio, 320) < 1.0e-4f);
+    }
+}
+
+TEST_CASE("Letting go with no release does not click", "[engine][synth]")
+{
+    const auto audio = playAndRelease(100.0f, 0.8f, 0.0f, 300);
+    INFO("corner " << sharpestCorner(audio));
+    REQUIRE(sharpestCorner(audio) < 0.01f);
+    REQUIRE(peakAt(audio, 320) < 1.0e-4f);
+}
+
+TEST_CASE("Notes cut off to make room for new ones do not click", "[engine][synth]")
+{
+    engine::SynthInstrumentNode synth;
+    synth.prepare(kRate, 512);
+    synth.setAttackMs(20.0f);
+    synth.setSustain(1.0f);
+    synth.setReleaseMs(4000.0f);
+
+    // Many more notes than there are voices, each still ringing.
+    juce::AudioBuffer<float> out(2, 441 * 120);
+    out.clear();
+    for (int block = 0; block < 120; ++block)
+    {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 36 + block % 12, 1.0f), 0);
+        midi.addEvent(juce::MidiMessage::noteOff(1, 36 + block % 12), 300);
+        juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), 2, block * 441, 441);
+        engine::ProcessContext   context;
+        synth.process(view, midi, context);
+    }
+    INFO("corner " << sharpestCorner(out));
+    REQUIRE(sharpestCorner(out) < 0.02f);
+}

@@ -146,7 +146,8 @@ private:
         }
     };
 
-    static constexpr int numVoices_ = 16;
+    // Notes in their release count too, so chords on a slow pad add up fast.
+    static constexpr int numVoices_ = 32;
     BendableSynthesiser  synth_;
 
     std::atomic<int>   waveform_ { 0 }; // engine::Waveform, stored as int for atomic use
