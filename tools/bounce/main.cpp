@@ -2956,6 +2956,7 @@ int main(int argc, char** argv)
                 track.synth.setSubOscLevel(s.subOscLevel);
                 track.synth.setUnisonVoices(s.unisonVoices);
                 track.synth.setUnisonDetuneCents(s.unisonDetuneCents);
+                track.synth.setCharacter(s.unisonWidth, s.analog, s.filterKeyTrack, s.filterSteep);
 
                 auto chain = std::make_unique<EffectChain>();
                 for (const auto& slot : preset.effectChain)

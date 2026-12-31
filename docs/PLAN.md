@@ -51,6 +51,7 @@ This is a living document. As sections mature they should graduate into their ow
 35. [A theremin](#35-a-theremin-implemented)
 36. [Better drums](#36-better-drums-implemented)
 37. [Bend, volume and pedal lanes](#37-bend-volume-and-pedal-lanes-implemented)
+38. [A richer synth](#38-a-richer-synth-implemented)
 
 ---
 
@@ -3466,3 +3467,29 @@ Import and export carry bend, volume and the pedal both ways (`MidiFileIO.h`).
   moved both ways. On import a drum goes to the nearest Studio pad. One with nothing close, such as a
   cowbell, gets an empty pad with its name on, and the import message lists it.
 - **The synth has a pedal lane too.** It always followed the pedal, so an imported one must be visible.
+
+## 38. A richer synth (implemented)
+
+The synth had the parts of a good one and still sounded plain. Four reasons, each now a setting that is
+off by default, so existing projects sound as they did (format v47, preset format v5).
+
+- **Every note opened with the same hard edge.** All the unison copies started at the same point of
+  their cycle, before the detune had time to pull them apart. **Analog** lets them start wherever they
+  happen to be, and drift by up to five cents each.
+- **It was mono.** **Width** spreads the copies across the speakers, alternating so that flat isn't
+  simply left. The sub-oscillator stays in the middle.
+- **High notes went dull**, because the filter stayed put while the note rose. **Key track** moves it
+  with them, from middle C.
+- **The filter was gentle.** It can now cut at 24dB an octave as well as 12.
+
+The one-click tones and the Synthwave loop use them.
+
+**The Synth pane was missing most of the synth.** Unison, the sub-oscillator and the filter envelope
+existed, but only the one-click tones could reach them, and the sliders that were there had no names on
+screen. It now has a labelled control for everything, in two columns.
+
+### Still open
+
+- **Nothing here says it sounds good**, as with the drums: the tests measure width, slope and drift.
+- **Sixteen notes at once.** A chord with a long release can use them up, and the note cut off to make
+  room stops dead.

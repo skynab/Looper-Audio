@@ -725,6 +725,13 @@ void AudioEngine::setTrackSynthUnisonDetuneCents(int index, float cents)
         tracks_[(size_t) index].synth.setUnisonDetuneCents(cents);
 }
 
+void AudioEngine::setTrackSynthCharacter(int index, float unisonWidth, float analog, float filterKeyTrack,
+                                         bool filterSteep)
+{
+    if (index >= 0 && index < kMaxTracks)
+        tracks_[(size_t) index].synth.setCharacter(unisonWidth, analog, filterKeyTrack, filterSteep);
+}
+
 void AudioEngine::rebuildTrackEffectChain(int index)
 {
     if (index < 0 || index >= kMaxTracks)

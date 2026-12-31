@@ -381,6 +381,12 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **The synth sounds fuller, and all of it can be edited — [§38](docs/PLAN.md).** Stacked voices can
+> spread across the speakers, drift like analog oscillators, and go through a steeper filter that
+> follows the notes up the keyboard. The **Synth** pane now has a named slider for everything,
+> including the voices, sub and filter envelope that only the one-click tones could reach before.
+> Existing projects sound as they did.
+>
 > **Notes can bend and swell — [§37](docs/PLAN.md).** The strip under the piano roll edits volume and
 > pitch bend on synth, guitar and theremin tracks, and the sustain pedal on piano and synth
 > tracks: click its label to switch. A pitch wheel and a volume fader work live and are recorded, and

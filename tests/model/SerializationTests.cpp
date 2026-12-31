@@ -1377,3 +1377,28 @@ TEST_CASE("A piano saved before it had resonance still has none", "[model][seria
     REQUIRE(findTrack(restored, trackId)->pianoSettings.resonance == 0.0f);
     REQUIRE(findTrack(restored, trackId)->pianoSettings.brightness == 0.31f);
 }
+
+TEST_CASE("A synth's character round-trips, and older synths have none", "[model][serialization]")
+{
+    Song song;
+    const int trackId = addTrack(song, TrackType::Instrument, "Synth").id;
+    auto&     synth   = findTrack(song, trackId)->synthSettings;
+    synth.unisonWidth    = 0.5f;
+    synth.analog         = 0.25f;
+    synth.filterKeyTrack = 0.75f;
+    synth.filterSteep    = true;
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->synthSettings == synth);
+
+    const auto line = text.find("SYNTH ");
+    for (int i = 0; i < 4; ++i) // the four newest values
+    {
+        const auto end = text.find('\n', line), space = text.rfind(' ', end);
+        text.erase(space, end - space);
+    }
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->synthSettings == SynthSettings {});
+}

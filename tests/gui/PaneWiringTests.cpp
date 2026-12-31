@@ -592,3 +592,44 @@ TEST_CASE("Each theremin slider changes one setting, inside one undo bracket", "
     }
     REQUIRE(results.size() == 6);
 }
+
+TEST_CASE("Each synth slider changes one setting of its own", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    SynthEditor editor;
+    editor.setVisible(true);
+    editor.setBounds(0, 0, 900, 600);
+
+    model::SynthSettings latest;
+    editor.onSettingsChanged = [&](const model::SynthSettings& s) { latest = s; };
+
+    std::vector<juce::Component*> controls;
+    paneaudit::collectControls(editor, controls);
+
+    const model::SynthSettings        original;
+    std::vector<model::SynthSettings> results;
+    for (auto* control : controls)
+    {
+        auto* slider = dynamic_cast<juce::Slider*>(control);
+        if (slider == nullptr)
+            continue;
+
+        INFO("slider " << slider->getName());
+        editor.setSettings(original);
+        latest = original;
+        slider->setValue(slider->getMaximum(), juce::sendNotificationSync);
+        if (latest == original) // already at the top
+            slider->setValue(slider->getMinimum(), juce::sendNotificationSync);
+        REQUIRE_FALSE(latest == original);
+        for (const auto& other : results)
+            REQUIRE_FALSE(latest == other);
+        results.push_back(latest);
+
+        // And shows what it set.
+        const double shown = slider->getValue();
+        editor.setSettings(latest);
+        REQUIRE(std::abs(slider->getValue() - shown) < 0.02);
+    }
+    REQUIRE(results.size() == 18);
+}

@@ -58,6 +58,13 @@ inline SynthPreset presetForSynthTone(engine::SynthTone tone)
             p.synth.unisonVoices      = 4;
             p.synth.unisonDetuneCents = 18.0f;
 
+            // Steep, so the growl sits under the mix; a little wider than the
+            // sub, which stays in the middle.
+            p.synth.unisonWidth    = 0.3f;
+            p.synth.analog         = 0.3f;
+            p.synth.filterKeyTrack = 0.3f;
+            p.synth.filterSteep    = true;
+
             EffectSlot drive;
             drive.kind           = EffectKind::Drive;
             drive.enabled        = true;
@@ -108,6 +115,9 @@ inline SynthPreset presetForSynthTone(engine::SynthTone tone)
 
             p.synth.unisonVoices      = 3;
             p.synth.unisonDetuneCents = 14.0f;
+            p.synth.unisonWidth       = 0.7f;
+            p.synth.analog            = 0.25f;
+            p.synth.filterKeyTrack    = 0.5f; // or it dulls as it climbs
 
             EffectSlot drive;
             drive.kind           = EffectKind::Drive;
@@ -154,6 +164,9 @@ inline SynthPreset presetForSynthTone(engine::SynthTone tone)
 
             p.synth.unisonVoices      = 4;
             p.synth.unisonDetuneCents = 22.0f;
+            p.synth.unisonWidth       = 1.0f;
+            p.synth.analog            = 0.6f; // held long enough to hear it move
+            p.synth.filterKeyTrack    = 0.3f;
 
             EffectSlot chorus;
             chorus.kind           = EffectKind::Chorus;

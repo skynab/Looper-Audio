@@ -50,6 +50,13 @@ struct SynthSettings
     int   unisonVoices      = 1;
     float unisonDetuneCents = 12.0f;
 
+    // Four things that make a synth sound less like a calculation. All off by
+    // default, which is exactly how every synth sounded before they existed.
+    float unisonWidth    = 0.0f;  // 0..1: spreads the unison copies left to right
+    float analog         = 0.0f;  // 0..1: oscillators that don't restart with each note, and wander in pitch
+    float filterKeyTrack = 0.0f;  // 0..1: how far the cutoff follows the note; 1 = octave for octave
+    bool  filterSteep    = false; // 24dB an octave rather than 12
+
     bool operator==(const SynthSettings&) const = default;
 };
 

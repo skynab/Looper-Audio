@@ -9,6 +9,7 @@
 #include <app/FileBrowserPanel.h>
 #include <app/MixerStrip.h>
 #include <app/PianoPane.h>
+#include <app/SynthEditor.h>
 #include <app/ThereminPane.h>
 #include <app/SessionView.h>
 
@@ -410,5 +411,19 @@ TEST_CASE("The theremin pane lays out usably at every size", "[gui][panes]")
 
         pane.setSettings(model::ThereminSettings {});
         paneaudit::requireUsable(pane, "ThereminPane at " + size.toString());
+    }
+}
+
+TEST_CASE("The synth pane lays out usably at every size", "[gui][panes]")
+{
+    JuceFixture fixture;
+
+    for (const auto& size : kSizes)
+    {
+        SynthEditor pane;
+        pane.setVisible(true);
+        pane.setBounds(size);
+        pane.setSettings(model::SynthSettings {});
+        paneaudit::requireUsable(pane, "SynthEditor at " + size.toString());
     }
 }

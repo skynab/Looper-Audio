@@ -199,6 +199,10 @@ inline SynthPreset presetForGenre(engine::Genre genre)
             p.synth.filterEnvReleaseMs = 250.0f;
             p.synth.unisonVoices      = 5;
             p.synth.unisonDetuneCents = 18.0f;
+            p.synth.unisonWidth       = 0.8f;
+            p.synth.analog            = 0.3f;
+            p.synth.filterKeyTrack    = 0.3f;
+            p.synth.filterSteep       = true;
 
             EffectSlot drive;
             drive.kind           = EffectKind::Drive;

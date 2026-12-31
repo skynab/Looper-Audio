@@ -3735,6 +3735,7 @@ void MainComponent::syncEngineTracks()
         engine_.setTrackSynthSubOscLevel(i, synth.subOscLevel);
         engine_.setTrackSynthUnisonVoices(i, synth.unisonVoices);
         engine_.setTrackSynthUnisonDetuneCents(i, synth.unisonDetuneCents);
+        engine_.setTrackSynthCharacter(i, synth.unisonWidth, synth.analog, synth.filterKeyTrack, synth.filterSteep);
 
         // Sidechain routing: the document names the source by track *id*, the
         // engine addresses its pool by index, and this is the only place that
@@ -5286,6 +5287,7 @@ void MainComponent::setTrackSynthSettings(const model::SynthSettings& settings)
     engine_.setTrackSynthSubOscLevel(index, settings.subOscLevel);
     engine_.setTrackSynthUnisonVoices(index, settings.unisonVoices);
     engine_.setTrackSynthUnisonDetuneCents(index, settings.unisonDetuneCents);
+    engine_.setTrackSynthCharacter(index, settings.unisonWidth, settings.analog, settings.filterKeyTrack, settings.filterSteep);
 }
 
 /** Briefly sounds @p noteNumber through whichever track is currently armed —

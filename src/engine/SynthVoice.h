@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -71,6 +72,12 @@ struct SynthVoiceSettings
     int   unisonVoices      = 1;
     float unisonDetuneCents = 12.0f;
 
+    // See model::SynthSettings. At zero each leaves the sound as it was.
+    float unisonWidth    = 0.0f;
+    float analog         = 0.0f;
+    float filterKeyTrack = 0.0f;
+    bool  filterSteep    = false;
+
     float outputGain = 1.0f;
 };
 
@@ -110,6 +117,17 @@ public:
     /** @p performance must outlive the voice. */
     void setPerformance(const SynthPerformance* performance) noexcept { performance_ = performance; }
 
+    /** Makes this voice's oscillators wander differently from the others'. */
+    void setSeed(uint32_t seed) noexcept
+    {
+        randomState_ = seed * 2654435761u + 1u;
+        for (int u = 0; u < kMaxUnisonVoices; ++u)
+        {
+            driftPhases_[u] = random();
+            driftHz_[u]     = 0.08 + 0.4 * random();
+        }
+    }
+
     void setADSR(const juce::ADSR::Parameters& params) { adsr_.setParameters(params); }
 
     /** Pushes this track's current timbre into the voice. Cheap (a handful of
@@ -120,12 +138,24 @@ public:
         waveform_          = settings.waveform;
         adsr_.setParameters(settings.adsr);
 
+        filterKeyTrack_    = settings.filterKeyTrack;
+        filterSteep_       = settings.filterSteep;
+        unisonWidth_       = juce::jlimit(0.0f, 1.0f, settings.unisonWidth);
+        analog_            = juce::jlimit(0.0f, 1.0f, settings.analog);
+
         filterEnabled_     = settings.filterEnabled;
         filter_.setMode((StateVariableFilter::Mode) settings.filterMode);
         baseFilterCutoff_  = settings.filterCutoff;
-        filter_.setCutoff(baseFilterCutoff_); // the fast path's only cutoff write; the
+        filter_.setCutoff(baseFilterCutoff_ * keyTrackRatio()); // the fast path's only cutoff write; the
                                                // general path overwrites this every sample
         filter_.setResonance(settings.filterResonance);
+        filterRight_.setMode((StateVariableFilter::Mode) settings.filterMode);
+        filterRight_.setResonance(settings.filterResonance);
+        for (auto* second : { &secondFilter_, &secondFilterRight_ })
+        {
+            second->setMode((StateVariableFilter::Mode) settings.filterMode);
+            second->setResonance(kSecondStageResonance);
+        }
 
         filterEnvAmount_   = settings.filterEnvAmount;
         filterEnv_.setParameters(settings.filterEnvAdsr);
@@ -149,12 +179,17 @@ public:
         phase_     = 0.0;
         level_     = velocity;
         frequency_ = midiNoteToHertz(midiNote);
+        midiNote_  = midiNote;
+        filter_.setCutoff(baseFilterCutoff_ * keyTrackRatio());
         adsr_.noteOn();
         filterEnv_.noteOn();
 
         subPhase_ = 0.0;
+        // Starting every copy together makes each note open with the same hard
+        // edge, before the detune has had time to pull them apart. Real
+        // oscillators never stop, so a note finds them wherever they are.
         for (auto& p : unisonPhases_)
-            p = 0.0;
+            p = analog_ > 0.0f ? std::min(1.0, 4.0 * (double) analog_) * random() : 0.0;
 
         // A new note starts where the wheel already is, rather than sliding there.
         if (performance_ != nullptr)
@@ -189,7 +224,8 @@ public:
         {
             adsr_.setSampleRate(newRate);
             filterEnv_.setSampleRate(newRate);
-            filter_.prepare(newRate);
+            for (auto* filter : { &filter_, &filterRight_, &secondFilter_, &secondFilterRight_ })
+                filter->prepare(newRate);
         }
     }
 
@@ -203,7 +239,8 @@ public:
         const double unbentIncrement = juce::MathConstants<double>::twoPi * frequency_ / getSampleRate();
         performanceCoeff_ = 1.0 - std::exp(-1.0 / (kPerformanceSmoothSeconds * getSampleRate()));
 
-        const bool useGeneralPath = unisonVoices_ > 1 || subOscEnabled_ || filterEnvAmount_ != 0.0f;
+        const bool useGeneralPath = unisonVoices_ > 1 || subOscEnabled_ || filterEnvAmount_ != 0.0f
+                                 || analog_ > 0.0f || (filterEnabled_ && filterSteep_);
 
         if (! useGeneralPath)
         {
@@ -235,7 +272,9 @@ public:
             return;
         }
 
-        refreshGeneralPathIncrements();
+        refreshGeneralPathIncrements(numSamples);
+        const bool  stereo   = unisonWidth_ > 0.0f && unisonVoices_ > 1 && output.getNumChannels() >= 2;
+        const float keyRatio = keyTrackRatio();
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -244,23 +283,57 @@ public:
             const float env       = adsr_.getNextSample();
             const float filterEnv = filterEnv_.getNextSample();
 
-            float oscSum = 0.0f;
+            // The left side doubles as the only one when there is no width.
+            float oscSum = 0.0f, oscRight = 0.0f;
             for (int u = 0; u < unisonVoices_; ++u)
-                oscSum += Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u],
-                                             unisonIncrements_[u] * bendRatio_);
-            oscSum /= (float) unisonVoices_;
+            {
+                const float value = Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u],
+                                                       unisonIncrements_[u] * bendRatio_);
+                if (stereo)
+                {
+                    oscSum   += value * unisonGainLeft_[u];
+                    oscRight += value * unisonGainRight_[u];
+                }
+                else
+                {
+                    oscSum += value;
+                }
+            }
+            oscSum   /= (float) unisonVoices_;
+            oscRight /= (float) unisonVoices_;
 
+            // In the middle whatever the width: bass from one side is weak bass.
             if (subOscEnabled_)
-                oscSum += subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_ * bendRatio_);
+            {
+                const float sub = subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_ * bendRatio_);
+                oscSum   += sub;
+                oscRight += sub;
+            }
 
             float sample = oscSum * env * level_ * 0.3f * outputGain_ * performanceGain_;
+            float right  = oscRight * env * level_ * 0.3f * outputGain_ * performanceGain_;
 
             if (filterEnabled_)
             {
                 const float modulatedCutoff =
-                    std::clamp(baseFilterCutoff_ + filterEnvAmount_ * filterEnv, 20.0f, 20000.0f);
+                    std::clamp((baseFilterCutoff_ + filterEnvAmount_ * filterEnv) * keyRatio, 20.0f, 20000.0f);
                 filter_.setCutoff(modulatedCutoff);
                 sample = filter_.processSample(sample);
+                if (filterSteep_)
+                {
+                    secondFilter_.matchCutoff(filter_);
+                    sample = secondFilter_.processSample(sample);
+                }
+                if (stereo)
+                {
+                    filterRight_.matchCutoff(filter_);
+                    right = filterRight_.processSample(right);
+                    if (filterSteep_)
+                    {
+                        secondFilterRight_.matchCutoff(filter_);
+                        right = secondFilterRight_.processSample(right);
+                    }
+                }
             }
 
             for (int u = 0; u < unisonVoices_; ++u)
@@ -274,7 +347,7 @@ public:
                 subPhase_ -= 1.0;
 
             for (int ch = output.getNumChannels(); --ch >= 0;)
-                output.addSample(ch, startSample + i, sample);
+                output.addSample(ch, startSample + i, stereo && ch == 1 ? right : sample);
 
             if (! adsr_.isActive())
             {
@@ -285,6 +358,19 @@ public:
     }
 
 private:
+    /** How far the note moves the filter: 1 at middle C, or with no tracking. */
+    float keyTrackRatio() const noexcept
+    {
+        return filterKeyTrack_ > 0.0f
+            ? std::exp2((float) (midiNote_ - 60) / 12.0f * filterKeyTrack_) : 1.0f;
+    }
+
+    double random() noexcept // 0..1
+    {
+        randomState_ = randomState_ * 1664525u + 1013904223u;
+        return (double) (randomState_ >> 8) / 16777216.0;
+    }
+
     /** Eases towards the wheel and volume, which arrive in steps, and lands on
         them exactly. */
     void advancePerformance() noexcept
@@ -354,7 +440,7 @@ private:
         active voice (unisonVoices == 1, reached here only because
         sub-osc/filter-envelope pulled in the general path) always lands at
         exactly 0 cents — i.e. the plain fundamental, undetuned. */
-    void refreshGeneralPathIncrements() noexcept
+    void refreshGeneralPathIncrements(int numSamples) noexcept
     {
         const double sampleRate = getSampleRate();
         if (sampleRate <= 0.0)
@@ -365,7 +451,26 @@ private:
             const double centered = unisonVoices_ > 1
                 ? ((double) u / (double) (unisonVoices_ - 1) - 0.5) * 2.0 // -1..1 across the stack
                 : 0.0;
-            const double cents = centered * (double) unisonDetuneCents_;
+            double cents = centered * (double) unisonDetuneCents_;
+
+            // Each oscillator wanders by itself, slowly and by a few cents.
+            if (analog_ > 0.0f)
+            {
+                driftPhases_[u] += driftHz_[u] * numSamples / sampleRate;
+                driftPhases_[u] -= std::floor(driftPhases_[u]);
+                cents += (double) analog_ * kDriftCents
+                       * std::sin(juce::MathConstants<double>::twoPi * driftPhases_[u]);
+            }
+
+            // Alternate pairs swap sides, so that flat isn't simply left and
+            // sharp right. Never hard over: some of each copy is in both ears.
+            const int   ring = std::min(u, unisonVoices_ - 1 - u);
+            const float pan  = (float) centered * (ring % 2 == 0 ? 1.0f : -1.0f) * unisonWidth_ * 0.9f;
+            // The near side gains what the far side loses, so width doesn't cost level.
+            const float farSide  = 1.0f - std::abs(pan);
+            const float nearSide = std::sqrt(2.0f / (1.0f + farSide * farSide));
+            unisonGainLeft_[u]  = pan <= 0.0f ? nearSide : nearSide * farSide;
+            unisonGainRight_[u] = pan >= 0.0f ? nearSide : nearSide * farSide;
             const double freq  = frequency_ * std::pow(2.0, cents / 1200.0);
             unisonIncrements_[u] = freq / sampleRate; // normalised (0..1) phase per sample
         }
@@ -390,6 +495,14 @@ private:
     float                baseFilterCutoff_ = 1000.0f;
     float                outputGain_       = 1.0f;
 
+    // For width, and for the steeper slope: the second stage is broad so that the
+    // resonance control means the same with it as without.
+    static constexpr float kSecondStageResonance = 0.54f;
+    StateVariableFilter    filterRight_, secondFilter_, secondFilterRight_;
+    bool                   filterSteep_    = false;
+    float                  filterKeyTrack_ = 0.0f;
+    int                    midiNote_       = 60;
+
     juce::ADSR filterEnv_;
     float      filterEnvAmount_ = 0.0f;
 
@@ -402,6 +515,15 @@ private:
     float  unisonDetuneCents_ = 12.0f;
     double unisonPhases_[kMaxUnisonVoices]     = {}; // normalised 0..1 (general path only)
     double unisonIncrements_[kMaxUnisonVoices] = {};
+    float  unisonGainLeft_[kMaxUnisonVoices]   = {};
+    float  unisonGainRight_[kMaxUnisonVoices]  = {};
+    float  unisonWidth_ = 0.0f;
+
+    static constexpr double kDriftCents = 5.0; // either way, at most
+    float    analog_ = 0.0f;
+    double   driftPhases_[kMaxUnisonVoices] = {};
+    double   driftHz_[kMaxUnisonVoices]     = {};
+    uint32_t randomState_ = 1;
 };
 
 } // namespace looper::engine

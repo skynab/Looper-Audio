@@ -23,7 +23,7 @@ namespace looper::model
     change has to consider the other's constraints. JUCE-free for the same
     reason Serialization.h is: headless round-trip tests.
 */
-inline constexpr int kPresetFormatVersion = 4; // v2: SYNTH gains the filter-envelope,
+inline constexpr int kPresetFormatVersion = 5; // v2: SYNTH gains the filter-envelope,
                                                 // sub-oscillator, and unison fields
                                                 // (see Serialization.h's matching v26)
                                                 // v3: FXSLOT gains the gate pedal
@@ -78,7 +78,11 @@ inline std::string serializePreset(const SynthPreset& preset)
         << (synth.subOscEnabled ? 1 : 0) << " "
         << num((double) synth.subOscLevel) << " "
         << synth.unisonVoices << " "
-        << num((double) synth.unisonDetuneCents) << "\n";
+        << num((double) synth.unisonDetuneCents) << " "
+        << num((double) synth.unisonWidth) << " "
+        << num((double) synth.analog) << " "
+        << num((double) synth.filterKeyTrack) << " "
+        << (synth.filterSteep ? 1 : 0) << "\n";
 
     out << "FXCHAIN " << preset.effectChain.size() << "\n";
     for (const auto& slot : preset.effectChain)
@@ -208,11 +212,14 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         double subOscLevel = 0.3;
         int    unisonVoices = 1;
         double unisonDetuneCents = 12.0;
+        double unisonWidth = 0.0, analog = 0.0, filterKeyTrack = 0.0; // absent before these existed
+        int    filterSteep = 0;
 
         ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
            >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
            >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
-           >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents;
+           >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
+           >> unisonWidth >> analog >> filterKeyTrack >> filterSteep;
 
         preset.synth.waveform        = waveform;
         preset.synth.attackMs        = (float) attackMs;
@@ -233,6 +240,10 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         preset.synth.subOscLevel        = (float) subOscLevel;
         preset.synth.unisonVoices       = unisonVoices;
         preset.synth.unisonDetuneCents  = (float) unisonDetuneCents;
+        preset.synth.unisonWidth = (float) unisonWidth;
+        preset.synth.analog = (float) analog;
+        preset.synth.filterKeyTrack = (float) filterKeyTrack;
+        preset.synth.filterSteep = filterSteep != 0;
     }
 
     if (! readTagged("FXCHAIN", rest))

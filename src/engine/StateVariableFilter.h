@@ -28,6 +28,15 @@ public:
     void setCutoff(float hz)               { cutoff_ = hz; updateCoefficients(); }
     void setResonance(float q)             { resonance_ = q; updateCoefficients(); }
 
+    /** Takes @p other's cutoff but keeps this one's resonance: for filters that
+        are swept together, since the cutoff is the costly part to work out. */
+    void matchCutoff(const StateVariableFilter& other) noexcept
+    {
+        cutoff_ = other.cutoff_;
+        g_      = other.g_;
+        updateFromG();
+    }
+
     float processSample(float v0) noexcept
     {
         const float v3 = v0 - ic2eq_;
@@ -53,7 +62,13 @@ private:
 
         constexpr float pi = 3.14159265358979f;
         const float clampedCutoff = std::clamp(cutoff_, 20.0f, (float) (sampleRate_ * 0.49));
-        const float g             = std::tan(pi * clampedCutoff / (float) sampleRate_);
+        g_ = std::tan(pi * clampedCutoff / (float) sampleRate_);
+        updateFromG();
+    }
+
+    void updateFromG() noexcept
+    {
+        const float g = g_;
         k_  = 1.0f / std::max(0.05f, resonance_);
         a1_ = 1.0f / (1.0f + g * (g + k_));
         a2_ = g * a1_;
@@ -65,7 +80,7 @@ private:
     float  resonance_  = 0.707f;
     Mode   mode_       = Mode::LowPass;
 
-    float k_ = 0.0f, a1_ = 0.0f, a2_ = 0.0f, a3_ = 0.0f;
+    float g_ = 0.0f, k_ = 0.0f, a1_ = 0.0f, a2_ = 0.0f, a3_ = 0.0f;
     float ic1eq_ = 0.0f, ic2eq_ = 0.0f;
 };
 

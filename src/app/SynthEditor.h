@@ -2,7 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
+#include <array>
 #include <functional>
+#include <vector>
 
 #include "engine/SynthTone.h"
 #include "model/SynthSettings.h"
@@ -118,14 +121,10 @@ public:
         addAndMakeVisible(waveformBox_);
 
         setupSectionHeader(ampHeader_, "Amp Envelope");
-        setupSlider(attackSlider_, "Attack", 0.0, 2000.0, 1.0, " ms",
-                    [this] { settings_.attackMs = (float) attackSlider_.getValue(); notify(); });
-        setupSlider(decaySlider_, "Decay", 0.0, 2000.0, 1.0, " ms",
-                    [this] { settings_.decayMs = (float) decaySlider_.getValue(); notify(); });
-        setupSlider(sustainSlider_, "Sustain", 0.0, 100.0, 1.0, " %",
-                    [this] { settings_.sustain = (float) (sustainSlider_.getValue() / 100.0); notify(); });
-        setupSlider(releaseSlider_, "Release", 0.0, 4000.0, 1.0, " ms",
-                    [this] { settings_.releaseMs = (float) releaseSlider_.getValue(); notify(); });
+        setupSectionHeader(filterEnvHeader_, "Filter Envelope");
+
+        for (size_t i = 0; i < kRows.size(); ++i)
+            setupRow(i);
 
         setupSectionHeader(filterHeader_, "Filter");
         filterEnabledButton_.setButtonText("On");
@@ -155,15 +154,17 @@ public:
         };
         addAndMakeVisible(filterModeBox_);
 
-        setupSlider(filterCutoffSlider_, "Cutoff", 20.0, 18000.0, 1.0, " Hz",
-                    [this] { settings_.filterCutoff = (float) filterCutoffSlider_.getValue(); notify(); });
-        filterCutoffSlider_.setSkewFactorFromMidPoint(1000.0);
-        setupSlider(filterResonanceSlider_, "Resonance", 0.1, 5.0, 0.01, " Q",
-                    [this] { settings_.filterResonance = (float) filterResonanceSlider_.getValue(); notify(); });
+        filterSlopeBox_.addItem("12 dB", 1);
+        filterSlopeBox_.addItem("24 dB", 2);
+        filterSlopeBox_.setSelectedId(1, juce::dontSendNotification);
+        filterSlopeBox_.setTooltip("How steeply the filter cuts, per octave - 24 is darker and heavier");
+        filterSlopeBox_.onChange = [this]
+        {
+            reportInstantEdit([this] { settings_.filterSteep = filterSlopeBox_.getSelectedId() == 2; notify(); });
+        };
+        addAndMakeVisible(filterSlopeBox_);
 
         setupSectionHeader(outputHeader_, "Output");
-        setupSlider(gainSlider_, "Gain", -24.0, 24.0, 0.1, " dB",
-                    [this] { settings_.gainDb = (float) gainSlider_.getValue(); notify(); });
 
         updateFilterControlsEnabled();
         setControlsVisible(false);
@@ -177,15 +178,11 @@ public:
         settings_ = settings;
 
         waveformBox_.setSelectedId(settings.waveform + 1, juce::dontSendNotification);
-        attackSlider_.setValue(settings.attackMs, juce::dontSendNotification);
-        decaySlider_.setValue(settings.decayMs, juce::dontSendNotification);
-        sustainSlider_.setValue(settings.sustain * 100.0, juce::dontSendNotification);
-        releaseSlider_.setValue(settings.releaseMs, juce::dontSendNotification);
+        for (size_t i = 0; i < kRows.size(); ++i)
+            sliders_[i].setValue(kRows[i].get(settings) * kRows[i].scale, juce::dontSendNotification);
         filterEnabledButton_.setToggleState(settings.filterEnabled, juce::dontSendNotification);
         filterModeBox_.setSelectedId(settings.filterMode + 1, juce::dontSendNotification);
-        filterCutoffSlider_.setValue(settings.filterCutoff, juce::dontSendNotification);
-        filterResonanceSlider_.setValue(settings.filterResonance, juce::dontSendNotification);
-        gainSlider_.setValue(settings.gainDb, juce::dontSendNotification);
+        filterSlopeBox_.setSelectedId(settings.filterSteep ? 2 : 1, juce::dontSendNotification);
 
         updateFilterControlsEnabled();
         setControlsVisible(true);
@@ -241,54 +238,135 @@ public:
 
         auto area = getLocalBounds();
         area.removeFromTop(kTrackHeaderHeight);
-        area = area.reduced(10);
+        area = area.reduced(juce::jmin(10, area.getWidth() / 12), juce::jmin(8, area.getHeight() / 12));
 
-        auto presetRow = area.removeFromTop(kRowHeight);
-        deletePresetButton_.setBounds(presetRow.removeFromRight(64).reduced(2, 0));
-        savePresetButton_.setBounds(presetRow.removeFromRight(64).reduced(2, 0));
-        presetBox_.setBounds(presetRow.reduced(2, 0));
+        // Everything is a line of the same height, two at the top and then two
+        // columns of them, so a short pane squeezes the lines rather than
+        // losing the last ones off the bottom.
+        const int lineHeight = juce::jlimit(1, kRowHeight, area.getHeight() / (2 + juce::jmax(kLeftLines, kRightLines)));
+
+        auto      presetRow   = area.removeFromTop(lineHeight);
+        const int buttonWidth = juce::jmin(64, presetRow.getWidth() / 4);
+        deletePresetButton_.setBounds(presetRow.removeFromRight(buttonWidth).reduced(1, 0));
+        savePresetButton_.setBounds(presetRow.removeFromRight(buttonWidth).reduced(1, 0));
+        presetBox_.setBounds(presetRow.reduced(1, 0));
 
         // Divide what's actually there rather than imposing a minimum width:
         // a minimum overflows the row in a narrow pane and the buttons past
         // the edge get zero width - present, hit-testable at nothing, and
         // indistinguishable from a button that doesn't work. Same loop, and
         // same reason, as FretboardPane's tone row.
-        auto toneRow = area.removeFromTop(kToneRowHeight);
+        auto toneRow = area.removeFromTop(lineHeight);
         for (int i = 0; i < toneButtons_.size(); ++i)
         {
             const int remaining = toneButtons_.size() - i;
             const int width     = juce::jmax(1, toneRow.getWidth() / remaining);
-            toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1));
+            toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1, 0));
         }
-        area.removeFromTop(10);
 
-        layoutHeader(oscHeader_, area);
-        layoutRow(area, waveformBox_);
-        area.removeFromTop(10);
+        auto left  = area.removeFromLeft(area.getWidth() / 2).withTrimmedRight(3);
+        auto right = area.withTrimmedLeft(3);
 
-        layoutHeader(ampHeader_, area);
-        layoutRow(area, attackSlider_);
-        layoutRow(area, decaySlider_);
-        layoutRow(area, sustainSlider_);
-        layoutRow(area, releaseSlider_);
-        area.removeFromTop(10);
+        oscHeader_.setBounds(left.removeFromTop(lineHeight));
+        waveformBox_.setBounds(left.removeFromTop(lineHeight).reduced(1, 0));
+        layoutRows(Section::Oscillator, left, lineHeight);
+        ampHeader_.setBounds(left.removeFromTop(lineHeight));
+        layoutRows(Section::Amp, left, lineHeight);
+        outputHeader_.setBounds(left.removeFromTop(lineHeight));
+        layoutRows(Section::Output, left, lineHeight);
 
-        layoutHeader(filterHeader_, area);
-        auto filterToggleRow = area.removeFromTop(kRowHeight);
-        filterEnabledButton_.setBounds(filterToggleRow.removeFromLeft(60).reduced(2));
-        filterModeBox_.setBounds(filterToggleRow.reduced(2));
-        layoutRow(area, filterCutoffSlider_);
-        layoutRow(area, filterResonanceSlider_);
-        area.removeFromTop(10);
-
-        layoutHeader(outputHeader_, area);
-        layoutRow(area, gainSlider_);
+        filterHeader_.setBounds(right.removeFromTop(lineHeight));
+        auto      filterRow = right.removeFromTop(lineHeight);
+        const int third     = filterRow.getWidth() / 3;
+        filterEnabledButton_.setBounds(filterRow.removeFromLeft(juce::jmin(50, third)).reduced(1, 0));
+        filterSlopeBox_.setBounds(filterRow.removeFromRight(juce::jmin(80, third)).reduced(1, 0));
+        filterModeBox_.setBounds(filterRow.reduced(1, 0));
+        layoutRows(Section::Filter, right, lineHeight);
+        filterEnvHeader_.setBounds(right.removeFromTop(lineHeight));
+        layoutRows(Section::FilterEnvelope, right, lineHeight);
     }
 
 private:
-    static constexpr int kRowHeight     = 26;
-    static constexpr int kHeaderHeight  = 22;
-    static constexpr int kToneRowHeight = 22;
+    static constexpr int kRowHeight = 24;
+
+    enum class Section { Oscillator, Amp, Output, Filter, FilterEnvelope };
+
+    /** One slider: which setting it drives and how it is shown. A table, so that
+        a control can't be laid out without also being parented and wired. */
+    struct Row
+    {
+        Section     section;
+        const char* name;
+        const char* tooltip;
+        double low, high, step;
+        double scale;    // slider value per setting unit
+        double midPoint; // the value at the slider's middle, or 0 for evenly spread
+        const char* suffix;
+        double (*get)(const model::SynthSettings&);
+        void (*set)(model::SynthSettings&, double);
+    };
+
+    template <float model::SynthSettings::* field>
+    static double getField(const model::SynthSettings& s) { return (double) (s.*field); }
+    template <float model::SynthSettings::* field>
+    static void setField(model::SynthSettings& s, double value) { s.*field = (float) value; }
+
+    using S = model::SynthSettings;
+    static double getVoices(const S& s) { return (double) s.unisonVoices; }
+    static void   setVoices(S& s, double value) { s.unisonVoices = juce::roundToInt(value); }
+    static double getSub(const S& s) { return s.subOscEnabled ? (double) s.subOscLevel : 0.0; }
+    static void   setSub(S& s, double value)
+    {
+        s.subOscEnabled = value > 0.0;
+        s.subOscLevel   = (float) value;
+    }
+
+    static constexpr std::array<Row, 18> kRows {{
+        { Section::Oscillator, "Voices", "Copies of the oscillator on every note - more is thicker",
+          1.0, 7.0, 1.0, 1.0, 0.0, "", getVoices, setVoices },
+        { Section::Oscillator, "Detune", "How far apart the copies are tuned (needs two or more voices)",
+          0.0, 50.0, 0.1, 1.0, 0.0, " cents", getField<&S::unisonDetuneCents>, setField<&S::unisonDetuneCents> },
+        { Section::Oscillator, "Width", "Spreads the copies left to right (needs two or more voices)",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::unisonWidth>, setField<&S::unisonWidth> },
+        { Section::Oscillator, "Analog", "Oscillators that drift slightly and never start a note the same way twice",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::analog>, setField<&S::analog> },
+        { Section::Oscillator, "Sub", "A pure tone an octave below, for weight",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getSub, setSub },
+
+        { Section::Amp, "Attack", "How long the note takes to reach full volume",
+          0.0, 2000.0, 1.0, 1.0, 200.0, " ms", getField<&S::attackMs>, setField<&S::attackMs> },
+        { Section::Amp, "Decay", "How long it takes to settle from there to the sustain level",
+          0.0, 2000.0, 1.0, 1.0, 400.0, " ms", getField<&S::decayMs>, setField<&S::decayMs> },
+        { Section::Amp, "Sustain", "The level it holds while the note is down",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::sustain>, setField<&S::sustain> },
+        { Section::Amp, "Release", "How long it takes to die away after the note ends",
+          0.0, 4000.0, 1.0, 1.0, 600.0, " ms", getField<&S::releaseMs>, setField<&S::releaseMs> },
+
+        { Section::Output, "Gain", "This synth's own level, before the track's effects",
+          -24.0, 24.0, 0.1, 1.0, 0.0, " dB", getField<&S::gainDb>, setField<&S::gainDb> },
+
+        { Section::Filter, "Cutoff", "Where the filter starts to cut",
+          20.0, 18000.0, 1.0, 1.0, 1000.0, " Hz", getField<&S::filterCutoff>, setField<&S::filterCutoff> },
+        { Section::Filter, "Resonance", "Emphasis right at the cutoff",
+          0.1, 5.0, 0.01, 1.0, 0.0, " Q", getField<&S::filterResonance>, setField<&S::filterResonance> },
+        { Section::Filter, "Key track", "How far the cutoff follows the note, so high notes stay as bright as low ones",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::filterKeyTrack>, setField<&S::filterKeyTrack> },
+
+        { Section::FilterEnvelope, "Amount", "How far each note sweeps the cutoff, up or down",
+          -10000.0, 10000.0, 10.0, 1.0, 0.0, " Hz", getField<&S::filterEnvAmount>, setField<&S::filterEnvAmount> },
+        { Section::FilterEnvelope, "Attack", "How long the sweep takes to get there",
+          0.0, 2000.0, 1.0, 1.0, 200.0, " ms", getField<&S::filterEnvAttackMs>, setField<&S::filterEnvAttackMs> },
+        { Section::FilterEnvelope, "Decay", "How long it takes to fall back to its sustain level",
+          0.0, 2000.0, 1.0, 1.0, 400.0, " ms", getField<&S::filterEnvDecayMs>, setField<&S::filterEnvDecayMs> },
+        { Section::FilterEnvelope, "Sustain", "How much of the sweep stays while the note is down",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::filterEnvSustain>, setField<&S::filterEnvSustain> },
+        { Section::FilterEnvelope, "Release", "How long the sweep takes to close after the note ends",
+          0.0, 4000.0, 1.0, 1.0, 600.0, " ms", getField<&S::filterEnvReleaseMs>, setField<&S::filterEnvReleaseMs> },
+    }};
+
+    // Lines in each column: headers and dropdowns, plus that column's sliders.
+    static constexpr int kLeftLines  = 4 + 10;
+    static constexpr int kRightLines = 3 + 8;
 
     void setupSectionHeader(juce::Label& label, const juce::String& text)
     {
@@ -298,13 +376,29 @@ private:
         addAndMakeVisible(label);
     }
 
-    void setupSlider(juce::Slider& slider, const juce::String& suffix, double lo, double hi, double step,
-                     const juce::String& unitSuffix, std::function<void()> onChange)
+    void setupRow(size_t i)
     {
-        slider.setRange(lo, hi, step);
-        slider.setTextValueSuffix(unitSuffix);
-        slider.setName(suffix);
-        slider.onValueChange = std::move(onChange);
+        const auto& row    = kRows[i];
+        auto&       slider = sliders_[i];
+
+        labels_[i].setText(row.name, juce::dontSendNotification);
+        labels_[i].setFont(juce::Font(juce::FontOptions(12.0f)));
+        labels_[i].setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.7f));
+        labels_[i].setMinimumHorizontalScale(0.7f);
+        addAndMakeVisible(labels_[i]);
+
+        slider.setRange(row.low, row.high, row.step);
+        if (row.midPoint > 0.0)
+            slider.setSkewFactorFromMidPoint(row.midPoint);
+        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 66, 18);
+        slider.setTextValueSuffix(row.suffix);
+        slider.setName(row.name);
+        slider.setTooltip(row.tooltip);
+        slider.onValueChange = [this, i]
+        {
+            kRows[i].set(settings_, sliders_[i].getValue() / kRows[i].scale);
+            notify();
+        };
         slider.onDragStart = [this] { if (onSettingsDragStart) onSettingsDragStart(); };
         slider.onDragEnd   = [this] { if (onSettingsDragEnd)   onSettingsDragEnd(); };
         addAndMakeVisible(slider);
@@ -320,11 +414,6 @@ private:
         if (onSettingsDragEnd) onSettingsDragEnd();
     }
 
-    void layoutHeader(juce::Label& label, juce::Rectangle<int>& area)
-    {
-        label.setBounds(area.removeFromTop(kHeaderHeight));
-    }
-
     /** Same top strip resized() carves out before the rest of the layout —
         kept in one place so paint() and resized() can't drift apart. */
     juce::Rectangle<int> headerBounds() const
@@ -332,18 +421,26 @@ private:
         return getLocalBounds().removeFromTop(kTrackHeaderHeight);
     }
 
-    void layoutRow(juce::Rectangle<int>& area, juce::Component& control)
+    void layoutRows(Section section, juce::Rectangle<int>& column, int lineHeight)
     {
-        control.setBounds(area.removeFromTop(kRowHeight).reduced(0, 2));
-        area.removeFromTop(2);
+        for (size_t i = 0; i < kRows.size(); ++i)
+        {
+            if (kRows[i].section != section)
+                continue;
+            auto line = column.removeFromTop(lineHeight);
+            labels_[i].setBounds(line.removeFromLeft(juce::jmin(64, line.getWidth() / 3)));
+            sliders_[i].setBounds(line);
+        }
     }
 
     void updateFilterControlsEnabled()
     {
         const bool on = filterEnabledButton_.getToggleState();
         filterModeBox_.setEnabled(on);
-        filterCutoffSlider_.setEnabled(on);
-        filterResonanceSlider_.setEnabled(on);
+        filterSlopeBox_.setEnabled(on);
+        for (size_t i = 0; i < kRows.size(); ++i)
+            if (kRows[i].section == Section::Filter || kRows[i].section == Section::FilterEnvelope)
+                sliders_[i].setEnabled(on);
     }
 
     /** Every control this pane shows and hides, in one place — see the same
@@ -356,11 +453,15 @@ private:
         std::vector<juce::Component*> controls {
             &presetBox_, &savePresetButton_, &deletePresetButton_,
             &oscHeader_, &waveformBox_, &ampHeader_,
-            &attackSlider_, &decaySlider_, &sustainSlider_, &releaseSlider_, &filterHeader_,
-            &filterEnabledButton_, &filterModeBox_, &filterCutoffSlider_, &filterResonanceSlider_,
-            &outputHeader_, &gainSlider_
+            &filterHeader_, &filterEnabledButton_, &filterModeBox_, &filterSlopeBox_,
+            &filterEnvHeader_, &outputHeader_
         };
 
+        for (size_t i = 0; i < kRows.size(); ++i)
+        {
+            controls.push_back(&labels_[i]);
+            controls.push_back(&sliders_[i]);
+        }
         for (auto* button : toneButtons_)
             controls.push_back(button);
 
@@ -397,15 +498,16 @@ private:
     juce::ComboBox   waveformBox_;
 
     juce::Label      ampHeader_;
-    juce::Slider      attackSlider_, decaySlider_, sustainSlider_, releaseSlider_;
 
     juce::Label       filterHeader_;
     juce::TextButton  filterEnabledButton_;
-    juce::ComboBox    filterModeBox_;
-    juce::Slider      filterCutoffSlider_, filterResonanceSlider_;
+    juce::ComboBox    filterModeBox_, filterSlopeBox_;
+    juce::Label       filterEnvHeader_;
 
     juce::Label       outputHeader_;
-    juce::Slider      gainSlider_;
+
+    std::array<juce::Slider, 18> sliders_;
+    std::array<juce::Label, 18>  labels_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SynthEditor)
 };

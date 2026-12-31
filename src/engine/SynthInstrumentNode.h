@@ -33,6 +33,7 @@ public:
         {
             auto* voice = new SynthVoice();
             voice->setADSR(params);
+            voice->setSeed((uint32_t) i + 1);
             voice->setPerformance(&synth_.performance);
             synth_.addVoice(voice);
         }
@@ -72,6 +73,15 @@ public:
     void setUnisonVoices(int voices)       { unisonVoices_.store(voices, std::memory_order_relaxed); }
     void setUnisonDetuneCents(float cents) { unisonDetuneCents_.store(cents, std::memory_order_relaxed); }
 
+    /** See model::SynthSettings: width, analog and key tracking are 0..1. */
+    void setCharacter(float unisonWidth, float analog, float filterKeyTrack, bool filterSteep)
+    {
+        unisonWidth_.store(unisonWidth, std::memory_order_relaxed);
+        analog_.store(analog, std::memory_order_relaxed);
+        filterKeyTrack_.store(filterKeyTrack, std::memory_order_relaxed);
+        filterSteep_.store(filterSteep, std::memory_order_relaxed);
+    }
+
 private:
     void refreshVoiceSettings()
     {
@@ -98,6 +108,11 @@ private:
 
         settings.unisonVoices      = unisonVoices_.load(std::memory_order_relaxed);
         settings.unisonDetuneCents = unisonDetuneCents_.load(std::memory_order_relaxed);
+
+        settings.unisonWidth    = unisonWidth_.load(std::memory_order_relaxed);
+        settings.analog         = analog_.load(std::memory_order_relaxed);
+        settings.filterKeyTrack = filterKeyTrack_.load(std::memory_order_relaxed);
+        settings.filterSteep    = filterSteep_.load(std::memory_order_relaxed);
 
         settings.outputGain = juce::Decibels::decibelsToGain(gainDb_.load(std::memory_order_relaxed));
 
@@ -154,6 +169,10 @@ private:
     std::atomic<float> subOscLevel_        { 0.3f };
     std::atomic<int>   unisonVoices_       { 1 };
     std::atomic<float> unisonDetuneCents_  { 12.0f };
+    std::atomic<float> unisonWidth_        { 0.0f };
+    std::atomic<float> analog_             { 0.0f };
+    std::atomic<float> filterKeyTrack_     { 0.0f };
+    std::atomic<bool>  filterSteep_        { false };
 };
 
 } // namespace looper::engine

@@ -111,8 +111,10 @@ namespace looper::model
           every field after it; those are recognised and read correctly.
       45  + BENDS/BEND and VOLUMES/VOLUME after a clip's pedals: its pitch-bend
           and volume curves. Absent in older files, which had neither.
-      46  + a piano's resonance, at the end of PIANO. */
-inline constexpr int kFormatVersion = 46;
+      46  + a piano's resonance, at the end of PIANO.
+      47  + a synth's unison width, analog, filter key tracking and steep
+          filter, at the end of SYNTH. */
+inline constexpr int kFormatVersion = 47;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -316,7 +318,11 @@ inline std::string serialize(const Song& song)
             << (synth.subOscEnabled ? 1 : 0) << " "
             << detail::num((double) synth.subOscLevel) << " "
             << synth.unisonVoices << " "
-            << detail::num((double) synth.unisonDetuneCents) << "\n";
+            << detail::num((double) synth.unisonDetuneCents) << " "
+            << detail::num((double) synth.unisonWidth) << " "
+            << detail::num((double) synth.analog) << " "
+            << detail::num((double) synth.filterKeyTrack) << " "
+            << (synth.filterSteep ? 1 : 0) << "\n";
 
         const auto& guitar = track.guitarSettings;
         out << "GUITAR";
@@ -936,10 +942,13 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double subOscLevel = 0.3;
             int    unisonVoices = 1;
             double unisonDetuneCents = 12.0;
+            double unisonWidth = 0.0, analog = 0.0, filterKeyTrack = 0.0; // absent before these existed
+            int    filterSteep = 0;
             ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
                >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
                >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
-               >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents;
+               >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
+               >> unisonWidth >> analog >> filterKeyTrack >> filterSteep;
             track.synthSettings.waveform        = waveform;
             track.synthSettings.attackMs        = (float) attackMs;
             track.synthSettings.decayMs         = (float) decayMs;
@@ -959,6 +968,10 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             track.synthSettings.subOscLevel        = (float) subOscLevel;
             track.synthSettings.unisonVoices       = unisonVoices;
             track.synthSettings.unisonDetuneCents  = (float) unisonDetuneCents;
+            track.synthSettings.unisonWidth = (float) unisonWidth;
+            track.synthSettings.analog = (float) analog;
+            track.synthSettings.filterKeyTrack = (float) filterKeyTrack;
+            track.synthSettings.filterSteep = filterSteep != 0;
         }
 
         if (readTagged("GUITAR", rest)) // added in v19; older files keep the defaults
