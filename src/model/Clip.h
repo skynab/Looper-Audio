@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "engine/Pattern.h"
 
@@ -10,6 +11,15 @@ enum class ClipType
 {
     Instrument, // holds a MIDI Pattern
     Audio       // references an audio file
+};
+
+/** One of several recordings of the same clip; see model/ClipTakes.h. */
+struct ClipTake
+{
+    std::string     audioFile;
+    engine::Pattern pattern;
+
+    bool operator==(const ClipTake&) const = default;
 };
 
 /** A clip placed on a track's timeline. Times are in quarter-note beats. */
@@ -48,6 +58,11 @@ struct Clip
         existed sounding exactly as it did: an unwarped audio clip plays at its
         own rate, the behaviour AudioFilePlayerNode has always had. */
     bool warpEnabled = false;
+
+    /** The passes of a loop recording, and which of them is playing. Empty for
+        a clip recorded or drawn once. */
+    std::vector<ClipTake> takes;
+    int                   activeTake = 0;
 
     bool operator==(const Clip&) const = default;
 };

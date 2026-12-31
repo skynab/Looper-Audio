@@ -19,6 +19,8 @@ add_executable(looper_tests
   engine/MetronomeMathTests.cpp
   engine/MidiCaptureTests.cpp
   engine/MidiRecorderTests.cpp
+  engine/LoopTakesTests.cpp
+  engine/ControllerInboxTests.cpp
   engine/NoteOpsTests.cpp
   engine/RecordingLatencyTests.cpp
   engine/OscillatorTests.cpp
@@ -119,7 +121,13 @@ if (LOOPER_BUILD_APP)
     gui/RecoveryStoreTests.cpp
     gui/PluginNodeTests.cpp
     gui/PaneLayoutTests.cpp
+    gui/TrackPoolTests.cpp
+    gui/LoopSectionTests.cpp
+    gui/AudioEngineTests.cpp
+    gui/EffectAutomationTests.cpp
+    gui/PluginInstrumentTests.cpp
     gui/PaneWiringTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/engine/AudioEngine.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)
 
   target_include_directories(looper_gui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)

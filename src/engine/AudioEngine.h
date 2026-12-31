@@ -34,6 +34,7 @@
 #include "engine/MasterBusNode.h"
 #include "engine/MasteringProcessor.h"
 #include "engine/Metronome.h"
+#include "engine/ControllerInbox.h"
 #include "engine/PluginHost.h"
 #include "engine/PluginNode.h"
 #include "engine/Pattern.h"
@@ -107,10 +108,16 @@ class AudioEngine final : public juce::AudioIODeviceCallback,
                           public juce::MidiInputCallback
 {
 public:
-    static constexpr int kMaxTracks = 8;
+    /** How many tracks a song can play, group buses included. Slots nobody is
+        using are never prepared (see prepareTrackSlots), so this can be generous. */
+    static constexpr int kMaxTracks = 64;
 
     /** Opens @p savedDevices, from savedAudioDevices(), or the system defaults. */
     explicit AudioEngine(const juce::String& savedDevices = {});
+
+    /** Opens no device and no MIDI input, for tests that play the device's part. */
+    struct WithoutDevice {};
+    explicit AudioEngine(WithoutDevice);
     ~AudioEngine() override;
 
     juce::AudioDeviceManager& deviceManager() noexcept { return deviceManager_; }
@@ -278,7 +285,9 @@ public:
 
     /** Arms a take, streamed to @p destination as it is played. Returns false
         if there is no input device or the file could not be opened. */
-    bool beginRecording(const juce::File& destination);
+    /** @p startFrom is where the transport will be when it starts rolling, for a
+        caller that has just asked for a seek; -1 means where it is now. */
+    bool beginRecording(const juce::File& destination, int64_t startFrom = -1);
 
     /** True while a count-in is still running — the transport is rolling but
         nothing is being captured yet. */
@@ -311,7 +320,7 @@ public:
         absent simply sends nothing, which is an empty take rather than an
         error. Count-in is shared with the audio path (see setCountInBars).
     */
-    void beginMidiRecording();
+    void beginMidiRecording(int64_t startFrom = -1);
 
     /** True while a MIDI take's count-in is still running. */
     bool isMidiCountingIn() const noexcept { return midiRecorder_.leadInRemaining() > 0; }
@@ -327,6 +336,7 @@ public:
         or -1. The start is what positions the clip; the end is what bounds a
         note still held when the take stopped. */
     int64_t midiTakeStartSample() const noexcept { return midiRecorder_.startPlayheadSamples(); }
+    int64_t midiTakeLengthSamples() const noexcept { return midiRecorder_.takeLengthSamples(); }
     int64_t midiTakeEndSample() const noexcept { return midiRecorder_.endPlayheadSamples(); }
 
     /** Moves everything captured since the last call onto @p destination.
@@ -341,6 +351,9 @@ public:
     void setInputMonitoring(bool on) { inputMonitoring_.store(on, std::memory_order_relaxed); }
     bool isInputMonitoring() const noexcept { return inputMonitoring_.load(std::memory_order_relaxed); }
     void setInputMonitorGain(float gain) { inputMonitorGain_.store(gain, std::memory_order_relaxed); }
+
+    /** The knobs and faders of whatever MIDI controllers are connected. */
+    ControllerInbox& controllers() noexcept { return controllers_; }
 
     // ---- multi-track control (message thread) ----
     int  maxTracks() const noexcept { return kMaxTracks; }
@@ -687,7 +700,9 @@ private:
     juce::AudioFormatManager          formatManager_;
     juce::MidiMessageCollector        midiCollector_;
     juce::MidiKeyboardState           keyboardState_;
+    ControllerInbox                   controllers_;
     juce::MidiBuffer                  incomingMidi_;
+    juce::MidiBuffer                  segmentMidi_; // the part of it before or after a loop wraps
     rt::SpscRingBuffer<EngineCommand> commandQueue_ { 1024 };
 
     std::array<InstrumentTrack, kMaxTracks> tracks_;
@@ -764,11 +779,20 @@ private:
     /** The count-in for a take about to be armed, in samples, from the tempo
         in force where it will start. Message thread; shared by both
         recorders so a MIDI take and an audio take count in identically. */
-    int64_t countInLeadInSamples() const;
+    int64_t countInLeadInSamples(int64_t startFrom) const;
 
     /** Translates a block's note messages into PODs and offers them to the
         MIDI recorder. Audio thread; allocation-free. */
     void captureMidi(const juce::MidiBuffer& midi, const ProcessContext& context) noexcept;
+
+    /** Renders @p numSamples in which the transport doesn't jump. */
+    void renderSegment(const float* const* input, int numInputChannels,
+                       juce::AudioBuffer<float>& output, juce::MidiBuffer& midi, int numSamples);
+
+    /** Prepares the slots in use, and leaves the rest to setActiveTrackCount. */
+    void prepareTrackSlots(double sampleRate, int blockSize);
+    bool   renderingOffline_   = false; // chains are being built for an export
+    double preparedSampleRate_ = 0.0; // what the slots in use were prepared for
 
     /** Rebuilds and submits a track's chain from chainStructure_. Message
         thread. Also called when the device (re)starts, since a chain must be
@@ -782,6 +806,14 @@ private:
     std::array<std::vector<EffectSlotSpec>, kMaxTracks> chainStructure_;
     PluginHost                                         pluginHost_;
     std::array<EffectChain*, kMaxTracks>                submittedChain_ {};
+
+    // Every slot's settings as last pushed, for a rebuild that isn't an edit
+    // (an export, a new device) to give its new nodes.
+    std::array<std::vector<EffectSlotParams>, kMaxTracks> chainParams_;
+
+    // Which effect settings the automation last submitted was moving, so that
+    // the next can put back those it leaves alone.
+    std::array<std::vector<std::pair<int, const EffectParam*>>, kMaxTracks> automatedParams_;
     int                                                 currentBlockSize_ = 512;
 
     juce::String loadedClipName_;

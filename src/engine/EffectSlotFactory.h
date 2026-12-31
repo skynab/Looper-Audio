@@ -1,8 +1,10 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 
 #include "engine/EffectChain.h"
+#include "engine/EffectParams.h"
 #include "model/Effects.h"
 
 namespace looper::engine
@@ -98,6 +100,65 @@ inline EffectSlotParams toSlotParams(const model::EffectSlot& slot)
     params.gateHoldMs      = slot.gate.holdMs;
     params.gateReleaseMs   = slot.gate.releaseMs;
     return params;
+}
+
+/** The document's copy of what @p param sets, or nullptr if this isn't an effect
+    that has it. The other direction from toSlotParams, one setting at a time. */
+inline float* slotValue(model::EffectSlot& slot, const EffectParam& param)
+{
+    const std::pair<float EffectSlotParams::*, float*> places[] = {
+        { &EffectSlotParams::filterCutoff, &slot.filter.cutoff },
+        { &EffectSlotParams::filterResonance, &slot.filter.resonance },
+        { &EffectSlotParams::delayTimeMs, &slot.delay.timeMs },
+        { &EffectSlotParams::delayFeedback, &slot.delay.feedback },
+        { &EffectSlotParams::delayMix, &slot.delay.mix },
+        { &EffectSlotParams::delayTone, &slot.delay.tone },
+        { &EffectSlotParams::reverbRoomSize, &slot.reverb.roomSize },
+        { &EffectSlotParams::reverbDamping, &slot.reverb.damping },
+        { &EffectSlotParams::reverbMix, &slot.reverb.mix },
+        { &EffectSlotParams::driveAmount, &slot.drive.drive },
+        { &EffectSlotParams::driveTone, &slot.drive.tone },
+        { &EffectSlotParams::driveLevel, &slot.drive.level },
+        { &EffectSlotParams::driveAsymmetry, &slot.drive.asymmetry },
+        { &EffectSlotParams::compThresholdDb, &slot.compressor.thresholdDb },
+        { &EffectSlotParams::compRatio, &slot.compressor.ratio },
+        { &EffectSlotParams::compAttackMs, &slot.compressor.attackMs },
+        { &EffectSlotParams::compReleaseMs, &slot.compressor.releaseMs },
+        { &EffectSlotParams::compMakeUpDb, &slot.compressor.makeUpDb },
+        { &EffectSlotParams::tremoloRateHz, &slot.tremolo.rateHz },
+        { &EffectSlotParams::tremoloDepth, &slot.tremolo.depth },
+        { &EffectSlotParams::chorusRateHz, &slot.chorus.rateHz },
+        { &EffectSlotParams::chorusDepth, &slot.chorus.depth },
+        { &EffectSlotParams::chorusMix, &slot.chorus.mix },
+        { &EffectSlotParams::wobbleRateBeats, &slot.wobble.rateBeats },
+        { &EffectSlotParams::wobbleDepth, &slot.wobble.depth },
+        { &EffectSlotParams::wobbleBaseCutoffHz, &slot.wobble.baseCutoffHz },
+        { &EffectSlotParams::wobbleResonance, &slot.wobble.resonance },
+        { &EffectSlotParams::wobbleMix, &slot.wobble.mix },
+        { &EffectSlotParams::gateThresholdDb, &slot.gate.thresholdDb },
+        { &EffectSlotParams::gateRangeDb, &slot.gate.rangeDb },
+        { &EffectSlotParams::gateAttackMs, &slot.gate.attackMs },
+        { &EffectSlotParams::gateHoldMs, &slot.gate.holdMs },
+        { &EffectSlotParams::gateReleaseMs, &slot.gate.releaseMs },
+        { &EffectSlotParams::eqLowShelfHz, &slot.eqPedal.lowShelfHz },
+        { &EffectSlotParams::eqLowShelfDb, &slot.eqPedal.lowShelfDb },
+        { &EffectSlotParams::eqMidHz, &slot.eqPedal.midHz },
+        { &EffectSlotParams::eqMidDb, &slot.eqPedal.midDb },
+        { &EffectSlotParams::eqMidQ, &slot.eqPedal.midQ },
+        { &EffectSlotParams::eqHighShelfHz, &slot.eqPedal.highShelfHz },
+        { &EffectSlotParams::eqHighShelfDb, &slot.eqPedal.highShelfDb },
+    };
+    if ((int) slot.kind == (int) param.kind)
+        for (const auto& [field, value] : places)
+            if (field == param.field)
+                return value;
+    return nullptr;
+}
+
+inline void setSlotValue(model::EffectSlot& slot, const EffectParam& param, float value)
+{
+    if (auto* place = slotValue(slot, param))
+        *place = value;
 }
 
 /** The node for @p slot, already configured - which is what every caller

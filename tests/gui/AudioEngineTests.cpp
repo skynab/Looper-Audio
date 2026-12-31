@@ -1,0 +1,160 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <engine/AudioEngine.h>
+
+#include <cmath>
+#include <memory>
+#include <vector>
+
+// The real engine, with this test in the place of an audio device.
+
+using namespace looper;
+using namespace looper::engine;
+
+namespace
+{
+    constexpr double kRate = 48000.0;
+
+    class PretendDevice final : public juce::AudioIODevice
+    {
+    public:
+        explicit PretendDevice(int block) : juce::AudioIODevice("Pretend", "Pretend"), block_(block) {}
+
+        juce::StringArray   getOutputChannelNames() override { return { "L", "R" }; }
+        juce::StringArray   getInputChannelNames() override { return {}; }
+        juce::Array<double> getAvailableSampleRates() override { return { kRate }; }
+        juce::Array<int>    getAvailableBufferSizes() override { return { block_ }; }
+        int                 getDefaultBufferSize() override { return block_; }
+        juce::String open(const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+        void close() override {}
+        bool isOpen() override { return true; }
+        void start(juce::AudioIODeviceCallback*) override {}
+        void stop() override {}
+        bool isPlaying() override { return true; }
+        juce::String getLastError() override { return {}; }
+        int  getCurrentBufferSizeSamples() override { return block_; }
+        double getCurrentSampleRate() override { return kRate; }
+        int  getCurrentBitDepth() override { return 32; }
+        juce::BigInteger getActiveOutputChannels() const override { return 3; }
+        juce::BigInteger getActiveInputChannels() const override { return 0; }
+        int getOutputLatencyInSamples() override { return 0; }
+        int getInputLatencyInSamples() override { return 0; }
+
+    private:
+        int block_;
+    };
+
+    struct Rig
+    {
+        juce::ScopedJuceInitialiser_GUI juce;
+        std::unique_ptr<AudioEngine>    engine = std::make_unique<AudioEngine>(AudioEngine::WithoutDevice {});
+        int                             block;
+
+        explicit Rig(int blockSize = 512) : block(blockSize)
+        {
+            PretendDevice device(block);
+            engine->audioDeviceAboutToStart(&device);
+        }
+
+        std::vector<float> play(int blocks)
+        {
+            std::vector<float> heard;
+            juce::AudioBuffer<float> out(2, block);
+            for (int i = 0; i < blocks; ++i)
+            {
+                engine->audioDeviceIOCallbackWithContext(nullptr, 0, out.getArrayOfWritePointers(), 2, block, {});
+                heard.insert(heard.end(), out.getReadPointer(0), out.getReadPointer(0) + block);
+            }
+            return heard;
+        }
+    };
+
+    /** A clip of held notes, one a beat. */
+    ClipSlot steadyNotes(double beats)
+    {
+        ClipSlot slot;
+        slot.lengthBeats = slot.pattern.lengthBeats = beats;
+        for (int i = 0; i < (int) beats; ++i)
+            slot.pattern.notes.push_back({ (double) i, 0.9, 60, 0.8f });
+        return slot;
+    }
+
+    double level(const std::vector<float>& x)
+    {
+        double sum = 0.0;
+        for (float s : x) sum += (double) s * s;
+        return std::sqrt(sum / (double) std::max<size_t>(1, x.size()));
+    }
+
+    double level(const juce::AudioBuffer<float>& x) { return x.getRMSLevel(0, 0, x.getNumSamples()); }
+
+    /** A low-pass so far down that next to nothing gets through. */
+    EffectSlotParams shut()
+    {
+        EffectSlotParams params;
+        params.enabled      = true;
+        params.filterCutoff = 25.0f;
+        return params;
+    }
+}
+
+TEST_CASE("Exporting keeps a track's effects, and so does playing on afterwards", "[gui][engine]")
+{
+    Rig  rig;
+    auto& engine = *rig.engine;
+    engine.setTrackClips(0, { steadyNotes(8.0) });
+    engine.setActiveTrackCount(1);
+
+    AudioEngine::OfflineRenderOptions options;
+    options.lengthBeats = 4.0;
+    const double open = level(engine.renderOffline(options));
+    REQUIRE(open > 0.01);
+
+    engine.setTrackEffectChain(0, { { EffectNodeKind::Filter, {}, {}, {} } });
+    engine.setTrackEffectSlotParams(0, 0, shut());
+    CHECK(level(engine.renderOffline(options)) < open * 0.05);
+
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+    CHECK(level(rig.play(100)) < open * 0.05);
+}
+
+TEST_CASE("A track added while the engine runs is ready to play", "[gui][engine][tracks]")
+{
+    Rig  rig;
+    auto& engine = *rig.engine;
+    engine.setActiveTrackCount(1);
+    rig.play(2);
+
+    const int last = AudioEngine::kMaxTracks - 1;
+    engine.setTrackClips(last, { steadyNotes(8.0) });
+    engine.setActiveTrackCount(AudioEngine::kMaxTracks);
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+    CHECK(level(rig.play(50)) > 0.01);
+}
+
+TEST_CASE("A loop that ends inside a block sounds the same every time round", "[gui][engine][loop]")
+{
+    // One beat at 120 BPM is 24000 samples: no multiple of the block.
+    Rig  rig(500 + 17);
+    auto& engine = *rig.engine;
+    engine.setTrackClips(0, { steadyNotes(8.0) });
+    engine.setTrackSynthReleaseMs(0, 1.0f);
+    engine.setActiveTrackCount(1);
+    engine.postCommand({ EngineCommand::Type::SetLoopRegion, 24000.0, 48000.0 });
+    engine.postCommand({ EngineCommand::Type::SetLooping, 1.0, 0.0 });
+    engine.postCommand({ EngineCommand::Type::Seek, 24000.0, 0.0 });
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+
+    const auto heard = rig.play(200);
+    REQUIRE(heard.size() > 96000);
+
+    // The attack is what went missing: compare how loud the first moments are.
+    const auto start = [&](int pass)
+    {
+        const auto from = heard.begin() + pass * 24000;
+        return level(std::vector<float>(from, from + 2400));
+    };
+    REQUIRE(start(0) > 0.001);
+    for (int pass = 1; pass < 4; ++pass)
+        CHECK(std::abs(start(pass) - start(0)) < start(0) * 0.1);
+}

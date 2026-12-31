@@ -447,6 +447,7 @@ private:
 
     bool isValidSlot(int index) const { return index >= 0 && index < (int) chain_.size(); }
 
+public:
     static juce::String slotLabel(const model::EffectSlot& slot)
     {
         switch (slot.kind)
@@ -464,11 +465,14 @@ private:
             case model::EffectKind::Plugin:
                 // A plugin the machine no longer has still names itself, which
                 // is the whole reason the document stores the name.
-                return slot.plugin.name.empty() ? juce::String("(missing plugin)")
-                                                : juce::String(slot.plugin.name);
+                return (slot.plugin.isInstrument ? "Instrument: " : "")
+                     + (slot.plugin.name.empty() ? juce::String("(missing plugin)")
+                                                 : juce::String(slot.plugin.name));
         }
         return {};
     }
+
+private:
 
     void showAddMenu()
     {
@@ -500,12 +504,20 @@ private:
         }
         else
         {
-            juce::PopupMenu pluginMenu;
+            // An instrument isn't an effect: it plays the track's notes in place
+            // of the track's own sound, so it is offered separately.
+            juce::PopupMenu effectMenu, instrumentMenu;
             for (int i = 0; i < (int) plugins_.size(); ++i)
-                pluginMenu.addItem(100 + i, plugins_[(size_t) i].name + "  (" + plugins_[(size_t) i].format + ")");
-            pluginMenu.addSeparator();
-            pluginMenu.addItem(4, "Rescan...");
-            menu.addSubMenu("Plugins", pluginMenu);
+            {
+                const auto& plugin = plugins_[(size_t) i];
+                (plugin.isInstrument ? instrumentMenu : effectMenu)
+                    .addItem(100 + i, plugin.name + "  (" + plugin.format + ")");
+            }
+            if (instrumentMenu.getNumItems() > 0)
+                menu.addSubMenu("Plugin Instruments", instrumentMenu);
+            if (effectMenu.getNumItems() > 0)
+                menu.addSubMenu("Plugin Effects", effectMenu);
+            menu.addItem(4, "Rescan plugins...");
         }
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addButton_),

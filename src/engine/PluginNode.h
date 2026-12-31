@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -27,23 +28,30 @@ namespace looper::engine
     extends into third-party code.
 */
 class PluginNode final : public EffectProcessor,
-                         private juce::AudioProcessorListener
+                         private juce::AudioProcessorListener,
+                         private juce::AudioPlayHead
 {
 public:
     /** @p instance may be null, for a plugin this machine doesn't have: the node
-        then passes audio through, and keeps its place in the chain. */
-    explicit PluginNode(std::unique_ptr<juce::AudioPluginInstance> instance)
-        : instance_(std::move(instance))
+        then passes audio through, and keeps its place in the chain.
+
+        @p instrument makes it the track's instrument: it plays the track's
+        notes, and its sound replaces whatever reaches it. */
+    explicit PluginNode(std::unique_ptr<juce::AudioPluginInstance> instance, bool instrument = false)
+        : instance_(std::move(instance)), instrument_(instrument)
     {
-        // Pre-allocated so processBlock never has to grow it. Insert effects
-        // get no MIDI, but processBlock requires a buffer regardless.
-        midi_.ensureSize(256);
+        // Pre-allocated so processBlock never has to grow it. Effects get no
+        // MIDI, but processBlock requires a buffer regardless.
+        midi_.ensureSize(4096);
 
         defaults_ = saveState();
         baseline_ = defaults_;
 
         if (instance_ != nullptr)
+        {
             instance_->addListener(this);
+            instance_->setPlayHead(this);
+        }
     }
 
     ~PluginNode() override
@@ -51,6 +59,7 @@ public:
         if (instance_ != nullptr)
         {
             instance_->removeListener(this);
+            instance_->setPlayHead(nullptr);
             instance_->releaseResources();
         }
     }
@@ -64,21 +73,60 @@ public:
 
         // Ask for stereo in/out. A plugin that refuses keeps whatever layout
         // it has; process() below copes with a mismatch rather than assuming.
-        instance_->setPlayConfigDetails(2, 2, sampleRate, blockSize);
+        if (instrument_)
+        {
+            askForStereoOutOnly();
+            instance_->setRateAndBufferSizeDetails(sampleRate, blockSize);
+        }
+        else
+        {
+            instance_->setPlayConfigDetails(2, 2, sampleRate, blockSize);
+        }
         instance_->prepareToPlay(sampleRate, blockSize);
+        scratch_.setSize(juce::jmax(2, pluginChannels()), juce::jmax(1, blockSize)); // for process()
         fade_.prepare(sampleRate, blockSize);
         prepared_ = true;
+    }
+
+    bool isInstrument() const noexcept override { return instrument_; }
+
+    void setPerformance(const juce::MidiBuffer& midi, const ProcessContext& context) override
+    {
+        context_ = context;
+        midi_.clear();
+        if (! instrument_)
+            return;
+
+        // It heard none of the note-offs sent while it was bypassed. Ahead of
+        // this block's own events, so as not to cut a note just starting.
+        if (asleep_)
+            midi_.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+
+        for (const auto metadata : midi)
+        {
+            // This engine sends a palm mute's note-on on a channel of its own
+            // (see PatternPlayback::channelFor) but every note-off on the first.
+            // A plugin that minds channels would never let the note go.
+            auto message = metadata.getMessage();
+            if (message.getChannel() > 1)
+                message.setChannel(1);
+            midi_.addEvent(message, metadata.samplePosition);
+        }
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
         if (instance_ == nullptr || ! prepared_ || ! fade_.begin(! bypassed_, buffer))
+        {
+            asleep_ = true;
             return;
+        }
 
-        midi_.clear();
+        if (instrument_)
+            buffer.clear();
+        asleep_ = false;
 
-        const int pluginChannels = juce::jmax(instance_->getTotalNumInputChannels(),
-                                              instance_->getTotalNumOutputChannels());
+        const int pluginChannels = this->pluginChannels();
 
         // A plugin may want more channels than the track's stereo buffer has.
         // Handing it a buffer that's too small would have it write past the
@@ -91,6 +139,7 @@ public:
                 scratch_.copyFrom(ch, 0, buffer, ch, 0, buffer.getNumSamples());
 
             instance_->processBlock(scratch_, midi_);
+            midi_.clear(); // of anything the plugin sent back
 
             for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
                 buffer.copyFrom(ch, 0, scratch_, ch, 0, buffer.getNumSamples());
@@ -99,7 +148,38 @@ public:
         }
 
         instance_->processBlock(buffer, midi_);
+        midi_.clear();
+        if (instrument_ && instance_->getTotalNumOutputChannels() == 1 && buffer.getNumChannels() > 1)
+            buffer.copyFrom(1, 0, buffer, 0, 0, buffer.getNumSamples()); // a mono one is heard on both sides
         fade_.end(buffer);
+    }
+
+    void setPluginParameter(int index, float value) override
+    {
+        if (instance_ == nullptr)
+            return;
+        const auto& parameters = instance_->getParameters();
+        if (index >= 0 && index < parameters.size())
+            parameters.getUnchecked(index)->setValue(value);
+    }
+
+    /** What the document calls a parameter: the plugin's own name for it where
+        there is one, since its position can change between versions. */
+    static std::string parameterId(const juce::AudioProcessorParameter& parameter)
+    {
+        if (auto* hosted = dynamic_cast<const juce::HostedAudioProcessorParameter*>(&parameter))
+            return hosted->getParameterID().toStdString();
+        return "#" + std::to_string(parameter.getParameterIndex());
+    }
+
+    /** Where the parameter with that id is now, or -1. Message thread. */
+    int parameterIndex(const std::string& id) const
+    {
+        if (instance_ != nullptr)
+            for (auto* parameter : instance_->getParameters())
+                if (parameterId(*parameter) == id)
+                    return parameter->getParameterIndex();
+        return -1;
     }
 
     void setEnabled(bool enabled) override { bypassed_ = ! enabled; }
@@ -185,6 +265,48 @@ public:
     juce::AudioPluginInstance* instance() const noexcept { return instance_.get(); }
 
 private:
+    int pluginChannels() const
+    {
+        return juce::jmax(instance_->getTotalNumInputChannels(), instance_->getTotalNumOutputChannels());
+    }
+
+    /** Many instruments have a bus per drum or per part. Only the first is
+        heard here, so the rest are turned off, if the plugin allows it. */
+    void askForStereoOutOnly()
+    {
+        const auto was    = instance_->getBusesLayout();
+        auto       wanted = was;
+        for (auto& bus : wanted.inputBuses)
+            bus = juce::AudioChannelSet::disabled();
+        for (int i = 0; i < wanted.outputBuses.size(); ++i)
+            wanted.outputBuses.set(i, i == 0 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
+        if (instance_->setBusesLayout(wanted) || was.outputBuses.isEmpty())
+            return;
+
+        wanted = was;
+        wanted.outputBuses.set(0, juce::AudioChannelSet::stereo());
+        instance_->setBusesLayout(wanted);
+    }
+
+    /** What arpeggiators, sequencers and synced delays follow. The plugin asks
+        from inside processBlock, so this is the block being rendered. */
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        const auto&  t          = context_.transport;
+        const double barQuarters = t.timeSigNumerator * 4.0 / juce::jmax(1, t.timeSigDenominator);
+
+        PositionInfo info;
+        info.setBpm(t.bpm);
+        info.setTimeSignature(TimeSignature { t.timeSigNumerator, t.timeSigDenominator });
+        info.setPpqPosition(t.ppqPosition);
+        info.setPpqPositionOfLastBarStart(barQuarters > 0.0 ? std::floor(t.ppqPosition / barQuarters) * barQuarters : 0.0);
+        info.setTimeInSamples(t.playheadSamples);
+        if (context_.sampleRate > 0.0)
+            info.setTimeInSeconds((double) t.playheadSamples / context_.sampleRate);
+        info.setIsPlaying(t.playing);
+        return info;
+    }
+
     // Either can arrive on any thread, the audio thread included.
     void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override
     {
@@ -207,6 +329,9 @@ private:
     juce::AudioBuffer<float>                   scratch_;
     bool                                       prepared_ = false;
     bool                                       bypassed_ = false;
+    const bool                                 instrument_;
+    bool                                       asleep_ = false; // audio thread: bypassed last block
+    ProcessContext                             context_;        // audio thread: the block being rendered
 };
 
 } // namespace looper::engine

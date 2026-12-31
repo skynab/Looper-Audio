@@ -39,6 +39,9 @@ public:
     std::function<void(float)> onPanChange;
     std::function<void()>      onSelect;
 
+    /** A fader was right-clicked. */
+    std::function<void(Fader)> onFaderMenu;
+
     /** The chosen output: a bus track's id, or -1 for the master. */
     std::function<void(int)>   onOutputBusChange;
 
@@ -213,10 +216,31 @@ public:
     }
 
 private:
+    /** Right-clicking a fader opens a menu; the slider itself would take it for
+        the start of a drag. */
+    struct FaderSlider final : juce::Slider
+    {
+        std::function<void()> onMenu;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            inMenu_ = e.mods.isPopupMenu();
+            if (! inMenu_)
+                juce::Slider::mouseDown(e);
+            else if (onMenu)
+                onMenu();
+        }
+        void mouseDrag(const juce::MouseEvent& e) override { if (! inMenu_) juce::Slider::mouseDrag(e); }
+        void mouseUp(const juce::MouseEvent& e) override   { if (! inMenu_) juce::Slider::mouseUp(e); }
+
+    private:
+        bool inMenu_ = false;
+    };
+
     /** Reports a fader's grab and release. Both are needed: the start says
         what to undo back to, and without the end a drag would never commit. */
-    void wireDrag(juce::Slider& slider, Fader fader)
+    void wireDrag(FaderSlider& slider, Fader fader)
     {
+        slider.onMenu      = [this, fader] { if (onFaderMenu)      onFaderMenu(fader); };
         slider.onDragStart = [this, fader] { if (onFaderDragStart) onFaderDragStart(fader); };
         slider.onDragEnd   = [this, fader] { if (onFaderDragEnd)   onFaderDragEnd(fader); };
     }
@@ -225,10 +249,10 @@ private:
     juce::TextButton muteButton_ { "M" };
     juce::TextButton soloButton_ { "S" };
     juce::Label      sendLabel_;
-    juce::Slider     sendSlider_;
+    FaderSlider      sendSlider_;
     juce::Label      panLabel_;
-    juce::Slider     panSlider_;
-    juce::Slider     gainSlider_;
+    FaderSlider      panSlider_;
+    FaderSlider      gainSlider_;
     juce::ComboBox   outputBox_;
     LevelMeter       meter_;
     bool             selected_ = false;

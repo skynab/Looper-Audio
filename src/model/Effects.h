@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
+
+#include "model/AutomationLane.h"
 
 namespace looper::model
 {
@@ -145,6 +148,9 @@ struct PluginRef
     std::string  identifier; // what JUCE needs to find it again
     std::string  name;       // for display, and to say which plugin is missing
     std::string  state;      // base64 of the plugin's own state
+
+    /** It plays the track's notes instead of the track's own instrument. */
+    bool isInstrument = false;
 
     bool operator==(const PluginRef&) const = default;
 };
@@ -382,6 +388,11 @@ struct EffectSlot
     GateSettings       gate;
     EqPedalSettings    eqPedal;
     PluginRef          plugin; // meaningful when kind == Plugin
+
+    /** Lanes for this effect's settings, holding 0..1 of each one's range. Here
+        rather than on the track so that they move, copy and go with the effect.
+        Keyed by engine::EffectParam::key, or by a hosted plugin's own id. */
+    std::map<std::string, AutomationLane> automation;
 
     bool operator==(const EffectSlot&) const = default;
 };

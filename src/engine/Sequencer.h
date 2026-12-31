@@ -115,9 +115,10 @@ public:
             }
         }
 
-        if (foundIndex != activeClipIndex_)
+        if (foundIndex != activeClipIndex_ || context.transport.jumped)
         {
-            // Switching clips, or moving into/out of silence — flush whatever
+            // Switching clips, moving into/out of silence, or jumping over the
+            // end of whatever was sounding (a loop's wrap) — flush whatever
             // notes the previous clip left hanging before starting the next.
             flushActiveNotes(midi);
             activeClipIndex_ = foundIndex;

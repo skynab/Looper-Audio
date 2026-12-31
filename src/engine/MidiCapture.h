@@ -46,6 +46,11 @@ struct RecordedMidiEvent
     CapturedControl control      = CapturedControl::None;
     float           controlValue = 0.0f;
 
+    /** Samples since capture began. The same as the distance along the timeline
+        until the transport goes round a loop, after which only this says which
+        pass the event belongs to. */
+    int64_t elapsedSamples = 0;
+
     bool operator==(const RecordedMidiEvent&) const = default;
 };
 

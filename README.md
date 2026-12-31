@@ -434,6 +434,13 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **Bigger songs, and more ways to play them — [§50–54](docs/PLAN.md).** A song can have 64 tracks.
+> Shift-drag the timeline's ruler to **loop a section**; record while it loops and every pass is a
+> **take** to choose from. A plugin can be a track's **instrument** (**Add effect > Plugin
+> Instruments**). Effect and plugin settings can be **automated**, from the Automation pane's
+> picker. And a fader or any of those can be given to a knob on a MIDI controller with **MIDI
+> Learn**. Exports also keep every track's effects now, which they had been losing.
+>
 > **Plugins keep their settings — [§49](docs/PLAN.md).** What you change in a plugin's own window is saved
 > with the project and in presets, can be undone, and is covered by autosave.
 >

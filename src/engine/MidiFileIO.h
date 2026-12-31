@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +37,7 @@ struct MidiImportResult
 {
     bool ok                        = false;
     int  tracksImported             = 0;
+    int  tracksLeftOut              = 0; // the song had no room for them
     int  extraTempoEventsIgnored    = 0;
     int  tracksWithBendsLimited     = 0; // bent further than a pattern can hold
     int  tracksWithControlsDropped  = 0; // moved a control their instrument ignores
@@ -342,7 +344,9 @@ private:
     0 — the same "single clip, unbounded window" convention already used
     elsewhere, not multi-clip splitting a single imported track doesn't need.
     song.bpm is set from the file's first tempo event, if it has one. */
-inline MidiImportResult importMidiFile(const juce::File& file, model::Song& song)
+/** @p maxTracks is how many tracks @p song may end up with. */
+inline MidiImportResult importMidiFile(const juce::File& file, model::Song& song,
+                                       int maxTracks = std::numeric_limits<int>::max())
 {
     MidiImportResult result;
 
@@ -422,8 +426,14 @@ inline MidiImportResult importMidiFile(const juce::File& file, model::Song& song
         }
 
         for (int c = 0; c < (int) channels.size(); ++c)
-            if (channels[(size_t) c].hasNotes())
+        {
+            if (! channels[(size_t) c].hasNotes())
+                continue;
+            if ((int) song.tracks.size() >= maxTracks)
+                ++result.tracksLeftOut;
+            else
                 channels[(size_t) c].addTo(song, result, c + 1);
+        }
     }
 
     result.ok = result.tracksImported > 0;

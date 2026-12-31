@@ -15,6 +15,10 @@ struct TransportSnapshot
     double  ppqPosition        = 0.0; // quarter-note position at block start
     double  ppqAtBlockEnd      = 0.0; // and at block end
 
+    /** The playhead got here by jumping — round a loop, or to where the user
+        clicked — so whatever was sounding has had its ending skipped. */
+    bool    jumped             = false;
+
     /** How much musical time this block covers. Not a constant once tempo can
         change, which is exactly why it is carried rather than derived from
         bpm - see engine::TempoMap. */

@@ -104,6 +104,13 @@ public:
     std::function<void(double fromBeat, double toBeat)> onTempoChangeMoved;
     std::function<void(double beat)> onTempoRampToggled;
 
+    /** The section to loop, or an empty one (end not after start) for all of
+        the arrangement. */
+    std::function<void(double startBeats, double endBeats)> onLoopSectionChanged;
+
+    /** Fired when a clip is right-clicked, after it has been selected. */
+    std::function<void(int trackIndex, int clipIndex)> onClipMenuRequested;
+
     void setSong(const model::Song& song)
     {
         song_ = song;
@@ -166,6 +173,28 @@ public:
             selectedClipForEdit_  = clipIndex;
             repaint();
         }
+    }
+
+    /** The section looping repeats: a band along the top of the ruler, and an
+        edge down through the lanes at each end. */
+    void paintLoopSection(juce::Graphics& g, float height)
+    {
+        const double start = draggingLoop_ ? std::min(loopDragFrom_, loopDragTo_) : song_.loopStartBeats;
+        const double end   = draggingLoop_ ? std::max(loopDragFrom_, loopDragTo_) : song_.loopEndBeats;
+        if (! (end > start))
+            return;
+
+        const float left  = geometry_.xForBeat(start);
+        const float right = geometry_.xForBeat(end);
+        const auto  colour = juce::Colour(0xff5aad64);
+
+        g.setColour(colour.withAlpha(0.28f));
+        g.fillRect(left, 0.0f, right - left, geometry_.rulerHeight);
+        g.setColour(colour);
+        g.fillRect(left, 0.0f, right - left, 3.0f);
+        g.setColour(colour.withAlpha(0.5f));
+        g.fillRect(left, 0.0f, 1.0f, height);
+        g.fillRect(right - 1.0f, 0.0f, 1.0f, height);
     }
 
     /** Tempo changes, drawn along the bottom of the ruler.
@@ -248,10 +277,17 @@ public:
                              + juce::String((int) std::round(barBeat / qpb) + 1) + "...");
         }
 
+        // The loop, on the same menu because it is set on the same ruler.
+        const double clickedBar = std::floor(rawBeat / qpb) * qpb;
+        menu.addSeparator();
+        menu.addItem(4, "Loop bar " + juce::String((int) std::round(clickedBar / qpb) + 1)
+                            + "   (or shift-drag the ruler)");
+        menu.addItem(5, "Loop the whole arrangement", song_.hasLoopSection());
+
         const double beat = existing >= 0 ? song_.tempoChanges[(size_t) existing].beat : barBeat;
 
         menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(this),
-                           [self = juce::Component::SafePointer<ArrangementView>(this), beat](int result)
+                           [self = juce::Component::SafePointer<ArrangementView>(this), beat, clickedBar, qpb](int result)
         {
             if (self == nullptr || result == 0)
                 return;
@@ -262,6 +298,10 @@ public:
                 self->onTempoChangeRemoved(beat);
             else if (result == 3 && self->onTempoRampToggled)
                 self->onTempoRampToggled(beat);
+            else if (result == 4 && self->onLoopSectionChanged)
+                self->onLoopSectionChanged(clickedBar, clickedBar + qpb);
+            else if (result == 5 && self->onLoopSectionChanged)
+                self->onLoopSectionChanged(0.0, 0.0);
         });
     }
 
@@ -321,6 +361,7 @@ public:
                        juce::Justification::centredLeft);
         }
 
+        paintLoopSection(g, height);
         paintTempoMarkers(g, height);
 
         // Track lanes + clips.
@@ -441,6 +482,21 @@ public:
                 g.fillRoundedRectangle(r, 3.0f);
 
                 paintClipContents(g, clip, r);
+
+                if (clip.takes.size() > 1)
+                {
+                    const auto label = "take " + juce::String(clip.activeTake + 1)
+                                     + "/" + juce::String((int) clip.takes.size());
+                    auto badge = r.reduced(4.0f, 2.0f).removeFromTop(12.0f).removeFromRight(58.0f);
+                    if (r.getWidth() > 80.0f)
+                    {
+                        g.setColour(juce::Colours::black.withAlpha(0.45f));
+                        g.fillRoundedRectangle(badge, 3.0f);
+                        g.setColour(juce::Colours::white.withAlpha(0.9f));
+                        g.setFont(juce::FontOptions(10.0f));
+                        g.drawText(label, badge, juce::Justification::centred);
+                    }
+                }
 
                 // A grip along the right edge, so the resize handle is
                 // visible rather than only discoverable by hovering.
@@ -730,6 +786,14 @@ private:
                 return;
             }
 
+            if (e.mods.isShiftDown())
+            {
+                draggingLoop_ = true;
+                loopDragFrom_ = loopDragTo_ = loopBeatAt(e);
+                repaint();
+                return;
+            }
+
             // Pressing a marker drags it; pressing anywhere else on the ruler
             // scrubs. Checked first because the marker sits on top of the
             // scrub area, so the two would otherwise compete for the same
@@ -766,6 +830,13 @@ private:
 
             if (onClipSelected)
                 onClipSelected(trackIndex, clipIndex);
+
+            if (e.mods.isPopupMenu())
+            {
+                dragging_ = resizing_ = false; // a menu, not the start of a move
+                if (onClipMenuRequested)
+                    onClipMenuRequested(trackIndex, clipIndex);
+            }
             return;
         }
 
@@ -809,6 +880,13 @@ private:
             // a beat off the bar line reads as a mistake even when deliberate.
             const double qpb = quartersPerBar();
             tempoDragToBeat_ = std::max(qpb, std::round(geometry_.beatForX(e.position.x) / qpb) * qpb);
+            repaint();
+            return;
+        }
+
+        if (draggingLoop_)
+        {
+            loopDragTo_ = loopBeatAt(e);
             repaint();
             return;
         }
@@ -890,6 +968,18 @@ private:
             return;
         }
 
+        if (draggingLoop_)
+        {
+            draggingLoop_ = false;
+            repaint();
+
+            const double start = std::min(loopDragFrom_, loopDragTo_);
+            const double end   = std::max(loopDragFrom_, loopDragTo_);
+            if (end - start >= kMinLoopBeats && onLoopSectionChanged)
+                onLoopSectionChanged(start, end);
+            return;
+        }
+
         if (scrubbing_)
         {
             scrubbing_ = false;
@@ -962,6 +1052,8 @@ private:
             return "Track settings - rename, recolor, duplicate, delete";
         if (muteButtonAt(pos) >= 0)
             return "Mute this track";
+        if (isOnRuler(pos))
+            return "Drag to move the playhead, shift-drag to loop a section, right-click for tempo";
         return {};
     }
 
@@ -1129,7 +1221,7 @@ private:
             for (const auto& clip : track.clips)
                 endBeat = std::max(endBeat, clip.startBeats + clip.lengthBeats);
 
-        return endBeat + 4.0 * qpb;
+        return std::max(endBeat, song_.loopEndBeats) + 4.0 * qpb;
     }
 
     void updateContentSize()
@@ -1172,6 +1264,17 @@ private:
     int    draggingTempo_     = -1;
     double tempoDragFromBeat_ = 0.0;
     double tempoDragToBeat_   = 0.0;
+    // The loop section being drawn on the ruler, likewise.
+    bool   draggingLoop_      = false;
+    double loopDragFrom_      = 0.0;
+    double loopDragTo_        = 0.0;
+    static constexpr double kMinLoopBeats = 0.25;
+
+    double loopBeatAt(const juce::MouseEvent& e) const
+    {
+        return maybeSnap(geometry_.beatForX(e.position.x), snapToGrid_ != e.mods.isAltDown(), 0.0);
+    }
+
     int  duplicateDragTrack_  = -1;    // the header being alt-dragged, or -1
     bool duplicateDragMoved_  = false; // ...and whether it has moved far enough to count
 

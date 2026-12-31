@@ -135,7 +135,7 @@ TEST_CASE("An edit is reported once, when the gesture ends", "[gui][automation]"
     int edits = 0;
     int starts = 0;
     int ends   = 0;
-    pane.onLaneEdited       = [&](model::TrackParam, const model::AutomationLane&) { ++edits; };
+    pane.onLaneEdited       = [&](const AutomationTarget&, const model::AutomationLane&) { ++edits; };
     pane.onEditGestureStart = [&] { ++starts; };
     pane.onEditGestureEnd   = [&] { ++ends; };
 
@@ -167,7 +167,7 @@ TEST_CASE("Clear empties the lane and reports it", "[gui][automation]")
     REQUIRE(pane.laneForTesting().points().size() == 2);
 
     int edits = 0;
-    pane.onLaneEdited = [&](model::TrackParam, const model::AutomationLane& lane)
+    pane.onLaneEdited = [&](const AutomationTarget&, const model::AutomationLane& lane)
     {
         ++edits;
         REQUIRE(lane.empty());
@@ -177,7 +177,7 @@ TEST_CASE("Clear empties the lane and reports it", "[gui][automation]")
     // parented and hooked up rather than merely constructed.
     juce::Button* clear = nullptr;
     for (auto* child : pane.getChildren())
-        if (auto* button = dynamic_cast<juce::Button*>(child))
+        if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText() == "Clear")
             clear = button;
 
     REQUIRE(clear != nullptr);

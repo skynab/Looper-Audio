@@ -41,7 +41,21 @@ public:
         The lane is passed whole rather than as a delta: the edits here are
         add/move/remove on a sorted list, and replaying those against the
         document would mean implementing the same sort twice. */
-    std::function<void(model::TrackParam, const model::AutomationLane&)> onLaneEdited;
+    std::function<void(const AutomationTarget&, const model::AutomationLane&)> onLaneEdited;
+
+    /** The control shown is to be moved by a MIDI controller. */
+    std::function<void(const AutomationTarget&)> onLearnRequested;
+
+    /** Something the picker offers. Those in a group are listed under it. */
+    struct Choice
+    {
+        AutomationTarget target;
+        juce::String     group, name;
+    };
+
+    /** Asked as the picker opens, rather than kept up to date: a hosted plugin
+        can have thousands of parameters. */
+    std::function<std::vector<Choice>()> onChoicesWanted;
 
     /** A drag is starting/ending. Used to make a whole drag one undo step, the
         same technique the mixer faders use. */
@@ -50,17 +64,17 @@ public:
 
     AutomationPane()
     {
-        paramBox_.addItem("Volume", 1 + (int) model::TrackParam::Gain);
-        paramBox_.addItem("Pan",    1 + (int) model::TrackParam::Pan);
-        paramBox_.addItem("Send",   1 + (int) model::TrackParam::SendLevel);
-        paramBox_.setSelectedId(1 + (int) model::TrackParam::Gain, juce::dontSendNotification);
+        paramBox_.beforePopup = [this] { fillPicker(); };
         paramBox_.onChange = [this]
         {
-            param_ = (model::TrackParam) (paramBox_.getSelectedId() - 1);
+            const int index = paramBox_.getSelectedId() - 1;
+            if (index < 0 || index >= (int) choices_.size())
+                return;
+            setTarget(choices_[(size_t) index].target);
             if (onParamChanged)
-                onParamChanged(param_);
-            repaint();
+                onParamChanged(target_);
         };
+        setTarget({});
         addAndMakeVisible(paramBox_);
 
         clearButton_.setButtonText("Clear");
@@ -73,6 +87,15 @@ public:
             commit();
         };
         addAndMakeVisible(clearButton_);
+
+        learnButton_.setButtonText("MIDI Learn");
+        learnButton_.setTooltip("Move this with a knob or fader on a MIDI controller");
+        learnButton_.onClick = [this]
+        {
+            if (hasTrack_ && onLearnRequested)
+                onLearnRequested(target_);
+        };
+        addAndMakeVisible(learnButton_);
 
         hintLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
         hintLabel_.setInterceptsMouseClicks(false, false);
@@ -90,9 +113,32 @@ public:
 
     /** Fired when the parameter picker changes, so the owner can hand over
         that parameter's lane. */
-    std::function<void(model::TrackParam)> onParamChanged;
+    std::function<void(const AutomationTarget&)> onParamChanged;
 
-    model::TrackParam param() const noexcept { return param_; }
+    const AutomationTarget& target() const noexcept { return target_; }
+
+    /** Shows a different control. @p name and @p range describe an effect's
+        setting; the track's own controls have theirs already. */
+    void setTarget(const AutomationTarget& target, const juce::String& name = {}, const AutomationRange& range = {})
+    {
+        if (! (target_ == target))
+            dragging_ = -1; // the point being dragged was on the other lane
+        target_ = target;
+        range_  = target.isEffect() ? range : automationRangeFor(target.param);
+        paramBox_.setText(target.isEffect() ? name : trackControlName(target.param), juce::dontSendNotification);
+        repaint();
+    }
+
+    static juce::String trackControlName(model::TrackParam param)
+    {
+        switch (param)
+        {
+            case model::TrackParam::Gain:      return "Volume";
+            case model::TrackParam::Pan:       return "Pan";
+            case model::TrackParam::SendLevel: return "Send";
+        }
+        return {};
+    }
 
     /** Shows @p lane for @p trackName. @p totalBeats sizes the view. */
     void setLane(const juce::String& trackName, model::TrackType type,
@@ -149,7 +195,7 @@ public:
         }
 
         const auto lane  = laneBounds();
-        const auto range = automationRangeFor(param_);
+        const auto& range = range_;
 
         g.setColour(juce::Colour(0xff141417));
         g.fillRect(lane);
@@ -169,9 +215,11 @@ public:
     void resized() override
     {
         auto toolbar = getLocalBounds().removeFromTop(kToolbarHeight).reduced(4, 3);
-        paramBox_.setBounds(toolbar.removeFromLeft(110));
+        paramBox_.setBounds(toolbar.removeFromLeft(juce::jlimit(110, 220, toolbar.getWidth() / 4)));
         toolbar.removeFromLeft(6);
         clearButton_.setBounds(toolbar.removeFromLeft(60));
+        toolbar.removeFromLeft(6);
+        learnButton_.setBounds(toolbar.removeFromLeft(90));
         toolbar.removeFromLeft(10);
         nameLabel_.setBounds(toolbar.removeFromLeft(140));
         hintLabel_.setBounds(toolbar);
@@ -183,7 +231,7 @@ public:
         if (! hasTrack_ || ! laneBounds().contains(event.getPosition()))
             return;
 
-        const auto range = automationRangeFor(param_);
+        const auto& range = range_;
         const auto lane  = laneBounds();
 
         const double beat  = beatForX((float) event.position.x);
@@ -228,7 +276,7 @@ public:
         if (dragging_ < 0)
             return;
 
-        const auto range = automationRangeFor(param_);
+        const auto& range = range_;
         const auto lane  = laneBounds();
 
         const double beat  = juce::jmax(0.0, beatForX((float) event.position.x));
@@ -254,6 +302,12 @@ public:
     }
 
     // ---- testing seams ----
+    void chooseForTesting(int index)
+    {
+        fillPicker();
+        paramBox_.setSelectedId(index + 1, juce::sendNotificationSync);
+    }
+    const std::vector<Choice>& choicesForTesting() const noexcept { return choices_; }
     const model::AutomationLane& laneForTesting() const noexcept { return lane_; }
     juce::Rectangle<int>         laneBoundsForTesting() const { return laneBounds(); }
     float                        xForBeatForTesting(double beat) const
@@ -293,7 +347,7 @@ private:
     {
         repaint();
         if (onLaneEdited)
-            onLaneEdited(param_, lane_);
+            onLaneEdited(target_, lane_);
     }
 
     void drawGrid(juce::Graphics& g, juce::Rectangle<int> lane, const AutomationRange& range) const
@@ -380,8 +434,75 @@ private:
         g.drawVerticalLine((int) x, (float) lane.getY(), (float) lane.getBottom());
     }
 
-    juce::ComboBox   paramBox_;
+    /** Fills the picker with what the track has now. A long list is split up:
+        a menu taller than the screen is no way to find anything. */
+    void fillPicker()
+    {
+        constexpr int kPerMenu = 40;
+
+        choices_.clear();
+        for (auto param : { model::TrackParam::Gain, model::TrackParam::Pan, model::TrackParam::SendLevel })
+            choices_.push_back({ { param, -1, {} }, {}, trackControlName(param) });
+        if (hasTrack_ && onChoicesWanted)
+            for (auto& choice : onChoicesWanted())
+                choices_.push_back(std::move(choice));
+
+        const auto shown = paramBox_.getText();
+        paramBox_.clear(juce::dontSendNotification);
+        auto& menu = *paramBox_.getRootMenu();
+
+        for (size_t from = 0; from < choices_.size();)
+        {
+            size_t to = from;
+            while (to < choices_.size() && choices_[to].group == choices_[from].group
+                   && choices_[to].target.slot == choices_[from].target.slot)
+                ++to;
+
+            const auto add = [&](juce::PopupMenu& into, size_t a, size_t b)
+            {
+                for (size_t i = a; i < b; ++i)
+                    into.addItem((int) i + 1, choices_[i].name, true, choices_[i].target == target_);
+            };
+
+            if (choices_[from].group.isEmpty())
+            {
+                add(menu, from, to);
+            }
+            else
+            {
+                juce::PopupMenu group;
+                if (to - from <= (size_t) kPerMenu)
+                    add(group, from, to);
+                else
+                    for (size_t a = from; a < to; a += (size_t) kPerMenu)
+                    {
+                        const size_t    b = juce::jmin(to, a + (size_t) kPerMenu);
+                        juce::PopupMenu part;
+                        add(part, a, b);
+                        group.addSubMenu(juce::String((int) (a - from) + 1) + " - " + juce::String((int) (b - from)), part);
+                    }
+                menu.addSubMenu(choices_[from].group, group);
+            }
+            from = to;
+        }
+        paramBox_.setText(shown, juce::dontSendNotification);
+    }
+
+    struct Picker final : juce::ComboBox
+    {
+        std::function<void()> beforePopup;
+        void showPopup() override
+        {
+            if (beforePopup)
+                beforePopup();
+            juce::ComboBox::showPopup();
+        }
+    };
+
+    Picker              paramBox_;
+    std::vector<Choice> choices_; // an item's id is its place here, from 1
     juce::TextButton clearButton_;
+    juce::TextButton learnButton_;
     juce::Label      hintLabel_;
     juce::Label      nameLabel_;
 
@@ -390,7 +511,8 @@ private:
     TimelineGeometry   timeline_;
     AutomationGeometry automation_;
 
-    model::TrackParam    param_ = model::TrackParam::Gain;
+    AutomationTarget     target_;
+    AutomationRange      range_;
     model::AutomationLane lane_;
     juce::String         trackName_;
     model::TrackType     trackType_ = model::TrackType::Instrument;

@@ -63,6 +63,11 @@ This is a living document. As sections mature they should graduate into their ow
 47. [Choosing what you record from](#47-choosing-what-you-record-from-implemented)
 48. [Autosave and crash recovery](#48-autosave-and-crash-recovery-implemented)
 49. [Plugins that keep their settings](#49-plugins-that-keep-their-settings-implemented)
+50. [More than eight tracks](#50-more-than-eight-tracks-implemented)
+51. [Looping a section, and takes](#51-looping-a-section-and-takes-implemented)
+52. [Plugins as instruments](#52-plugins-as-instruments-implemented)
+53. [Automating effects and plugins](#53-automating-effects-and-plugins-implemented)
+54. [MIDI learn](#54-midi-learn-implemented)
 
 ---
 
@@ -956,9 +961,8 @@ The ordering beyond here, with the reasoning:
 - **Plugin hosting**, then the **AI/generative layer** (symbolic MIDI first, which wants the
   key/scale awareness that quantize in this batch already starts to need).
 
-Known limits not scheduled yet, recorded so they aren't rediscovered as surprises: the fixed 8-track
-pool (`kMaxTracks`), RAM-only recording capped at 180 s with no disk streaming, and drum pads having
-no choke groups or velocity layers.
+Known limits recorded here once, and since dealt with: the fixed 8-track pool (§50), and recording that
+was held in RAM and capped at 180 s. Hand-loaded drum pads still have no choke groups or velocity layers.
 
 ---
 
@@ -3820,3 +3824,111 @@ covers the undo steps. **Not checked with a real plugin.**
 - **A plugin that doesn't report its changes** is only noticed at the next save, quit or edit to the chain, so
   autosave can miss it.
 - **A plugin whose saved state differs every time it is read** asks to be saved on quitting.
+
+## 50. More than eight tracks (implemented)
+
+A song can have 64 tracks, group buses included.
+
+- **Only slots in use are prepared.** Every slot holds all five instruments, and preparing one takes about 12 ms
+  and 4 MB. Doing that for 64 would have added three quarters of a second to every device start, and twice that
+  to every exported stem. A slot is prepared the first time a track uses it, on the message thread, before the
+  audio thread is told it exists.
+- **The mixer and the session grid scroll sideways.** Selecting a track brings its strip into view. The grid's
+  scene buttons stay where they are while the tracks move.
+- **Importing MIDI stops at the limit** and says how many tracks were left out. It used to go past it: the extra
+  tracks made no sound, and the meters then looked for mixer strips that didn't exist.
+
+### Still open
+
+- **How many tracks a machine can really play** depends on what is on them, and nothing here measures it.
+
+## 51. Looping a section, and takes (implemented)
+
+Shift-drag the timeline's ruler to loop a section. Right-click it, or a clip, for the same thing by menu. The
+section is saved with the project and can be undone; with none set, looping covers the arrangement as before.
+
+Recording with a section looping goes round it, and each pass becomes a **take** of one clip. Right-click the
+clip to choose one. Recording the same section again adds to its takes.
+
+- **The recording never stops at the wrap**, so which pass a sample or a note belongs to is arithmetic
+  (`engine::LoopTakes`), not something the audio thread has to mark.
+- **Audio takes are files of the loop's exact length**, silent where a pass has nothing, so any one can stand in
+  for another. The unbroken recording is kept beside them.
+- **A last pass under a quarter of the loop is dropped** as someone reaching for Stop. A MIDI pass with no notes
+  is dropped too.
+- **The clip always holds what is playing**, so nothing that edits clips knows about takes. Edits are put back
+  into the take when another is chosen.
+- **Splitting a clip drops its other takes**, which are still the whole length.
+
+Two faults this turned up, both older:
+
+- **A loop only wrapped between blocks.** What followed it was heard for a few milliseconds, and as much of its
+  start was skipped, a note on the downbeat included. A note held across the wrap never got its note-off. The
+  engine now renders up to the wrap and on from the start, and players let go of everything on a jump.
+- **MIDI takes ended at the end of the arrangement**, because playback stops there and only audio takes were
+  excepted.
+
+### Still open
+
+- **Takes can't be combined**: it is one or another, not the best of each.
+- **With a count-in, the first pass starts late** if there is no room for the count before the loop.
+- **Not tried with a real microphone or controller.**
+
+## 52. Plugins as instruments (implemented)
+
+**Add effect > Plugin Instruments** puts a plugin on a track to play its notes, in place of the track's own sound.
+
+- **It is the first slot of the effect chain**, which already had everything a plugin needs: its window, its
+  settings, undo and saving. It can't be moved from there, and choosing another replaces it.
+- **The track's own instrument rests meanwhile**, and is told to let go of every note when it is wanted again.
+- **Its extra outputs are switched off** where it allows that. Only the first is heard.
+- **All hosted plugins are now told the tempo and the song position**, so arpeggiators and synced effects follow.
+- **An export tells plugins it isn't in real time**, so one that streams samples from disk waits for them.
+
+### Still open
+
+- **Not checked with a real plugin.** The tests use a pretend one.
+- **There is no delay compensation**: a plugin that adds latency plays late.
+- **Any change to a chain reloads the plugins in it**, which a large instrument will make noticeable.
+
+## 53. Automating effects and plugins (implemented)
+
+The automation pane's picker lists every setting of the track's effects, and every parameter of its plugins.
+**Rec Auto** writes down an effect's knob being turned, as it does a fader.
+
+- **A lane holds 0 to 1 of the setting's range**, not its value. A frequency then sweeps evenly, and it is all a
+  plugin offers for its own parameters.
+- **Lanes live on the effect**, so they move, copy and go with it.
+- **Only continuous settings** can be automated (`engine/EffectParams.h`). A switch can mean building something,
+  which the audio thread must not do.
+- **Removing a lane puts the setting back** where its knob is. A plugin's stays where it was: only the plugin
+  knows where that was before.
+
+Testing this against the real engine, which nothing had, found that **an export lost every built-in effect on
+every track**, and so did playback afterwards or after a change of audio device. Those rebuild the chains, and new
+effects start out switched off. The engine now keeps the settings it was last given. `tests/gui/AudioEngineTests.cpp`
+is where the engine is tested from here on.
+
+### Still open
+
+- **The knobs don't move** while their settings are being automated.
+- **A plugin's own window** doesn't record automation.
+- **A setting changes once a block**, about every 10 ms, and relies on the effect to smooth it.
+
+## 54. MIDI learn (implemented)
+
+Right-click a mixer fader, or press **MIDI Learn** in the automation pane, then move a knob on a controller.
+**File > MIDI Controllers...** lists what is mapped, and learns the master volume.
+
+- **Anything automatable can be learned**, plugin parameters included, and Rec Auto records it.
+- **Mappings are saved with the project**, since it is the project's tracks and effects they name. They follow an
+  effect that is moved, and go when it is removed.
+- **A mapped knob does only that.** It no longer reaches the instrument being played.
+- **Only a knob's latest position is kept** (`engine::ControllerInbox`), read thirty times a second.
+
+### Still open
+
+- **A control jumps** to where the knob is when it is first touched.
+- **Moves made from a controller aren't undo steps.**
+- **Buttons, for mute, solo or the transport, can't be learned.**
+- **Not tried with a real controller.**

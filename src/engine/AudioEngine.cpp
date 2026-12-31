@@ -14,6 +14,17 @@ namespace
 }
 
 AudioEngine::AudioEngine(const juce::String& savedDevices)
+    : AudioEngine(WithoutDevice {})
+{
+    // Input is asked for, but never at the cost of output: a microphone the OS
+    // refuses must cost recording rather than all audio. See AudioDeviceKeeper.
+    deviceKeeper_.openSaved(savedDevices); // the defaults, if there are none
+
+    deviceManager_.addAudioCallback(this);
+    refreshMidiInputs();
+}
+
+AudioEngine::AudioEngine(WithoutDevice)
 {
     formatManager_.registerBasicFormats();
 
@@ -22,19 +33,11 @@ AudioEngine::AudioEngine(const juce::String& savedDevices)
     // hits record is exactly the wrong moment to be doing it.
     recordWriterThread_.startThread(juce::Thread::Priority::normal);
 
-    // Input is asked for, but never at the cost of output: a microphone the OS
-    // refuses must cost recording rather than all audio. See AudioDeviceKeeper.
-    deviceKeeper_.openSaved(savedDevices); // the defaults, if there are none
-
-    deviceManager_.addAudioCallback(this);
-
     for (auto& source : sidechainSource_)
         source.store(-1, std::memory_order_relaxed);
 
     for (auto& bus : outputBus_)
         bus.store(-1, std::memory_order_relaxed);
-
-    refreshMidiInputs();
 }
 
 AudioEngine::~AudioEngine()
@@ -96,6 +99,12 @@ bool AudioEngine::hasMidiInput() const
 
 void AudioEngine::handleIncomingMidiMessage(juce::MidiInput* /*source*/, const juce::MidiMessage& message)
 {
+    if (message.isController())
+    {
+        controllers_.push(message.getChannel(), message.getControllerNumber(), message.getControllerValue());
+        if (controllers_.isTaken(message.getChannel(), message.getControllerNumber()))
+            return;
+    }
     midiCollector_.addMessageToQueue(message);
 }
 
@@ -410,7 +419,7 @@ void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pad
     track.drumKit.setPadMap(map);
 }
 
-int64_t AudioEngine::countInLeadInSamples() const
+int64_t AudioEngine::countInLeadInSamples(int64_t requestedStart) const
 {
     // The count-in is expressed in samples here, on the message thread, from
     // the tempo in force when recording starts — the audio thread only ever
@@ -420,14 +429,14 @@ int64_t AudioEngine::countInLeadInSamples() const
     // where it is, so a count-in at bar 40 is not necessarily a count-in at
     // bar 1.
     const auto&   tempoMap  = transport_.tempoMap();
-    const int64_t startFrom = transport_.playheadForUI();
+    const int64_t startFrom = requestedStart >= 0 ? requestedStart : transport_.playheadForUI();
 
     const double startBeat  = tempoMap.ppqFromSamples(startFrom);
     const double countBeats = tempoMap.quartersPerBar() * (double) countInBars_;
     return tempoMap.samplesFromPpq(startBeat + countBeats) - startFrom;
 }
 
-bool AudioEngine::beginRecording(const juce::File& destination)
+bool AudioEngine::beginRecording(const juce::File& destination, int64_t startFrom)
 {
     auto* device = deviceManager_.getCurrentAudioDevice();
     if (device == nullptr || device->getActiveInputChannels().countNumberOfSetBits() == 0)
@@ -442,10 +451,10 @@ bool AudioEngine::beginRecording(const juce::File& destination)
                                                               device->getOutputLatencyInSamples(),
                                                               recordingOffsetMs_,
                                                               device->getCurrentSampleRate());
-    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples(), roundTrip);
+    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples(startFrom), roundTrip);
 }
 
-void AudioEngine::beginMidiRecording()
+void AudioEngine::beginMidiRecording(int64_t startFrom)
 {
     // Grown on the message thread, before the audio thread can need it: the
     // capture translation in the callback must never allocate.
@@ -456,14 +465,24 @@ void AudioEngine::beginMidiRecording()
     // backing, so a player lining the two up by ear has already lined up the
     // positions captured here. Moving them would play back a different
     // performance from the one that was heard.
-    midiRecorder_.arm(countInLeadInSamples());
+    midiRecorder_.arm(countInLeadInSamples(startFrom));
 }
 
 void AudioEngine::setActiveTrackCount(int count)
 {
     const int clamped = juce::jlimit(0, kMaxTracks, count);
     for (int i = 0; i < kMaxTracks; ++i)
-        tracks_[(size_t) i].active.store(i < clamped, std::memory_order_relaxed);
+    {
+        auto& track = tracks_[(size_t) i];
+
+        // The audio thread leaves an inactive slot alone, so it can be prepared
+        // here. The release pairs with processBlock's acquire: whoever sees the
+        // slot active sees it prepared. With no device yet, prepareAll does it.
+        if (i < clamped && ! track.isPrepared() && preparedSampleRate_ > 0.0)
+            track.prepare(preparedSampleRate_, currentBlockSize_);
+
+        track.active.store(i < clamped, std::memory_order_release);
+    }
 }
 
 void AudioEngine::setTrackClips(int index, const std::vector<ClipSlot>& clips)
@@ -572,9 +591,24 @@ void AudioEngine::setTrackAutomation(int index, const TrackAutomation& curves)
     if (index < 0 || index >= kMaxTracks)
         return;
 
+    auto  submitted = std::make_unique<TrackAutomation>(curves);
+    auto& moving    = automatedParams_[(size_t) index];
+    auto& effects   = submitted->effects;
+
+    // Of the settings with no curve, only those that had one need putting back.
+    effects.erase(std::remove_if(effects.begin(), effects.end(), [&moving](const EffectAutomation& e)
+    {
+        return e.curve.empty() && std::find(moving.begin(), moving.end(), std::make_pair(e.slot, e.param)) == moving.end();
+    }), effects.end());
+
+    moving.clear();
+    for (const auto& effect : effects)
+        if (! effect.curve.empty() && effect.param != nullptr)
+            moving.emplace_back(effect.slot, effect.param);
+
     auto& track = tracks_[(size_t) index];
     track.collectRetiredAutomation();
-    track.setAutomation(new TrackAutomation(curves));
+    track.setAutomation(submitted.release());
 }
 
 void AudioEngine::setTrackSynthWaveform(int index, int waveform)
@@ -738,7 +772,13 @@ void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
                     DBG("plugin unavailable: " << spec.pluginIdentifier.c_str() << " (" << error.c_str() << ")");
                 }
 
-                auto node = std::make_unique<PluginNode>(std::move(instance));
+                else
+                {
+                    // Tells one that streams samples from disk to wait for them.
+                    instance->setNonRealtime(renderingOffline_);
+                }
+
+                auto node = std::make_unique<PluginNode>(std::move(instance), spec.pluginIsInstrument);
 
                 auto* previous = keepPluginSettings ? trackPluginNode(index, (int) chain->size()) : nullptr;
                 if (previous != nullptr && previous->instance() != nullptr)
@@ -751,6 +791,12 @@ void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
             }
         }
     }
+
+    // New nodes start out switched off, so without this an export, or a change of
+    // device, would silently drop every effect.
+    const auto& params = chainParams_[(size_t) index];
+    for (size_t i = 0; i < params.size(); ++i)
+        chain->applyParams(i, params[i]);
 
     // Prepared here, on the message thread, where allocating a delay line is
     // allowed. A rate of zero means the device hasn't started yet; the rebuild
@@ -792,6 +838,7 @@ bool AudioEngine::setTrackEffectChain(int index, const std::vector<EffectSlotSpe
     }
 
     chainStructure_[(size_t) index] = slots;
+    chainParams_[(size_t) index].clear(); // the caller pushes them for the new shape
     rebuildTrackEffectChain(index, false);
     return true;
 }
@@ -800,6 +847,14 @@ void AudioEngine::setTrackEffectSlotParams(int index, int slotIndex, const Effec
 {
     if (index < 0 || index >= kMaxTracks || slotIndex < 0)
         return;
+
+    if ((size_t) slotIndex < chainStructure_[(size_t) index].size())
+    {
+        auto& kept = chainParams_[(size_t) index];
+        if (kept.size() <= (size_t) slotIndex)
+            kept.resize((size_t) slotIndex + 1);
+        kept[(size_t) slotIndex] = params;
+    }
 
     if (auto* chain = submittedChain_[(size_t) index])
         chain->applyParams((size_t) slotIndex, params);
@@ -888,6 +943,36 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     midiCollector_.removeNextBlockOfMessages(incomingMidi_, numSamples);
     keyboardState_.processNextMidiBuffer(incomingMidi_, 0, numSamples, true);
 
+    // In one go, unless a loop wraps part way through: then up to the wrap, and
+    // on from the start of the loop.
+    int done = 0;
+    do
+    {
+        const int count = transport_.samplesBeforeWrap(numSamples - done);
+        if (count == numSamples)
+        {
+            renderSegment(inputChannelData, numInputChannels, output, incomingMidi_, count);
+            break;
+        }
+
+        constexpr int kMaxInputs = 32;
+        const int     inputs     = inputChannelData != nullptr ? juce::jmin(numInputChannels, kMaxInputs) : 0;
+        const float*  input[kMaxInputs] {};
+        for (int ch = 0; ch < inputs; ++ch)
+            input[ch] = inputChannelData[ch] != nullptr ? inputChannelData[ch] + done : nullptr;
+
+        juce::AudioBuffer<float> segment(outputChannelData, numOutputChannels, done, count);
+        segmentMidi_.clear();
+        segmentMidi_.addEvents(incomingMidi_, done, count, -done);
+
+        renderSegment(inputs > 0 ? input : nullptr, inputs, segment, segmentMidi_, count);
+        done += count;
+    } while (done < numSamples);
+}
+
+void AudioEngine::renderSegment(const float* const* inputChannelData, int numInputChannels,
+                                juce::AudioBuffer<float>& output, juce::MidiBuffer& midi, int numSamples)
+{
     ProcessContext context;
     context.sampleRate = sampleRate_.load(std::memory_order_relaxed);
     context.numSamples = numSamples;
@@ -902,9 +987,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     // sample-accurate: the collector has already placed each message at its
     // offset within this block, and on-screen keyboard input comes through the
     // same buffer, so it records too.
-    captureMidi(incomingMidi_, context);
+    captureMidi(midi, context);
 
-    processBlock(output, incomingMidi_, context);
+    processBlock(output, midi, context);
 
     // Dry input monitoring, mixed in *after* the master bus for the same
     // reasons the metronome is: it stays out of the meter, out of the master
@@ -1178,7 +1263,7 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
         if (soloTrack >= 0 && i != soloTrack)
             continue;
 
-        if (! tracks_[(size_t) i].active.load(std::memory_order_relaxed))
+        if (! tracks_[(size_t) i].active.load(std::memory_order_acquire))
             continue;
 
         const juce::AudioBuffer<float>* detector = nullptr;
@@ -1325,6 +1410,7 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
     // tails happened to be ringing when the user hit Export - and prepared for
     // the *render* rate, which is what makes exporting at 44.1 from a 48k
     // device a native render rather than a resample.
+    renderingOffline_ = true;
     prepareAll(sampleRate, blockSize);
 
     // Looping off for the duration: a loop region set for auditioning would
@@ -1374,6 +1460,7 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
     // playback running at the wrong rate the moment the callback returns.
     // Also again on the way out at all, so playback doesn't start up holding
     // the render's delay and reverb tails.
+    renderingOffline_ = false;
     prepareAll(deviceRate, blockSize);
 
     // After that prepare, because wasPlayhead is a sample count at the device
@@ -1400,6 +1487,7 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
     midiCollector_.reset(sampleRate);
     incomingMidi_.ensureSize(2048);
+    segmentMidi_.ensureSize(2048);
 
     prepareAll(sampleRate, blockSize);
 }
@@ -1410,8 +1498,7 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
 
     currentBlockSize_ = blockSize;
 
-    for (auto& track : tracks_)
-        track.prepare(sampleRate, blockSize);
+    prepareTrackSlots(sampleRate, blockSize);
 
     // A chain must be prepared for the rate it will actually run at, and one
     // submitted before the device started (or before a rate change) was
@@ -1448,6 +1535,19 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
 
     recorder_.prepare(sampleRate, 2);
     metronome_.prepare(sampleRate);
+}
+
+void AudioEngine::prepareTrackSlots(double sampleRate, int blockSize)
+{
+    preparedSampleRate_ = sampleRate;
+
+    for (auto& track : tracks_)
+    {
+        if (track.active.load(std::memory_order_relaxed))
+            track.prepare(sampleRate, blockSize);
+        else
+            track.forgetPreparation();
+    }
 }
 
 void AudioEngine::audioDeviceStopped()

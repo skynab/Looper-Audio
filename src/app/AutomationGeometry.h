@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "model/Track.h"
 
@@ -21,6 +22,18 @@ namespace looper
     zoom in step with the arrangement rather than approximately like it.
 */
 
+/** What a lane automates: one of the track's own controls or, with a slot, a
+    setting of the effect there (see model::EffectSlot::automation). */
+struct AutomationTarget
+{
+    model::TrackParam param = model::TrackParam::Gain;
+    int               slot  = -1;
+    std::string       key;
+
+    bool isEffect() const noexcept { return slot >= 0; }
+    bool operator==(const AutomationTarget&) const = default;
+};
+
 /** The value range an automatable parameter is edited over. */
 struct AutomationRange
 {
@@ -28,8 +41,8 @@ struct AutomationRange
     float maxValue = 1.0f;
 
     /** Label for the top of the lane, then the bottom. */
-    const char* topLabel    = "1";
-    const char* bottomLabel = "0";
+    std::string topLabel    = "1";
+    std::string bottomLabel = "0";
 
     /** What an empty lane sits at — the value the parameter has when nothing
         is automating it, so a fresh lane starts flat where the sound already

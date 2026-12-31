@@ -24,10 +24,16 @@ namespace looper
     *playing* is engine state, pushed back in via setPlayingSlots — the grid
     can't infer it, because a launch doesn't take effect until the next bar.
 */
-class SessionView final : public juce::Component
+class SessionView final : public juce::Component,
+                          private juce::ScrollBar::Listener
 {
 public:
-    SessionView() = default;
+    SessionView()
+    {
+        trackScroll_.setAutoHide(false);
+        trackScroll_.addListener(this);
+        addChildComponent(trackScroll_);
+    }
 
     std::function<void(int trackIndex, int sceneIndex)> onLaunchClip;
     std::function<void(int sceneIndex)>                 onLaunchScene;
@@ -40,6 +46,7 @@ public:
     void setSong(const model::Song& song)
     {
         song_ = song;
+        updateTrackScroll();
         repaint();
     }
 
@@ -111,6 +118,16 @@ public:
         }
     }
 
+    void resized() override { updateTrackScroll(); }
+
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (trackScroll_.isVisible())
+            trackScroll_.mouseWheelMove(e.getEventRelativeTo(&trackScroll_), wheel);
+        else
+            juce::Component::mouseWheelMove(e, wheel);
+    }
+
     void paint(juce::Graphics& g) override
     {
         g.fillAll(juce::Colour(0xff1a1a1e));
@@ -118,18 +135,22 @@ public:
         const int trackCount = (int) song_.tracks.size();
         const int sceneCount = (int) song_.scenes.size();
 
-        paintHeaders(g, trackCount);
-
-        for (int scene = 0; scene < sceneCount; ++scene)
+        // The tracks scroll; the scene buttons beside them stay put.
         {
-            for (int track = 0; track < trackCount; ++track)
-                paintCell(g, track, scene);
+            const juce::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(0, 0, trackAreaWidth(), getHeight());
+            g.setOrigin(-scrollX_, 0);
 
-            paintSceneButton(g, scene);
+            paintHeaders(g, trackCount);
+            for (int scene = 0; scene < sceneCount; ++scene)
+                for (int track = 0; track < trackCount; ++track)
+                    paintCell(g, track, scene);
+            paintStopRow(g, trackCount);
         }
 
+        for (int scene = 0; scene < sceneCount; ++scene)
+            paintSceneButton(g, scene);
         paintAddSceneRow(g);
-        paintStopRow(g, trackCount);
 
         if (trackCount == 0 || sceneCount == 0)
         {
@@ -147,10 +168,11 @@ private:
     static constexpr int kTrackWidth   = 110;
     static constexpr int kSceneWidth   = 96;
     static constexpr int kStopRowHeight = 26;
+    static constexpr int kScrollBarHeight = 10;
 
     int  trackAtX(float x) const
     {
-        const int index = (int) (x / (float) kTrackWidth);
+        const int index = (int) ((x + (float) scrollX_) / (float) kTrackWidth);
         return (x >= 0.0f && index < (int) song_.tracks.size()) ? index : -1;
     }
 
@@ -162,7 +184,32 @@ private:
 
     bool isInSceneColumn(float x) const
     {
-        return x >= (float) ((int) song_.tracks.size() * kTrackWidth);
+        return x >= (float) trackAreaWidth();
+    }
+
+    /** The width the track columns get: all they need, or what the scene column
+        leaves them. */
+    int trackAreaWidth() const
+    {
+        return juce::jmin((int) song_.tracks.size() * kTrackWidth, juce::jmax(0, getWidth() - kSceneWidth));
+    }
+
+    void updateTrackScroll()
+    {
+        const int needed  = (int) song_.tracks.size() * kTrackWidth;
+        const int visible = trackAreaWidth();
+
+        trackScroll_.setVisible(visible > 0 && visible < needed);
+        trackScroll_.setBounds(0, juce::jmax(0, getHeight() - kScrollBarHeight), visible, kScrollBarHeight);
+        trackScroll_.setRangeLimits(0.0, (double) juce::jmax(1, needed), juce::dontSendNotification);
+        trackScroll_.setCurrentRange((double) scrollX_, (double) juce::jmax(1, visible), juce::dontSendNotification);
+        scrollX_ = trackScroll_.isVisible() ? (int) trackScroll_.getCurrentRangeStart() : 0;
+    }
+
+    void scrollBarMoved(juce::ScrollBar*, double start) override
+    {
+        scrollX_ = (int) start;
+        repaint();
     }
 
     int sceneRowsBottom() const { return kHeaderHeight + (int) song_.scenes.size() * kRowHeight; }
@@ -251,7 +298,7 @@ private:
 
     void paintSceneButton(juce::Graphics& g, int scene) const
     {
-        const juce::Rectangle<int> bounds((int) song_.tracks.size() * kTrackWidth,
+        const juce::Rectangle<int> bounds(trackAreaWidth(),
                                           kHeaderHeight + scene * kRowHeight,
                                           kSceneWidth, kRowHeight);
 
@@ -267,7 +314,7 @@ private:
 
     void paintAddSceneRow(juce::Graphics& g) const
     {
-        const juce::Rectangle<int> bounds((int) song_.tracks.size() * kTrackWidth,
+        const juce::Rectangle<int> bounds(trackAreaWidth(),
                                           sceneRowsBottom(), kSceneWidth, kRowHeight);
         g.setColour(juce::Colours::white.withAlpha(0.06f));
         g.fillRect(bounds.reduced(2));
@@ -293,6 +340,8 @@ private:
 
     model::Song      song_;
     std::vector<int> playingSlots_;
+    juce::ScrollBar  trackScroll_ { false };
+    int              scrollX_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SessionView)
 };

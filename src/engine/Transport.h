@@ -35,7 +35,7 @@ public:
     void setLooping(bool l) noexcept                          { looping_ = l; }
     void setLoopRegion(int64_t start, int64_t end) noexcept   { loopStart_ = start; loopEnd_ = end; }
     void setTempo(double bpm) noexcept                        { tempoMap_.setTempo(bpm); }
-    void seek(int64_t s) noexcept                             { playhead_ = s < 0 ? 0 : s; publish(); }
+    void seek(int64_t s) noexcept                             { playhead_ = s < 0 ? 0 : s; jumped_ = true; publish(); }
 
     bool     isPlaying() const noexcept  { return playing_; }
     bool     isLooping() const noexcept  { return looping_; }
@@ -53,6 +53,7 @@ public:
         TransportSnapshot s;
         s.playing            = playing_;
         s.playheadSamples    = playhead_;
+        s.jumped             = jumped_;
         s.timeSigNumerator   = tempoMap_.timeSigNumerator();
         s.timeSigDenominator = tempoMap_.timeSigDenominator();
         s.ppqPosition        = tempoMap_.ppqFromSamples(playhead_);
@@ -65,17 +66,29 @@ public:
         return s;
     }
 
+    /** How much of the next @p numSamples to render in one go: up to the end of
+        the loop, if that comes first. Rendering past it plays what follows the
+        loop, and then skips as much of the loop's start — the downbeat. */
+    int samplesBeforeWrap(int numSamples) const noexcept
+    {
+        if (! playing_ || ! looping_ || loopEnd_ <= loopStart_ || playhead_ >= loopEnd_)
+            return numSamples;
+        return (int) std::min<int64_t>(numSamples, loopEnd_ - playhead_);
+    }
+
     /** Advance the playhead by a rendered block, wrapping inside the loop region. */
     void advance(int numSamples) noexcept
     {
         if (playing_)
         {
             playhead_ += numSamples;
+            jumped_ = false;
 
             if (looping_ && loopEnd_ > loopStart_ && playhead_ >= loopEnd_)
             {
                 const int64_t len = loopEnd_ - loopStart_;
                 playhead_ = loopStart_ + (playhead_ - loopStart_) % len;
+                jumped_ = true;
             }
         }
 
@@ -96,6 +109,7 @@ private:
     TempoMap tempoMap_;
     bool     playing_   = false;
     bool     looping_   = false;
+    bool     jumped_    = false;
     int64_t  playhead_  = 0;
     int64_t  loopStart_ = 0;
     int64_t  loopEnd_   = 0;

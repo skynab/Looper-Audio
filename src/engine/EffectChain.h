@@ -10,6 +10,7 @@
 #include "engine/DriveEffect.h"
 #include "engine/PedalEffects.h"
 #include "engine/FilterEffect.h"
+#include "engine/ProcessContext.h"
 #include "engine/ReverbEffect.h"
 
 namespace looper::engine
@@ -42,6 +43,7 @@ struct EffectSlotSpec
     std::string    pluginFormat;
     std::string    pluginIdentifier;
     std::string    pluginState; // base64, applied after instantiation
+    bool           pluginIsInstrument = false;
 
     /** Only identity matters for deciding whether to rebuild — a changed
         preset is restored onto the existing instance, not a new chain. */
@@ -49,7 +51,8 @@ struct EffectSlotSpec
     {
         return kind == other.kind
             && pluginFormat == other.pluginFormat
-            && pluginIdentifier == other.pluginIdentifier;
+            && pluginIdentifier == other.pluginIdentifier
+            && pluginIsInstrument == other.pluginIsInstrument;
     }
 };
 
@@ -155,6 +158,17 @@ struct EffectProcessor
         The buffer belongs to whoever rendered it and is only valid for the
         duration of this block. Nothing here retains it. */
     virtual void setSidechainInput(const juce::AudioBuffer<float>* /*input*/) {}
+
+    /** The track's notes and where the song is, for this block only. Only a
+        hosted plugin has a use for either. */
+    virtual void setPerformance(const juce::MidiBuffer& /*midi*/, const ProcessContext& /*context*/) {}
+
+    /** True for a plugin that plays the track's notes, in place of the track's
+        own instrument, rather than working on its sound. */
+    virtual bool isInstrument() const noexcept { return false; }
+
+    /** Moves one of a hosted plugin's own parameters, to 0..1 of its range. */
+    virtual void setPluginParameter(int /*index*/, float /*value*/) {}
 };
 
 struct FilterNode final : EffectProcessor
@@ -407,6 +421,21 @@ public:
     {
         for (auto& node : nodes_)
             node->setSidechainInput(input);
+    }
+
+    /** See EffectProcessor::setPerformance. */
+    void setPerformance(const juce::MidiBuffer& midi, const ProcessContext& context)
+    {
+        for (auto& node : nodes_)
+            node->setPerformance(midi, context);
+    }
+
+    bool hasInstrument() const noexcept
+    {
+        for (const auto& node : nodes_)
+            if (node->isInstrument())
+                return true;
+        return false;
     }
 
     /** Applies one slot's parameters, addressed by *position*. By index rather

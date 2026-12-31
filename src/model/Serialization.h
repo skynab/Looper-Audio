@@ -121,8 +121,14 @@ namespace looper::model
           the end of MASTERING. Older files keep plain repeats and Classic.
       51  + how a guitar's notes start, at the end of GUITAR. Older files keep
           the noise burst they were made with.
-      52  + a guitar's bloom, after that. Older files have none. */
-inline constexpr int kFormatVersion = 52;
+      52  + a guitar's bloom, after that. Older files have none.
+      53  + LOOPRANGE, the section looping repeats, and TAKES after a clip's
+          notes: the other passes of a loop recording, each written as a clip of
+          its own. Absent in older files, which loop everything and have none.
+          And FXPLUGINST after a hosted plugin that is the track's instrument, and
+          FXAUTO after an effect with automated settings. And MIDIMAPS, what a
+          MIDI controller's knobs move. */
+inline constexpr int kFormatVersion = 53;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -170,9 +176,8 @@ namespace detail
             out << tag << " " << num(point.beat) << " " << num((double) point.value) << "\n";
     }
 
-    /** One clip record: its header plus its note list. Shared by the
-        arrangement's clips and the session grid's, so the two can't drift. */
-    inline void writeClip(std::ostringstream& out, const Clip& clip)
+    /** One clip record: its header plus its note list. */
+    inline void writeClipContent(std::ostringstream& out, const Clip& clip)
     {
         out << "CLIP " << clip.id << " " << (int) clip.type << " "
             << num(clip.startBeats) << " " << num(clip.lengthBeats) << " "
@@ -200,6 +205,25 @@ namespace detail
                 << " " << (int) note.articulation << "\n";
     }
 
+    /** A clip and its takes. Shared by the arrangement's clips and the session
+        grid's, so the two can't drift. */
+    inline void writeClip(std::ostringstream& out, const Clip& clip)
+    {
+        writeClipContent(out, clip);
+
+        if (clip.takes.empty())
+            return;
+        out << "TAKES " << clip.takes.size() << " " << clip.activeTake << "\n";
+        for (const auto& take : clip.takes)
+        {
+            Clip holder;
+            holder.type      = clip.type;
+            holder.audioFile = take.audioFile;
+            holder.pattern   = take.pattern;
+            writeClipContent(out, holder);
+        }
+    }
+
     inline std::string trimLeadingSpace(std::string s)
     {
         if (! s.empty() && s.front() == ' ')
@@ -220,6 +244,7 @@ inline std::string serialize(const Song& song)
     for (const auto& change : song.tempoChanges)
         out << "TEMPOAT " << detail::num(change.beat) << " " << detail::num(change.bpm)
             << " " << (change.ramp ? 1 : 0) << "\n";
+    out << "LOOPRANGE " << detail::num(song.loopStartBeats) << " " << detail::num(song.loopEndBeats) << "\n";
     out << "TSNUM " << song.timeSigNumerator << "\n";
     out << "TSDEN " << song.timeSigDenominator << "\n";
     out << "NEXTID " << song.nextId << "\n";
@@ -267,6 +292,13 @@ inline std::string serialize(const Song& song)
     out << "AUTO " << song.masterGainDb.points().size() << "\n";
     for (const auto& p : song.masterGainDb.points())
         out << "APT " << detail::num(p.beat) << " " << detail::num((double) p.value) << "\n";
+    if (! song.midiMappings.empty())
+    {
+        out << "MIDIMAPS " << song.midiMappings.size() << "\n";
+        for (const auto& m : song.midiMappings)
+            out << "MIDIMAP " << m.channel << " " << m.controller << " " << m.trackId << " " << (int) m.param
+                << " " << m.slot << " " << detail::escapeToken(m.key) << "\n";
+    }
     out << "SCENES " << song.scenes.size() << "\n";
     for (const auto& scene : song.scenes)
         out << "SCENE " << scene.name << "\n"; // name is rest-of-line, so it may contain spaces
@@ -452,6 +484,19 @@ inline std::string serialize(const Song& song)
                 out << "FXPLUGID " << slot.plugin.identifier << "\n";
                 out << "FXPLUGNAME " << slot.plugin.name << "\n";
                 out << "FXPLUGSTATE " << slot.plugin.state << "\n";
+                if (slot.plugin.isInstrument)
+                    out << "FXPLUGINST 1\n";
+            }
+
+            if (! slot.automation.empty())
+            {
+                out << "FXAUTO " << slot.automation.size() << "\n";
+                for (const auto& [key, lane] : slot.automation)
+                {
+                    out << "FXLANE " << detail::escapeToken(key) << " " << lane.points().size() << "\n";
+                    for (const auto& pt : lane.points())
+                        out << "FXAPT " << detail::num(pt.beat) << " " << detail::num((double) pt.value) << "\n";
+                }
             }
         }
 
@@ -522,10 +567,9 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
 
     std::string rest;
 
-    /** One clip record, the mirror of detail::writeClip — used for both the
-        arrangement's clips and the session grid's, so the two can't drift
-        apart. Returns false if the record is missing or truncated. */
-    auto readClip = [&](Clip& clip) -> bool
+    /** One clip record, the mirror of detail::writeClipContent. Returns false
+        if the record is missing or truncated. */
+    auto readClipContent = [&](Clip& clip) -> bool
     {
         if (! readTagged("CLIP", rest))
             return false;
@@ -629,6 +673,31 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         return true;
     };
 
+    /** The mirror of detail::writeClip — used for both the arrangement's clips
+        and the session grid's, so the two can't drift apart. */
+    auto readClip = [&](Clip& clip) -> bool
+    {
+        if (! readClipContent(clip))
+            return false;
+
+        // Optional: absent before v53, and from any clip without takes.
+        if (readTagged("TAKES", rest))
+        {
+            std::istringstream ts(rest);
+            int count = 0, active = 0;
+            ts >> count >> active;
+            for (int i = 0; i < count; ++i)
+            {
+                Clip holder;
+                if (! readClipContent(holder))
+                    return false;
+                clip.takes.push_back({ std::move(holder.audioFile), std::move(holder.pattern) });
+            }
+            clip.activeTake = active >= 0 && active < count ? active : 0;
+        }
+        return true;
+    };
+
     if (! readTagged("LOOPER", rest))
         return fail("not a Looper project file");
 
@@ -667,6 +736,12 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 song.tempoChanges.push_back(change);
         }
     }
+    if (readTagged("LOOPRANGE", rest)) // absent before v53
+    {
+        std::istringstream ls(rest);
+        ls >> song.loopStartBeats >> song.loopEndBeats;
+    }
+
     if (! readTagged("TSNUM", rest))  return fail("missing time signature"); song.timeSigNumerator = std::atoi(rest.c_str());
     if (! readTagged("TSDEN", rest))  return fail("missing time signature"); song.timeSigDenominator = std::atoi(rest.c_str());
     if (! readTagged("NEXTID", rest)) return fail("missing id counter"); song.nextId = std::atoi(rest.c_str());
@@ -817,6 +892,23 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double beat = 0.0, value = 0.0;
             ps >> beat >> value;
             song.masterGainDb.addPoint(beat, (float) value);
+        }
+    }
+
+    if (readTagged("MIDIMAPS", rest)) // absent before v53
+    {
+        const int count = std::atoi(rest.c_str());
+        for (int m = 0; m < count; ++m)
+        {
+            if (! readTagged("MIDIMAP", rest)) return fail("truncated controller list");
+            std::istringstream ms(rest);
+            MidiMapping mapping;
+            int         param = 0;
+            std::string key;
+            ms >> mapping.channel >> mapping.controller >> mapping.trackId >> param >> mapping.slot >> key;
+            mapping.param = (TrackParam) param;
+            mapping.key   = detail::unescapeToken(key);
+            song.midiMappings.push_back(std::move(mapping));
         }
     }
 
@@ -1270,6 +1362,30 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                     slot.plugin.name = rest;
                     if (! readTagged("FXPLUGSTATE", rest)) return fail("truncated plugin slot");
                     slot.plugin.state = rest;
+                    if (readTagged("FXPLUGINST", rest)) // absent before v53
+                        slot.plugin.isInstrument = std::atoi(rest.c_str()) != 0;
+                }
+
+                if (readTagged("FXAUTO", rest)) // absent before v53
+                {
+                    const int laneCount = std::atoi(rest.c_str());
+                    for (int l = 0; l < laneCount; ++l)
+                    {
+                        if (! readTagged("FXLANE", rest)) return fail("truncated effect automation");
+                        std::istringstream ls(rest);
+                        std::string key;
+                        int         pointCount = 0;
+                        ls >> key >> pointCount;
+                        auto& lane = slot.automation[detail::unescapeToken(key)];
+                        for (int p = 0; p < pointCount; ++p)
+                        {
+                            if (! readTagged("FXAPT", rest)) return fail("truncated effect automation");
+                            std::istringstream ps(rest);
+                            double beat = 0.0, value = 0.0;
+                            ps >> beat >> value;
+                            lane.addPoint(beat, (float) value);
+                        }
+                    }
                 }
 
                 track.effectChain.push_back(std::move(slot));

@@ -9,6 +9,7 @@
 #include "engine/AutomationCurve.h"
 #include "engine/DrumKitNode.h"
 #include "engine/EffectChain.h"
+#include "engine/EffectParams.h"
 #include "engine/GuitarNode.h"
 #include "engine/PerformanceControls.h"
 #include "engine/PianoNode.h"
@@ -158,13 +159,25 @@ struct InstrumentTrack
         theremin.prepare(sampleRate, blockSize);
         audioPlayer.prepare(sampleRate, blockSize);
         trackMidi.ensureSize(2048);
+        wakingMidi_.ensureSize(4096);
         scratch.setSize(2, juce::jmax(1, blockSize));
         leavingScratch_.setSize(2, juce::jmax(1, blockSize));
         settled_ = false;
         wasHeard_ = false;
+        prepared_ = true;
     }
 
+    /** Whether prepare() has run since the last forgetPreparation(). Building
+        five instruments takes long enough, and enough memory, that the pool
+        does it only for slots a track is using. Message thread. */
+    bool isPrepared() const noexcept { return prepared_; }
+
+    /** Marks an idle slot as prepared for a rate the engine no longer runs at. */
+    void forgetPreparation() noexcept { prepared_ = false; }
+
 private:
+    bool prepared_ = false;
+
     // Automation lookups. Each returns nullptr when that parameter isn't
     // automated, which is what makes the track fall back to its static value.
     const AutomationCurve* automationGain() const noexcept
@@ -224,9 +237,36 @@ private:
         lastSend_   = sendLevel.load(std::memory_order_relaxed);
     }
     float lastAudible_ = 0.0f, lastGainDb_ = 0.0f, lastPan_ = 0.0f, lastSend_ = 0.0f;
+    bool  ownInstrumentRested_ = false; // while a plugin played the notes
     bool  settled_  = false; // a block has been rendered since prepare()
     bool  wasHeard_ = false; // and at least one of them was audible
     juce::AudioBuffer<float> leavingScratch_;
+    juce::MidiBuffer         wakingMidi_;
+
+    /** The effect has to be checked for: a chain and the automation for it are
+        handed over separately, so for a block one can be ahead of the other. */
+    void setEffectParameter(const EffectAutomation& effect, float value)
+    {
+        auto* node = effectChain_ != nullptr ? effectChain_->nodeAt((size_t) effect.slot) : nullptr;
+        if (node == nullptr)
+            return;
+        if (effect.param != nullptr && node->kind() == effect.param->kind)
+            effect.param->apply(*node, value);
+        else if (effect.param == nullptr && node->kind() == EffectNodeKind::Plugin)
+            node->setPluginParameter(effect.pluginParameter, value);
+    }
+
+    void playOwnInstrument(juce::MidiBuffer& midi, const ProcessContext& context)
+    {
+        switch (instrument.load(std::memory_order_relaxed))
+        {
+            case TrackInstrument::Drum:     drumKit.process(scratch, midi, context);  break;
+            case TrackInstrument::Guitar:   guitar.process(scratch, midi, context);   break;
+            case TrackInstrument::Piano:    piano.process(scratch, midi, context);    break;
+            case TrackInstrument::Theremin: theremin.process(scratch, midi, context); break;
+            case TrackInstrument::Synth:    synth.process(scratch, midi, context);    break;
+        }
+    }
 
     void rememberMissedControls()
     {
@@ -309,6 +349,13 @@ public:
             if (automation_ != nullptr)
                 automationReclaim_.push(automation_); // rare drop-on-full leaks until dtor
             automation_ = incoming;
+
+            // Each in turn, not only the last to arrive: what one lets go of,
+            // the next no longer mentions.
+            if (automation_ != nullptr)
+                for (const auto& effect : automation_->effects)
+                    if (effect.curve.empty())
+                        setEffectParameter(effect, effect.restingValue);
         }
 
         trackMidi.clear();
@@ -364,23 +411,10 @@ public:
             // No reallocation: scratch was prepared to the maximum block size.
             scratch.setSize(2, juce::jmax(1, numSamples), false, false, true);
             scratch.clear();
-            switch (instrument.load(std::memory_order_relaxed))
-            {
-                case TrackInstrument::Drum:   drumKit.process(scratch, trackMidi, context); break;
-                case TrackInstrument::Guitar: guitar.process(scratch, trackMidi, context);  break;
-                case TrackInstrument::Piano:  piano.process(scratch, trackMidi, context);   break;
-                case TrackInstrument::Theremin: theremin.process(scratch, trackMidi, context); break;
-                case TrackInstrument::Synth:  synth.process(scratch, trackMidi, context);   break;
-            }
-            audioPlayer.process(scratch, trackMidi, context); // adds in; midi is ignored
         }
-        // A bus's scratch already holds everything routed into it, summed
-        // there by its members' own render() calls. Clearing it here would
-        // throw away the entire group, which is precisely what it is for.
 
-        // Inserts run on the summed track output, before gain and before the
-        // send is taken — so lowering the fader doesn't change the effect, and
-        // the send carries the processed sound.
+        // A new chain is taken up before anything makes a sound, because it may
+        // bring an instrument of its own.
         EffectChain* incomingChain = nullptr;
         EffectChain* leavingChain  = nullptr;
         bool         chainChanged  = false;
@@ -394,6 +428,40 @@ public:
             chainChanged = true;
         }
 
+        // The track's own instrument rests while a plugin plays its notes. It
+        // still plays the block in which one takes over from the other, for the
+        // sound to cross between them.
+        const auto playsItself = [](const EffectChain* chain) { return chain == nullptr || ! chain->hasInstrument(); };
+        const bool ownInstrument = playsItself(effectChain_) || (chainChanged && playsItself(leavingChain));
+
+        if (! bus)
+        {
+            if (ownInstrument && ownInstrumentRested_)
+            {
+                // It heard none of the note-offs sent while it rested. Ahead of
+                // this block's own events, so as not to cut a note just starting.
+                wakingMidi_.clear();
+                for (int note = 0; note < 128; ++note)
+                    wakingMidi_.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+                wakingMidi_.addEvents(trackMidi, 0, -1, 0);
+                playOwnInstrument(wakingMidi_, context);
+            }
+            else if (ownInstrument)
+            {
+                playOwnInstrument(trackMidi, context);
+            }
+            ownInstrumentRested_ = ! ownInstrument;
+
+            audioPlayer.process(scratch, trackMidi, context); // adds in; midi is ignored
+        }
+        // A bus's scratch already holds everything routed into it, summed
+        // there by its members' own render() calls. Clearing it here would
+        // throw away the entire group, which is precisely what it is for.
+
+        // Inserts run on the summed track output, before gain and before the
+        // send is taken — so lowering the fader doesn't change the effect, and
+        // the send carries the processed sound.
+        //
         // Adding, removing or moving an effect replaces the whole chain. The old
         // one plays this block too, and the sound crosses from it to the new.
         const bool crossChains = chainChanged && settled_ && numSamples <= leavingScratch_.getNumSamples();
@@ -406,18 +474,33 @@ public:
                 juce::AudioBuffer<float> view(leavingScratch_.getArrayOfWritePointers(), 2, numSamples);
                 leavingChain->setBpm(context.transport.bpm);
                 leavingChain->setSidechainInput(sidechainInput);
+                leavingChain->setPerformance(trackMidi, context);
                 leavingChain->process(view);
             }
         }
 
         if (effectChain_ != nullptr)
         {
+            if (automation_ != nullptr)
+                for (auto& effect : automation_->effects)
+                {
+                    if (effect.curve.empty())
+                        continue;
+                    const float position = effect.curve.valueAt(context.transport.ppqPosition, 0.0f);
+                    if (effect.param != nullptr)
+                        setEffectParameter(effect, effect.param->toValue(position));
+                    else if (chainChanged || position != effect.lastSent)
+                        setEffectParameter(effect, position);
+                    effect.lastSent = position;
+                }
+
             // Pushed every block rather than only on rebuild, like the rest
             // of this chain's live parameters — a tempo change mid-playback
             // reaches a wobble immediately instead of waiting for the next
             // structural rebuild.
             effectChain_->setBpm(context.transport.bpm);
             effectChain_->setSidechainInput(sidechainInput);
+            effectChain_->setPerformance(trackMidi, context);
             effectChain_->process(scratch);
         }
 

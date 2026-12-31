@@ -128,6 +128,15 @@ struct Track
     // model::deserialize), so they keep sounding the same.
     std::vector<EffectSlot> effectChain;
 
+    /** Whether a hosted plugin plays this track's notes instead of its own
+        instrument. It is the first slot of the chain, so that what follows works
+        on its sound. */
+    bool hasPluginInstrument() const
+    {
+        return ! effectChain.empty() && effectChain.front().kind == EffectKind::Plugin
+            && effectChain.front().plugin.isInstrument;
+    }
+
     /** The first slot of @p kind, or nullptr. The engine still applies one
         built-in of each kind (a variable-length chain is stage 2 of §20), so
         this is how it finds them. */

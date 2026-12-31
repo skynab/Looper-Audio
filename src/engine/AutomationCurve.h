@@ -77,13 +77,35 @@ private:
     An empty curve means "not automated", and the track falls back to its
     static value.
 */
+struct EffectParam;
+
+/** One automated setting of one effect in the track's chain. The curve holds
+    0..1 of the setting's range; see EffectParams.h. */
+struct EffectAutomation
+{
+    int                slot  = 0;
+    const EffectParam* param = nullptr; // or, for a hosted plugin,
+    int                pluginParameter = -1;
+    AutomationCurve    curve;
+
+    /** What to leave the setting at when the curve is empty, which is how one
+        that has stopped being automated is put back. */
+    float restingValue = 0.0f;
+
+    float lastSent = -1.0f; // audio thread; plugins are only told of changes
+};
+
 struct TrackAutomation
 {
     AutomationCurve gain;      // dB
     AutomationCurve pan;       // -1..+1
     AutomationCurve sendLevel; // 0..1
+    std::vector<EffectAutomation> effects;
 
-    bool any() const noexcept { return ! gain.empty() || ! pan.empty() || ! sendLevel.empty(); }
+    bool any() const noexcept
+    {
+        return ! gain.empty() || ! pan.empty() || ! sendLevel.empty() || ! effects.empty();
+    }
 };
 
 } // namespace looper::engine

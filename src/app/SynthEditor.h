@@ -207,8 +207,9 @@ public:
 
     /** Shows the placeholder instead of the controls — the selected track
         isn't an Instrument track (or none is selected). */
-    void setNoTrackSelected()
+    void setNoTrackSelected(const juce::String& reason = "Select an Instrument track to edit its synth")
     {
+        placeholderLabel_.setText(reason, juce::dontSendNotification);
         setControlsVisible(false);
     }
 

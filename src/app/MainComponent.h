@@ -204,7 +204,7 @@ private:
     void                   addBusTrack();
     void                   refreshAutomationPaneForSelected();
     /** Commits an edited lane for the selected track as one undo step. */
-    void                   applyEditedAutomationLane(model::TrackParam param,
+    void                   applyEditedAutomationLane(const AutomationTarget& target,
                                                      const model::AutomationLane& lane);
     void                   setTrackOutputBus(int index, int busTrackId);
     void                   toggleClipWarp();
@@ -508,6 +508,45 @@ private:
     // engine calls, and a single flag would make "which recorder do I ask" a
     // question with two possible answers at the moment it matters most.
     bool                        awaitingMidiTake_       = false;
+
+    // The section being recorded round, for a take that loops; empty for one
+    // that doesn't. Fixed when the take starts, whatever is edited meanwhile.
+    struct RecordingLoop
+    {
+        int64_t startSample = 0, endSample   = 0;
+        double  startBeats  = 0.0, lengthBeats = 0.0;
+        int64_t length() const noexcept { return endSample - startSample; }
+    };
+    std::optional<RecordingLoop> recordingLoop_;
+    int64_t startLoopRecording(); // returns where the transport will start, or -1
+    void    endLoopRecording();
+    void    commitLoopedAudio(const RecordingLoop& loop, const juce::File& recording, int64_t startSample);
+    void    commitLoopedMidi(const RecordingLoop& loop, int targetTrack, int64_t startSample,
+                             int64_t lengthSamples);
+    void    commitTakes(int targetTrack, model::ClipType type, const RecordingLoop& loop,
+                        std::vector<model::ClipTake> takes, int active);
+    engine::Pattern patternFromEvents(model::TrackType type, std::vector<engine::TimedMidiEvent> events,
+                                      double takeEndBeats, double lengthBeats) const;
+
+    // What the next knob moved on a MIDI controller will be given to.
+    std::optional<model::MidiMapping> midiLearnTarget_;
+    void         showLearnMenu(const model::MidiMapping& target);
+    void         startMidiLearn(const model::MidiMapping& target);
+    void         showMidiMappings();
+    void         applyMidiControllers(); // from the timer
+    void         applyMidiMapping(const model::MidiMapping& mapping, float position);
+    juce::String mappingTargetName(const model::MidiMapping& mapping) const;
+    void         changeEffectSlot(int trackIndex, int slotIndex, const model::EffectSlot& slot);
+
+    std::vector<AutomationPane::Choice> automationChoices();
+    engine::TrackAutomation  toTrackAutomation(int trackIndex);
+    engine::EffectSlotParams slotParamsNow(const model::EffectSlot& slot) const;
+
+    void setLoopSection(double startBeats, double endBeats);
+    void showClipMenu(int trackIndex, int clipIndex);
+    void addTakeItems(juce::PopupMenu& menu, const model::Clip& clip) const;
+    void chooseTake(int takeIndex); // on the selected clip; -1 drops the others
+    const model::Clip* selectedClip() const;
     int                         midiRecordingTargetTrack_ = -1;
 
     // Timer ticks since MIDI inputs were last re-enumerated — see
@@ -738,6 +777,9 @@ private:
     juce::TextButton                   generateLoopButton_  { "Generate Loop..." };
 
     CallbackComponent                  mixerView_;
+    juce::Component                    mixerStrips_;   // holds trackStrips_
+    juce::Viewport                     mixerViewport_; // scrolls them sideways
+    int                                mixerScrolledTo_ = -1;
     // The Master dock tab. Its rows need a certain height, so they sit in a
     // viewport that scrolls when the pane is shorter than that.
     juce::Component                    masterContent_;

@@ -69,6 +69,7 @@ public:
         dropped_.store(0, std::memory_order_relaxed);
         startPlayhead_.store(-1, std::memory_order_relaxed);
         endPlayhead_.store(-1, std::memory_order_relaxed);
+        takeLength_.store(0, std::memory_order_relaxed);
         leadInRemaining_.store(leadInSamples > 0 ? leadInSamples : 0, std::memory_order_relaxed);
         finished_.store(false, std::memory_order_relaxed);
 
@@ -112,6 +113,9 @@ public:
     /** Where the transport was when capture stopped, in samples, or -1. This
         is what bounds a note still held at the end of the take. */
     int64_t endPlayheadSamples() const noexcept { return endPlayhead_.load(std::memory_order_relaxed); }
+
+    /** How long capture has run, in samples, however often it has looped. */
+    int64_t takeLengthSamples() const noexcept { return takeLength_.load(std::memory_order_relaxed); }
 
     /** Moves everything captured since the last call onto @p destination.
         Called on a timer during the take and once more after isFinished(). */
@@ -193,6 +197,9 @@ public:
         // sensible end for its held notes to clamp to.
         endPlayhead_.store(playheadSamples + (int64_t) numSamples, std::memory_order_relaxed);
 
+        const int64_t elapsed = takeLength_.load(std::memory_order_relaxed);
+        takeLength_.store(elapsed + (int64_t) numSamples - skipSamples, std::memory_order_relaxed);
+
         for (int i = 0; i < numEvents; ++i)
         {
             RecordedMidiEvent event = events[i];
@@ -202,6 +209,7 @@ public:
             if (event.timeSamples < skipSamples)
                 continue;
 
+            event.elapsedSamples = elapsed + event.timeSamples - skipSamples;
             event.timeSamples += playheadSamples;
 
             if (events_.push(event))
@@ -218,6 +226,7 @@ private:
     std::atomic<int64_t> dropped_         { 0 };
     std::atomic<int64_t> startPlayhead_   { -1 };
     std::atomic<int64_t> endPlayhead_     { -1 };
+    std::atomic<int64_t> takeLength_      { 0 };
     std::atomic<int64_t> leadInRemaining_ { 0 };
     std::atomic<bool>    armed_    { false };
     std::atomic<bool>    finished_ { true }; // true initially: no take pending

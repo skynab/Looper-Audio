@@ -6,6 +6,7 @@
 #include "model/AutomationLane.h"
 #include "model/Effects.h"
 #include "engine/TempoMap.h"
+#include "model/MidiMapping.h"
 #include "model/Track.h"
 
 namespace looper::model
@@ -40,6 +41,16 @@ struct Song
         for the whole song, which is what every project written before format
         version 32 means. See engine::TempoMap. */
     std::vector<engine::TempoChange> tempoChanges;
+
+    /** The section looping repeats. Empty (end not after start) means all of
+        the arrangement. */
+    double loopStartBeats = 0.0;
+    double loopEndBeats   = 0.0;
+    bool   hasLoopSection() const noexcept { return loopEndBeats > loopStartBeats; }
+
+    /** What the knobs of a MIDI controller move. With the project, as it is this
+        project's tracks and effects that they name. */
+    std::vector<MidiMapping> midiMappings;
 
     std::vector<Track> tracks;
     std::vector<Scene> scenes; // session-grid rows; every track's sessionSlots matches this length
@@ -152,6 +163,9 @@ inline bool removeTrack(Song& song, int id)
         if (it->id == id)
         {
             song.tracks.erase(it);
+            song.midiMappings.erase(std::remove_if(song.midiMappings.begin(), song.midiMappings.end(),
+                                                   [id](const MidiMapping& m) { return m.trackId == id; }),
+                                    song.midiMappings.end());
             return true;
         }
     }
