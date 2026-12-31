@@ -8,6 +8,7 @@
 #include "engine/ClipSlot.h"
 #include "engine/DefaultContent.h"
 #include "engine/DrumSynth.h"
+#include "app/AudioSettingsPanel.h"
 #include "app/ExportAudioDialog.h"
 #include "app/RowWrapLayout.h"
 #include "app/OfflineRenderJob.h"
@@ -153,7 +154,8 @@ namespace
 }
 
 MainComponent::MainComponent()
-    : settings_(makeSettingsOptions())
+    : settings_(makeSettingsOptions()),
+      engine_(settings_.getValue("audioDevices"))
 {
     menuBar_.setModel(this);
     addAndMakeVisible(menuBar_);
@@ -334,6 +336,8 @@ MainComponent::MainComponent()
                               juce::dontSendNotification);
     engine_.setCountInBars(juce::jmax(0, countInBox_.getSelectedId() - 1));
     leftPane_.addAndMakeVisible(countInBox_);
+
+    engine_.setRecordingOffsetMs(settings_.getDoubleValue("recordingOffsetMs", 0.0));
 
     leftPane_.onResized = [this] { layoutLeftPane(); };
     applyTransportCollapse(); // apply whatever state was restored above
@@ -1498,6 +1502,7 @@ void MainComponent::menuItemSelected(int menuItemID, int)
             settings_.saveIfNeeded();
             if (followSystemOutput_)
                 followSystemOutputIfEnabled();
+            saveAudioDevices();
             showStatus(followSystemOutput_ ? "Following the system output device"
                                            : "Staying on the selected output device");
             break;
@@ -1575,12 +1580,19 @@ void MainComponent::createEmptyProject()
 
 void MainComponent::showAudioSettings()
 {
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent>(
-        engine_.deviceManager(), 0, 0, 0, 2, false, false, false, false);
-    selector->setSize(500, 420);
+    auto panel = std::make_unique<AudioSettingsPanel>(
+        engine_.deviceManager(), engine_.recordingOffsetMs(),
+        [safeThis = juce::Component::SafePointer<MainComponent>(this)](double ms)
+        {
+            if (safeThis == nullptr)
+                return;
+            safeThis->engine_.setRecordingOffsetMs(ms);
+            safeThis->settings_.setValue("recordingOffsetMs", safeThis->engine_.recordingOffsetMs());
+            safeThis->settings_.saveIfNeeded();
+        });
 
     juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(selector.release());
+    options.content.setOwned(panel.release());
     options.dialogTitle                  = "Audio Settings";
     options.dialogBackgroundColour       = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
     options.escapeKeyTriggersCloseButton = true;
@@ -6624,17 +6636,17 @@ app::RecordSource MainComponent::chooseRecordSource(int trackIndex, juce::String
             break;
 
         case app::RecordSourceReason::NoAudioInput:
-            explanation = "No audio input device to record from";
+            explanation = "No audio input to record from - choose one in File > Audio Settings";
             break;
 
         case app::RecordSourceReason::NoAudioInputPermission:
-            explanation = "No audio input - check microphone permission "
-                          "(System Settings > Privacy & Security > Microphone), then restart";
+            explanation = "The audio input could not be opened - choose another in File > Audio "
+                          "Settings, or check microphone permission in your system settings";
             break;
 
         case app::RecordSourceReason::NothingConnected:
-            explanation = "Nothing to record from - connect a MIDI controller, or an audio "
-                          "input (and check microphone permission)";
+            explanation = "Nothing to record from - connect a MIDI controller, or choose an audio "
+                          "input in File > Audio Settings (and check microphone permission)";
             break;
     }
 
@@ -6787,8 +6799,20 @@ void MainComponent::toggleRecording()
     {
         const auto file = recordingsDirectory().getNonexistentChildFile("Recording", ".wav");
 
+        // The transport runs free for the length of a take. Looping would wrap
+        // it at the end of what is already arranged, which is precisely where
+        // a recording needs to keep going — you are recording the part that
+        // isn't there yet. The button's own state is left alone and restored
+        // when the take ends, so the user's setting survives.
+        //
+        // Before arming: with the transport already rolling, capture can begin
+        // on the very next block, and must not begin just as the loop wraps.
+        post(Cmd::SetLooping, 0.0);
+
         if (! engine_.beginRecording(file))
         {
+            post(Cmd::SetLooping, loopButton.getToggleState() ? 1.0 : 0.0);
+
             // Names microphone permission first when that is what actually
             // happened, rather than making the user guess between three
             // possible causes. No longer says "then restart": the input is
@@ -6818,12 +6842,6 @@ void MainComponent::toggleRecording()
         recordButton.setToggleState(true, juce::dontSendNotification); // swaps to the stop square
         recordButton.setTooltip(withShortcut("Stop recording", keys::record));
 
-        // The transport runs free for the length of a take. Looping would wrap
-        // it at the end of what is already arranged, which is precisely where
-        // a recording needs to keep going — you are recording the part that
-        // isn't there yet. The button's own state is left alone and restored
-        // when the take ends, so the user's setting survives.
-        post(Cmd::SetLooping, 0.0);
         post(Cmd::SetPlaying, 1.0);
     }
     else
@@ -6861,8 +6879,9 @@ void MainComponent::finishRecordingIfReady()
     }
 
     // Where the take goes on the timeline: where the transport actually was
-    // when capture began, which is after any count-in. Falls back to the start
-    // only if the engine never reported a position.
+    // when capture began, which is after any count-in. The recorder has already
+    // lined the file up for latency (see engine::RecordingLatency). Falls back
+    // to the start only if the engine never reported a position.
     const double startBeats = startedAt >= 0
                                 ? juce::jmax(0.0, uiTempoMap_.ppqFromSamples(startedAt))
                                 : 0.0;
@@ -8209,7 +8228,7 @@ void MainComponent::startExport(const std::vector<ExportTask>& tasks, const juce
         // Device changes were ignored while the render owned the engine, so
         // this catches up on any that happened — headphones plugged in
         // mid-export are still plugged in now.
-        self->followSystemOutputIfEnabled();
+        self->handleAudioDeviceChange();
 
         // Cancelling keeps whatever was already written rather than deleting
         // it: those files are complete, and throwing away finished work
@@ -8710,9 +8729,33 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
     if (offlineRenderInProgress_)
         return;
 
-    followSystemOutputIfEnabled();
+    handleAudioDeviceChange();
     logAudioDeviceStatus();
     updateLoopRegion();
+}
+
+void MainComponent::handleAudioDeviceChange()
+{
+    // Recovery first: it goes back to the devices that were in use, where
+    // following the system could only offer the default ones.
+    const auto problem = engine_.recoverAudioDevices();
+    followSystemOutputIfEnabled();
+    saveAudioDevices();
+
+    if (problem.isNotEmpty())
+        showError(problem);
+}
+
+void MainComponent::saveAudioDevices()
+{
+    // Empty means nothing was ever chosen, or that a failed launch fell back
+    // to the defaults: neither is a reason to forget an earlier choice.
+    const auto devices = engine_.savedAudioDevices();
+    if (devices.isEmpty() || devices == settings_.getValue("audioDevices"))
+        return;
+
+    settings_.setValue("audioDevices", devices);
+    settings_.saveIfNeeded();
 }
 
 /** The device manager broadcasts whenever the device list changes, which is
@@ -8730,13 +8773,17 @@ void MainComponent::followSystemOutputIfEnabled()
 
     const auto switchedTo = engine_.followSystemDefaultOutput();
     if (switchedTo.isNotEmpty())
-        showStatus("Output: " + switchedTo);
+        showStatus("Output: " + switchedTo
+                   + (engine_.inputOpenError().isEmpty() ? juce::String {}
+                                                         : juce::String(" - no audio input is open")));
 }
 
 void MainComponent::logAudioDeviceStatus()
 {
     if (auto* device = engine_.deviceManager().getCurrentAudioDevice())
         juce::Logger::writeToLog("Audio device: " + device->getName()
+            + " | in: " + engine_.deviceManager().getAudioDeviceSetup().inputDeviceName
+            + " (" + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + " ch)"
             + " | " + juce::String(device->getCurrentSampleRate(), 0) + " Hz"
             + " | buffer " + juce::String(device->getCurrentBufferSizeSamples()) + " samples");
     else

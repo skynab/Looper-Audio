@@ -116,6 +116,8 @@ public:
 private:
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void handleAudioDeviceChange();
+    void saveAudioDevices();
     void logAudioDeviceStatus();
     /** Switches to the system's default output when it changes — see
         AudioEngine::followSystemDefaultOutput. Guarded against re-entry
@@ -473,6 +475,11 @@ private:
     void                   layoutEditTab();
     int                    trackCount() const;
 
+    // App-level preferences (not project data): which panel lives in which
+    // dock region, and the file browser's user bookmarks. Saved on the
+    // panel-move/bookmark-change that produces them, not the project.
+    // Declared before the engine, which opens the audio devices saved in it.
+    juce::PropertiesFile        settings_;
     engine::AudioEngine         engine_;
     model::History<model::Song> history_;
     int                         selectedTrackIndex_ = 0;
@@ -510,11 +517,6 @@ private:
     // of the take — which is what keeps the ring small and the take unbounded
     // (see engine::MidiRecorder).
     std::vector<engine::RecordedMidiEvent> midiTakeEvents_;
-
-    // App-level preferences (not project data): which panel lives in which
-    // dock region, and the file browser's user bookmarks. Saved on the
-    // panel-move/bookmark-change that produces them, not the project.
-    juce::PropertiesFile settings_;
 
     // The file this document came from and will Save over — empty until it has
     // been saved once — plus the state id that was last written, which is what
