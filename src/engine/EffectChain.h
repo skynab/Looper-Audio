@@ -68,6 +68,9 @@ struct EffectSlotParams
     float delayTimeMs   = 300.0f;
     float delayFeedback = 0.35f;
     float delayMix      = 0.3f;
+    float delayTone      = 0.0f;
+    bool  delayPingPong  = false;
+    float delayTimeBeats = 0.0f;
 
     float reverbRoomSize = 0.5f;
     float reverbDamping  = 0.5f;
@@ -135,7 +138,7 @@ struct EffectProcessor
     virtual void setEnabled(bool enabled) = 0;
 
     /** Tempo, pushed once per block before process() (see EffectChain::setBpm).
-        A no-op for every node except Wobble: bpm has no meaning to a filter, a
+        A no-op for every node except Wobble and Delay: bpm has no meaning to a filter, a
         delay in milliseconds, or a plugin, so only the one node that actually
         needs it overrides this. A default here rather than widening
         process()'s signature, so the other seven nodes' call sites don't have
@@ -172,6 +175,7 @@ struct DelayNode final : EffectProcessor
     void prepare(double sampleRate, int blockSize) override { effect.prepare(sampleRate, blockSize); }
     void process(juce::AudioBuffer<float>& buffer) override { effect.process(buffer); }
     void setEnabled(bool enabled) override { effect.setEnabled(enabled); }
+    void setBpm(double bpm) override { effect.setBpm(bpm); }
 };
 
 struct DriveNode final : EffectProcessor
@@ -281,6 +285,9 @@ inline void applyParams(EffectProcessor& node, const EffectSlotParams& params)
             delay->effect.setTimeMs(params.delayTimeMs);
             delay->effect.setFeedback(params.delayFeedback);
             delay->effect.setMix(params.delayMix);
+            delay->effect.setTone(params.delayTone);
+            delay->effect.setPingPong(params.delayPingPong);
+            delay->effect.setTimeBeats(params.delayTimeBeats);
         }
         else if (auto* reverb = dynamic_cast<ReverbNode*>(&node))
         {

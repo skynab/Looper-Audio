@@ -1,5 +1,9 @@
 #include "PaneAudit.h"
 
+#include <vector>
+
+#include <algorithm>
+
 #include <app/AnalyserPane.h>
 #include <app/ApplyEffectsDialog.h>
 #include <app/AudioEditorPane.h>
@@ -632,4 +636,37 @@ TEST_CASE("Each synth slider changes one setting of its own", "[gui][wiring]")
         REQUIRE(std::abs(slider->getValue() - shown) < 0.02);
     }
     REQUIRE(results.size() == 18);
+}
+
+TEST_CASE("Every effect slider has a name on screen", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    EffectChainPanel panel;
+    panel.setVisible(true);
+    panel.setBounds(0, 0, 700, 600);
+
+    for (int kind = 0; kind <= (int) model::EffectKind::Eq; ++kind)
+    {
+        if ((model::EffectKind) kind == model::EffectKind::Plugin)
+            continue;
+        model::EffectSlot slot;
+        slot.kind = (model::EffectKind) kind;
+        panel.setChain({ slot });
+
+        std::vector<juce::Component*> controls;
+        paneaudit::collectControls(panel, controls);
+        std::vector<juce::String> names;
+        for (auto* control : controls)
+            if (auto* slider = dynamic_cast<juce::Slider*>(control);
+                slider != nullptr && paneaudit::effectivelyVisible(panel, slider))
+            {
+                INFO("effect " << kind << " slider " << slider->getName());
+                REQUIRE(slider->getName().isNotEmpty());
+                REQUIRE(slider->getX() >= 60); // room for it
+                REQUIRE(std::find(names.begin(), names.end(), slider->getName()) == names.end());
+                names.push_back(slider->getName());
+            }
+        REQUIRE_FALSE(names.empty());
+    }
 }

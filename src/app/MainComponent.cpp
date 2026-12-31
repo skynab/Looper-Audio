@@ -2522,6 +2522,7 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
         model::EffectSlot slot;
         slot.kind    = kind;
         slot.enabled = true; // added because you want to hear it
+        slot.delay.tone = 0.3f; // a new one starts a little worn, as real ones are
         slot.plugin  = plugin;
         s.tracks[(size_t) index].effectChain.push_back(std::move(slot));
     });

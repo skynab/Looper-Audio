@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -81,19 +83,19 @@ public:
         };
         addChildComponent(editorButton_);
 
-        setupSlider(cutoff_, 20.0, 18000.0, 1.0, " Hz", [this] { pushParams(); });
+        setupSlider(cutoff_, "Cutoff", 20.0, 18000.0, 1.0, " Hz", [this] { pushParams(); });
         cutoff_.setSkewFactorFromMidPoint(1000.0);
-        setupSlider(resonance_, 0.1, 5.0, 0.01, " Q", [this] { pushParams(); });
-        setupSlider(timeMs_, 20.0, 1000.0, 1.0, " ms", [this] { pushParams(); });
-        setupSlider(feedback_, 0.0, 95.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(mix_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(roomSize_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(damping_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(resonance_, "Resonance", 0.1, 5.0, 0.01, " Q", [this] { pushParams(); });
+        setupSlider(timeMs_, "Time", 20.0, 1000.0, 1.0, " ms", [this] { pushParams(); });
+        setupSlider(feedback_, "Feedback", 0.0, 95.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(mix_, "Mix", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(roomSize_, "Size", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(damping_, "Damping", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
 
-        setupSlider(driveAmount_, 1.0, 40.0, 0.1, " x", [this] { pushParams(); });
-        setupSlider(driveTone_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(driveLevel_, 0.0, 150.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(driveAsymmetry_, -100.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(driveAmount_, "Drive", 1.0, 40.0, 0.1, " x", [this] { pushParams(); });
+        setupSlider(driveTone_, "Tone", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(driveLevel_, "Level", 0.0, 150.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(driveAsymmetry_, "Bias", -100.0, 100.0, 1.0, " %", [this] { pushParams(); });
         driveAsymmetry_.setTooltip("Bias into the clipper - adds the even harmonics a symmetric curve can't make");
 
         driveHardClip_.setButtonText("Fuzz (hard clip)");
@@ -110,43 +112,43 @@ public:
         driveOversample_.onClick = [this] { reportInstantEdit(); };
         addChildComponent(driveOversample_);
 
-        setupSlider(eqLowShelfHz_, 20.0, 1000.0, 1.0, " Hz", [this] { pushParams(); });
-        setupSlider(eqLowShelfDb_, -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
-        setupSlider(eqMidHz_, 100.0, 8000.0, 1.0, " Hz", [this] { pushParams(); });
-        setupSlider(eqMidDb_, -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(eqLowShelfHz_, "Low freq", 20.0, 1000.0, 1.0, " Hz", [this] { pushParams(); });
+        setupSlider(eqLowShelfDb_, "Low", -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(eqMidHz_, "Mid freq", 100.0, 8000.0, 1.0, " Hz", [this] { pushParams(); });
+        setupSlider(eqMidDb_, "Mid", -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
         eqMidDb_.setTooltip("The mid scoop or push - the EQ decision a rock or metal tone turns on");
-        setupSlider(eqMidQ_, 0.2, 8.0, 0.05, "", [this] { pushParams(); });
-        setupSlider(eqHighShelfHz_, 1000.0, 16000.0, 10.0, " Hz", [this] { pushParams(); });
-        setupSlider(eqHighShelfDb_, -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(eqMidQ_, "Mid width", 0.2, 8.0, 0.05, "", [this] { pushParams(); });
+        setupSlider(eqHighShelfHz_, "High freq", 1000.0, 16000.0, 10.0, " Hz", [this] { pushParams(); });
+        setupSlider(eqHighShelfDb_, "High", -24.0, 24.0, 0.5, " dB", [this] { pushParams(); });
 
-        setupSlider(compThreshold_, -60.0, 0.0, 0.5, " dB", [this] { pushParams(); });
-        setupSlider(compRatio_, 1.0, 20.0, 0.1, " :1", [this] { pushParams(); });
-        setupSlider(compAttack_, 0.5, 200.0, 0.5, " ms", [this] { pushParams(); });
-        setupSlider(compRelease_, 10.0, 1000.0, 1.0, " ms", [this] { pushParams(); });
-        setupSlider(compMakeUp_, -12.0, 24.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(compThreshold_, "Threshold", -60.0, 0.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(compRatio_, "Ratio", 1.0, 20.0, 0.1, " :1", [this] { pushParams(); });
+        setupSlider(compAttack_, "Attack", 0.5, 200.0, 0.5, " ms", [this] { pushParams(); });
+        setupSlider(compRelease_, "Release", 10.0, 1000.0, 1.0, " ms", [this] { pushParams(); });
+        setupSlider(compMakeUp_, "Make-up", -12.0, 24.0, 0.5, " dB", [this] { pushParams(); });
 
-        setupSlider(tremRate_, 0.1, 20.0, 0.1, " Hz", [this] { pushParams(); });
-        setupSlider(tremDepth_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(tremRate_, "Rate", 0.1, 20.0, 0.1, " Hz", [this] { pushParams(); });
+        setupSlider(tremDepth_, "Depth", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
 
-        setupSlider(chorusRate_, 0.05, 8.0, 0.05, " Hz", [this] { pushParams(); });
-        setupSlider(chorusDepth_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(chorusMix_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(chorusRate_, "Rate", 0.05, 8.0, 0.05, " Hz", [this] { pushParams(); });
+        setupSlider(chorusDepth_, "Depth", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(chorusMix_, "Mix", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
 
         // Rate is beats-per-cycle, not Hz: 0.25 is a sixteenth note, 1.0 a
         // quarter — the values a wobble is actually dialled in as, so it
         // stays locked to the bar as the song's tempo changes.
-        setupSlider(wobbleRate_, 0.0625, 4.0, 0.0625, " beats", [this] { pushParams(); });
-        setupSlider(wobbleDepth_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
-        setupSlider(wobbleCutoff_, 40.0, 4000.0, 1.0, " Hz", [this] { pushParams(); });
+        setupSlider(wobbleRate_, "Rate", 0.0625, 4.0, 0.0625, " beats", [this] { pushParams(); });
+        setupSlider(wobbleDepth_, "Depth", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(wobbleCutoff_, "Cutoff", 40.0, 4000.0, 1.0, " Hz", [this] { pushParams(); });
         wobbleCutoff_.setSkewFactorFromMidPoint(400.0);
-        setupSlider(wobbleResonance_, 0.1, 5.0, 0.01, " Q", [this] { pushParams(); });
-        setupSlider(wobbleMix_, 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        setupSlider(wobbleResonance_, "Resonance", 0.1, 5.0, 0.01, " Q", [this] { pushParams(); });
+        setupSlider(wobbleMix_, "Mix", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
 
-        setupSlider(gateThreshold_, -80.0, 0.0, 0.5, " dB", [this] { pushParams(); });
-        setupSlider(gateRange_, 0.0, 90.0, 1.0, " dB", [this] { pushParams(); });
-        setupSlider(gateAttack_, 0.1, 50.0, 0.1, " ms", [this] { pushParams(); });
-        setupSlider(gateHold_, 0.0, 500.0, 1.0, " ms", [this] { pushParams(); });
-        setupSlider(gateRelease_, 1.0, 2000.0, 1.0, " ms", [this] { pushParams(); });
+        setupSlider(gateThreshold_, "Threshold", -80.0, 0.0, 0.5, " dB", [this] { pushParams(); });
+        setupSlider(gateRange_, "Range", 0.0, 90.0, 1.0, " dB", [this] { pushParams(); });
+        setupSlider(gateAttack_, "Attack", 0.1, 50.0, 0.1, " ms", [this] { pushParams(); });
+        setupSlider(gateHold_, "Hold", 0.0, 500.0, 1.0, " ms", [this] { pushParams(); });
+        setupSlider(gateRelease_, "Release", 1.0, 2000.0, 1.0, " ms", [this] { pushParams(); });
 
         filterMode_.addItem("Low-pass", 1);
         filterMode_.addItem("High-pass", 2);
@@ -154,6 +156,25 @@ public:
         filterMode_.setSelectedId(1, juce::dontSendNotification);
         filterMode_.onChange = [this] { reportInstantEdit(); };
         addAndMakeVisible(filterMode_);
+
+        for (int i = 0; i < (int) kDelayTimes.size(); ++i)
+            delaySync_.addItem(kDelayTimes[(size_t) i].name, i + 1);
+        delaySync_.setSelectedId(1, juce::dontSendNotification);
+        delaySync_.setTooltip("A note length keeps the echoes in time when the tempo changes");
+        delaySync_.onChange = [this]
+        {
+            timeMs_.setEnabled(delaySync_.getSelectedId() == 1);
+            reportInstantEdit();
+        };
+        addAndMakeVisible(delaySync_);
+
+        setupSlider(delayTone_, "Tone", 0.0, 100.0, 1.0, " %", [this] { pushParams(); });
+        delayTone_.setTooltip("How much each repeat wears down, like tape - 0 repeats exactly");
+
+        delayPingPong_.setButtonText("Ping-pong");
+        delayPingPong_.setTooltip("Echoes bounce from side to side");
+        delayPingPong_.onClick = [this] { reportInstantEdit(); };
+        addChildComponent(delayPingPong_);
 
         reverbStyle_.addItem("Hall", 3);
         reverbStyle_.addItem("Room", 2);
@@ -293,6 +314,15 @@ public:
                        juce::Justification::centredLeft);
         }
 
+        g.setColour(juce::Colours::white.withAlpha(0.7f));
+        for (auto* control : paramControls())
+            if (auto* slider = dynamic_cast<juce::Slider*>(control); slider != nullptr && slider->isVisible())
+            {
+                const int width = nameWidth(getWidth() - 16);
+                g.drawFittedText(slider->getName(), slider->getX() - width, slider->getY(), width - 4,
+                                 slider->getHeight(), juce::Justification::centredLeft, 1);
+            }
+
         if (chain_.empty())
         {
             g.setColour(juce::Colours::white.withAlpha(0.45f));
@@ -339,10 +369,13 @@ public:
         // refreshParamControls — so setting visibility both ways is safe.
         auto row = [&area](juce::Component& c)
         {
-            setBoundsOrHide(c, area.removeFromTop(kRowHeight).reduced(2));
+            auto bounds = area.removeFromTop(kRowHeight).reduced(2);
+            if (dynamic_cast<juce::Slider*>(&c) != nullptr) // paint() writes its name here
+                bounds.removeFromLeft(nameWidth(bounds.getWidth()));
+            setBoundsOrHide(c, bounds);
         };
         if (kind == model::EffectKind::Filter) { row(filterMode_); row(cutoff_); row(resonance_); }
-        else if (kind == model::EffectKind::Delay) { row(timeMs_); row(feedback_); row(mix_); }
+        else if (kind == model::EffectKind::Delay) { row(delaySync_); row(timeMs_); row(feedback_); row(delayTone_); row(mix_); row(delayPingPong_); }
         else if (kind == model::EffectKind::Reverb) { row(reverbStyle_); row(roomSize_); row(damping_); row(mix_); }
         else if (kind == model::EffectKind::Drive)
         {
@@ -501,7 +534,8 @@ private:
         merely unlikely. */
     std::vector<juce::Component*> paramControls()
     {
-        return { &filterMode_, &reverbStyle_, &compSidechain_, &cutoff_, &resonance_, &timeMs_,
+        return { &filterMode_, &reverbStyle_, &delaySync_, &delayTone_, &delayPingPong_,
+                 &compSidechain_, &cutoff_, &resonance_, &timeMs_,
                  &feedback_, &mix_, &roomSize_, &damping_, &editorButton_,
                  &driveAmount_, &driveTone_, &driveLevel_,
                  &driveAsymmetry_, &driveHardClip_, &driveCabinet_, &driveOversample_,
@@ -514,9 +548,12 @@ private:
                  &eqHighShelfHz_, &eqHighShelfDb_ };
     }
 
-    void setupSlider(juce::Slider& slider, double lo, double hi, double step,
+    static int nameWidth(int rowWidth) { return juce::jmin(84, rowWidth / 4); }
+
+    void setupSlider(juce::Slider& slider, const char* name, double lo, double hi, double step,
                      const juce::String& suffix, std::function<void()> onChange)
     {
+        slider.setName(name);
         slider.setSliderStyle(juce::Slider::LinearHorizontal);
         slider.setRange(lo, hi, step);
         slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 18);
@@ -563,6 +600,11 @@ private:
                 timeMs_.setValue(slot.delay.timeMs, juce::dontSendNotification);
                 feedback_.setValue(slot.delay.feedback * 100.0, juce::dontSendNotification);
                 mix_.setValue(slot.delay.mix * 100.0, juce::dontSendNotification);
+                delaySync_.setSelectedId(delayTimeId(slot.delay.timeBeats), juce::dontSendNotification);
+                timeMs_.setEnabled(slot.delay.timeBeats <= 0.0f);
+                delayTone_.setValue(slot.delay.tone * 100.0, juce::dontSendNotification);
+                delayPingPong_.setToggleState(slot.delay.pingPong, juce::dontSendNotification);
+                delaySync_.setVisible(true); delayTone_.setVisible(true); delayPingPong_.setVisible(true);
                 timeMs_.setVisible(true); feedback_.setVisible(true); mix_.setVisible(true);
                 break;
 
@@ -680,6 +722,10 @@ private:
                 slot.delay.timeMs   = (float) timeMs_.getValue();
                 slot.delay.feedback = (float) (feedback_.getValue() / 100.0);
                 slot.delay.mix      = (float) (mix_.getValue() / 100.0);
+                slot.delay.tone     = (float) (delayTone_.getValue() / 100.0);
+                slot.delay.pingPong = delayPingPong_.getToggleState();
+                slot.delay.timeBeats = kDelayTimes[(size_t) juce::jlimit(0, (int) kDelayTimes.size() - 1,
+                                                                        delaySync_.getSelectedId() - 1)].beats;
                 break;
             case model::EffectKind::Reverb:
                 slot.reverb.style    = model::reverbStyleFromFile(reverbStyle_.getSelectedId() - 1);
@@ -771,7 +817,26 @@ private:
 
     juce::Label      placeholder_;
     juce::TextButton addButton_, removeButton_, upButton_, downButton_, editorButton_;
-    juce::ComboBox   filterMode_, reverbStyle_;
+    struct DelayTime { const char* name; float beats; };
+    static constexpr std::array<DelayTime, 9> kDelayTimes {{
+        { "Free time", 0.0f }, { "1/16", 0.25f }, { "1/8 triplet", 1.0f / 3.0f }, { "1/8", 0.5f },
+        { "1/4 triplet", 2.0f / 3.0f }, { "1/8 dotted", 0.75f }, { "1/4", 1.0f }, { "1/4 dotted", 1.5f },
+        { "1/2", 2.0f } }};
+
+    /** The menu's id for the nearest length; anything unset is free time. */
+    static int delayTimeId(float beats)
+    {
+        int best = 0;
+        for (int i = 1; beats > 0.0f && i < (int) kDelayTimes.size(); ++i)
+            if (best == 0 || std::abs(kDelayTimes[(size_t) i].beats - beats)
+                                 < std::abs(kDelayTimes[(size_t) best].beats - beats))
+                best = i;
+        return best + 1;
+    }
+
+    juce::ComboBox   filterMode_, reverbStyle_, delaySync_;
+    juce::Slider     delayTone_;
+    juce::ToggleButton delayPingPong_;
 
     /** Which track's signal drives a compressor's detector. Item id 1 is
         "this track" (an ordinary compressor); every other id is a track id + 2,

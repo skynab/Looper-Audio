@@ -114,7 +114,10 @@ inline SynthPreset presetForGenre(engine::Genre genre)
             delay.kind          = EffectKind::Delay;
             delay.enabled       = true;
             delay.delay.enabled = true;
-            delay.delay.timeMs   = 180.0f;
+            delay.delay.timeMs    = 180.0f;
+            delay.delay.timeBeats = 0.5f;
+            delay.delay.tone      = 0.3f;
+            delay.delay.pingPong  = true;
             delay.delay.feedback = 0.3f;
             delay.delay.mix      = 0.25f;
             p.effectChain = { delay };

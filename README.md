@@ -381,6 +381,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Delays can keep time — [§40](docs/PLAN.md).** A track's delay can follow the song's tempo, bounce from
+> side to side, and wear its repeats down like tape. Moving any delay's time no longer clicks, and every
+> slider in the effects panel now says what it is.
+>
 > **There are smoother reverbs — [§39](docs/PLAN.md).** **Hall** and **Room** join the original, now
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.

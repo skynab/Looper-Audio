@@ -1072,7 +1072,7 @@ TEST_CASE("A file written before sidechains reads as unrouted", "[model][io]")
     // moment v39 and v40 appended two more — it then stripped the cabinet-IR
     // flag and asserted a sidechain that was still present. Any future
     // appended field has to be counted here too.
-    constexpr int kFieldsAfterV34 = 4; // sidechain id, drive stages, cabinet IR, reverb style
+    constexpr int kFieldsAfterV34 = 7; // sidechain id, drive stages, cabinet IR, reverb style, three for the delay
 
     std::string text  = serialize(s);
     const auto  start = text.find("FXSLOT");
@@ -1423,11 +1423,39 @@ TEST_CASE("The kind of reverb round-trips, and older songs keep the classic one"
 
     for (const std::string tag : { "\nREVERB ", "\nSENDBUS ", "\nFXSLOT " })
     {
-        const auto end = text.find('\n', text.find(tag) + 1), space = text.rfind(' ', end);
-        text.erase(space, end - space);
+        for (int i = 0; i < (tag == "\nFXSLOT " ? 4 : 1); ++i) // three more follow it there
+        {
+            const auto end = text.find('\n', text.find(tag) + 1), space = text.rfind(' ', end);
+            text.erase(space, end - space);
+        }
     }
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE(restored.reverb.style == ReverbStyle::Classic);
     REQUIRE(restored.sendBus.reverbStyle == ReverbStyle::Classic);
     REQUIRE(restored.tracks[0].effectChain[0].reverb.style == ReverbStyle::Classic);
+}
+
+TEST_CASE("A delay's tone, ping-pong and beat length round-trip, and are off in older files", "[model][serialization]")
+{
+    Song song;
+    auto& track = addTrack(song, TrackType::Instrument, "Synth");
+    EffectSlot slot;
+    slot.kind            = EffectKind::Delay;
+    slot.delay.tone      = 0.25f;
+    slot.delay.pingPong  = true;
+    slot.delay.timeBeats = 0.75f;
+    track.effectChain    = { slot };
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.tracks[0].effectChain[0].delay == slot.delay);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto end = text.find('\n', text.find("FXSLOT ")), space = text.rfind(' ', end);
+        text.erase(space, end - space);
+    }
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.tracks[0].effectChain[0].delay == DelaySettings {});
 }

@@ -14,6 +14,11 @@ struct DelaySettings
     float feedback = 0.35f; // 0..0.95
     float mix      = 0.30f; // 0..1
 
+    // On a track's effect only; the master delay has no controls for them.
+    float tone      = 0.0f;  // 0..1: how much each repeat wears down
+    bool  pingPong  = false;
+    float timeBeats = 0.0f;  // the time in beats, following the song; 0 = use timeMs
+
     bool operator==(const DelaySettings&) const = default;
 };
 

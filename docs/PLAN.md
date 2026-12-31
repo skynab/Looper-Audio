@@ -53,6 +53,7 @@ This is a living document. As sections mature they should graduate into their ow
 37. [Bend, volume and pedal lanes](#37-bend-volume-and-pedal-lanes-implemented)
 38. [A richer synth](#38-a-richer-synth-implemented)
 39. [Room and hall reverbs](#39-room-and-hall-reverbs-implemented)
+40. [A better delay](#40-a-better-delay-implemented)
 
 ---
 
@@ -3537,3 +3538,24 @@ them now.
 
 - **The mastering rack's reverb is still the classic one.**
 - **There is no pre-delay control**, and no plate or spring.
+
+## 40. A better delay (implemented)
+
+**Moving the time clicked**, everywhere there is a delay: it jumped to the new place in its buffer. The old
+and new echoes now cross over 25ms, and feedback and mix glide too. A delay left alone sounds exactly as it
+did.
+
+A delay on a track also gains (format v49, preset format v7):
+
+- **A time in beats**, from a sixteenth to a half note, which follows the song's tempo and any changes in
+  it. The built-in tones were tuned in milliseconds for 120bpm and drifted out of time at any other tempo.
+- **Tone.** Each repeat loses some highs and a few lows, as tape does. At 0 repeats are exact, which is what
+  older projects have; a new delay starts at 30%.
+- **Ping-pong.**
+
+**No slider in the effects panel had a name**, for any effect: a reverb was three sliders reading "%". They
+all do now.
+
+### Still open
+
+- **The master and send-bus delays have only the click fix**, not the new controls.

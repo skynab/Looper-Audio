@@ -135,11 +135,17 @@ TEST_CASE("A preset keeps its reverb type, gain stages and cabinet", "[model][pr
     drive.drive.cabinetIr = true;
     reverb.kind           = EffectKind::Reverb;
     reverb.reverb.style   = ReverbStyle::Room;
-    preset.effectChain    = { drive, reverb };
+    EffectSlot delay;
+    delay.kind            = EffectKind::Delay;
+    delay.delay.tone      = 0.5f;
+    delay.delay.pingPong  = true;
+    delay.delay.timeBeats = 1.5f;
+    preset.effectChain    = { drive, reverb, delay };
 
     SynthPreset restored;
     REQUIRE(deserializePreset(serializePreset(preset), restored));
     REQUIRE(restored.effectChain[0].drive.stages == 3);
     REQUIRE(restored.effectChain[0].drive.cabinetIr);
     REQUIRE(restored.effectChain[1].reverb.style == ReverbStyle::Room);
+    REQUIRE(restored.effectChain[2].delay == delay.delay);
 }

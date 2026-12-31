@@ -23,7 +23,7 @@ namespace looper::model
     change has to consider the other's constraints. JUCE-free for the same
     reason Serialization.h is: headless round-trip tests.
 */
-inline constexpr int kPresetFormatVersion = 6; // v2: SYNTH gains the filter-envelope,
+inline constexpr int kPresetFormatVersion = 7; // v2: SYNTH gains the filter-envelope,
                                                 // sub-oscillator, and unison fields
                                                 // (see Serialization.h's matching v26)
                                                 // v3: FXSLOT gains the gate pedal
@@ -138,7 +138,10 @@ inline std::string serializePreset(const SynthPreset& preset)
             // preset lost its second gain stage and its measured cabinet.
             << slot.drive.stages << " "
             << (slot.drive.cabinetIr ? 1 : 0) << " "
-            << (int) slot.reverb.style << "\n";
+            << (int) slot.reverb.style << " "
+            << num((double) slot.delay.tone) << " "
+            << (slot.delay.pingPong ? 1 : 0) << " "
+            << num((double) slot.delay.timeBeats) << "\n";
 
         if (slot.kind == EffectKind::Plugin)
         {
@@ -264,6 +267,8 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         int    kind = 0, enabled = 0, filterMode = 0;
         double cutoff = 0.0, resonance = 0.0;
         double delayTime = 0.0, delayFeedback = 0.0, delayMix = 0.0;
+        double delayTone = 0.0, delayBeats = 0.0; // both absent before v7
+        int    delayPingPong = 0;
         double room = 0.0, damping = 0.0, reverbMix = 0.0;
         double driveAmount = 4.0, driveTone = 0.5, driveLevel = 0.7;
         int    driveHard = 0, driveCab = 1;
@@ -292,7 +297,8 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
            >> gateThreshold >> gateRange >> gateAttack >> gateHold >> gateRelease
            >> driveAsymmetry >> driveOversample
            >> eqLowHz >> eqLowDb >> eqMidHz >> eqMidDb >> eqMidQ >> eqHighHz >> eqHighDb
-           >> driveStages >> driveCabinetIr >> reverbStyle;
+           >> driveStages >> driveCabinetIr >> reverbStyle
+           >> delayTone >> delayPingPong >> delayBeats;
 
         EffectSlot slot;
         slot.kind              = (EffectKind) kind;
@@ -305,6 +311,9 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         slot.delay.timeMs      = (float) delayTime;
         slot.delay.feedback    = (float) delayFeedback;
         slot.delay.mix         = (float) delayMix;
+        slot.delay.tone        = (float) delayTone;
+        slot.delay.pingPong    = delayPingPong != 0;
+        slot.delay.timeBeats   = (float) delayBeats;
         slot.reverb.enabled    = slot.enabled && slot.kind == EffectKind::Reverb;
         slot.reverb.roomSize   = (float) room;
         slot.reverb.damping    = (float) damping;

@@ -133,7 +133,10 @@ inline SynthPreset presetForSynthTone(engine::SynthTone tone)
             delay.kind           = EffectKind::Delay;
             delay.enabled        = true;
             delay.delay.enabled  = true;
-            delay.delay.timeMs   = 375.0f; // a dotted eighth at 120bpm
+            delay.delay.timeMs    = 375.0f; // if it is ever unhooked from the tempo
+            delay.delay.timeBeats = 0.75f;  // a dotted eighth
+            delay.delay.tone      = 0.35f;
+            delay.delay.pingPong  = true;
             delay.delay.feedback = 0.35f;
             delay.delay.mix      = 0.28f;
 

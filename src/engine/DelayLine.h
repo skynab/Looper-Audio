@@ -45,6 +45,26 @@ public:
         return delayed;
     }
 
+    /** processSample in two halves, for a caller that does something to the
+        echo on its way back in, or listens at two places at once. Read first,
+        then write. */
+    float read(int delaySamples) const noexcept
+    {
+        if (buffer_.empty())
+            return 0.0f;
+        const int size  = (int) buffer_.size();
+        const int index = writeIndex_ - std::clamp(delaySamples, 0, size - 1);
+        return buffer_[(size_t) (index < 0 ? index + size : index)];
+    }
+
+    void write(float x) noexcept
+    {
+        if (buffer_.empty())
+            return;
+        buffer_[(size_t) writeIndex_] = x;
+        writeIndex_ = (writeIndex_ + 1) % (int) buffer_.size();
+    }
+
     /**
         As processSample, but reading at a fractional delay.
 

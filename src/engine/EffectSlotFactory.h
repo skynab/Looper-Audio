@@ -54,6 +54,9 @@ inline EffectSlotParams toSlotParams(const model::EffectSlot& slot)
     params.delayTimeMs     = slot.delay.timeMs;
     params.delayFeedback   = slot.delay.feedback;
     params.delayMix        = slot.delay.mix;
+    params.delayTone       = slot.delay.tone;
+    params.delayPingPong   = slot.delay.pingPong;
+    params.delayTimeBeats  = slot.delay.timeBeats;
     params.reverbRoomSize  = slot.reverb.roomSize;
     params.reverbDamping   = slot.reverb.damping;
     params.reverbMix       = slot.reverb.mix;

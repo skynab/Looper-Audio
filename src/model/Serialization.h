@@ -115,8 +115,9 @@ namespace looper::model
       47  + a synth's unison width, analog, filter key tracking and steep
           filter, at the end of SYNTH.
       48  + which reverb, at the end of REVERB, SENDBUS and FXSLOT. Older files
-          keep the Classic one they were made with. */
-inline constexpr int kFormatVersion = 48;
+          keep the Classic one they were made with.
+      49  + a delay's tone, ping-pong and time in beats, at the end of FXSLOT. */
+inline constexpr int kFormatVersion = 49;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -426,7 +427,10 @@ inline std::string serialize(const Song& song)
                 << slot.compressor.sidechainTrackId
                 << " " << slot.drive.stages
                 << " " << (slot.drive.cabinetIr ? 1 : 0)
-                << " " << (int) slot.reverb.style << "\n";
+                << " " << (int) slot.reverb.style << " "
+                << detail::num((double) slot.delay.tone) << " "
+                << (slot.delay.pingPong ? 1 : 0) << " "
+                << detail::num((double) slot.delay.timeBeats) << "\n";
 
             if (slot.kind == EffectKind::Plugin)
             {
@@ -1120,6 +1124,8 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 int    kind = 0, enabled = 0, filterMode = 0;
                 double cutoff = 0.0, resonance = 0.0;
                 double delayTime = 0.0, delayFeedback = 0.0, delayMix = 0.0;
+                double delayTone = 0.0, delayBeats = 0.0; // both absent before v49
+                int    delayPingPong = 0;
                 double room = 0.0, damping = 0.0, reverbMix = 0.0;
 
                 // Defaults matter: a file written before version 20 has no
@@ -1155,7 +1161,8 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                    >> gateThreshold >> gateRange >> gateAttack >> gateHold >> gateRelease
                    >> driveAsymmetry >> driveOversample
                    >> eqLowHz >> eqLowDb >> eqMidHz >> eqMidDb >> eqMidQ >> eqHighHz >> eqHighDb
-                   >> compSidechainTrackId >> driveStages >> driveCabinetIr >> reverbStyle;
+                   >> compSidechainTrackId >> driveStages >> driveCabinetIr >> reverbStyle
+                   >> delayTone >> delayPingPong >> delayBeats;
 
                 EffectSlot slot;
                 slot.kind              = (EffectKind) kind;
@@ -1168,6 +1175,9 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 slot.delay.timeMs      = (float) delayTime;
                 slot.delay.feedback    = (float) delayFeedback;
                 slot.delay.mix         = (float) delayMix;
+                slot.delay.tone        = (float) delayTone;
+                slot.delay.pingPong    = delayPingPong != 0;
+                slot.delay.timeBeats   = (float) delayBeats;
                 slot.reverb.enabled    = slot.enabled && slot.kind == EffectKind::Reverb;
                 slot.reverb.roomSize   = (float) room;
                 slot.reverb.damping    = (float) damping;
