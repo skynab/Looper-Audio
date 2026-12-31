@@ -350,6 +350,126 @@ TEST_CASE("Changing the kind of device never ends in silence", "[devices]")
     CHECK(rig.output() == "Speakers");
 }
 
+TEST_CASE("Chosen devices come back at the next launch", "[devices]")
+{
+    Rig before, after;
+    before.keeper.openDefaults();
+    CHECK(before.keeper.savedState().isEmpty()); // nothing chosen, so nothing to pin
+
+    SECTION("both, with the channels picked")
+    {
+        before.choose("Headphones", "Interface");
+        auto setup = before.devices.getAudioDeviceSetup();
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels           = 2; // the second channel only
+        before.devices.setAudioDeviceSetup(setup, true);
+        before.keeper.update();
+
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.output() == "Headphones");
+        CHECK(after.input() == "Interface");
+        CHECK(after.devices.getAudioDeviceSetup().inputChannels.toInteger() == 2);
+        CHECK(after.keeper.savedState() == before.keeper.savedState());
+    }
+    SECTION("the kind of device")
+    {
+        before.devices.closeAudioDevice();
+        before.devices.setCurrentAudioDeviceType("Exclusive", true);
+        before.keeper.update();
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.devices.getCurrentAudioDeviceType() == "Exclusive");
+    }
+    SECTION("an input switched off stays off")
+    {
+        before.choose("Speakers", "");
+        before.keeper.update();
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.output() == "Speakers");
+        CHECK(after.input().isEmpty());
+        CHECK_FALSE(after.keeper.reopenInput());
+    }
+    SECTION("an input that failed is not taken for one switched off")
+    {
+        before.choose("Speakers", "Interface");
+        before.keeper.update();
+        before.hw.inputs.removeString("Interface");
+        before.keeper.update();
+        before.choose("Headphones", ""); // changing the output, with no input open
+        before.keeper.update();
+
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.output() == "Headphones");
+        CHECK(after.input() == "Interface");
+    }
+    SECTION("an output the system chose is asked for again, not pinned")
+    {
+        before.choose("Headphones", "Interface");
+        before.keeper.update();
+        CHECK(before.keeper.followSystemOutput() == "Speakers");
+
+        after.hw.defaultOutput = 1;
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.output() == "Headphones");
+        CHECK(after.input() == "Interface");
+    }
+    SECTION("both switched off, which would leave an app that can't play")
+    {
+        before.choose("", "");
+        before.keeper.update();
+        after.keeper.openSaved(before.keeper.savedState());
+        CHECK(after.output() == "Speakers");
+    }
+}
+
+TEST_CASE("A saved device that is missing or broken never costs the output", "[devices]")
+{
+    Rig before, after;
+    before.keeper.openDefaults();
+    before.choose("Headphones", "Interface");
+    before.keeper.update();
+    const auto saved = before.keeper.savedState();
+
+    SECTION("input missing: the default stands in, and the choice is kept")
+    {
+        after.hw.inputs.removeString("Interface");
+        after.keeper.openSaved(saved);
+        CHECK(after.output() == "Headphones");
+        CHECK(after.input() == "Built-in Mic");
+        CHECK(after.inputChannels() == 2);
+        after.keeper.update();
+        CHECK(after.keeper.savedState() == saved);
+    }
+    SECTION("output missing")
+    {
+        after.hw.outputs.removeString("Headphones");
+        after.keeper.openSaved(saved);
+        CHECK(after.output() == "Speakers");
+        CHECK(after.input() == "Interface");
+        after.keeper.update();
+        CHECK(after.keeper.savedState() == saved);
+    }
+    SECTION("input broken")
+    {
+        after.hw.broken.add("Interface");
+        after.keeper.openSaved(saved);
+        CHECK(after.output() == "Headphones");
+        CHECK(after.keeper.inputError().isNotEmpty());
+        CHECK(after.keeper.savedState() == saved);
+    }
+    SECTION("output broken")
+    {
+        after.hw.broken.add("Headphones");
+        after.keeper.openSaved(saved);
+        CHECK(after.output() == "Speakers");
+    }
+    SECTION("nonsense in the settings file")
+    {
+        after.keeper.openSaved("<not xml");
+        CHECK(after.output() == "Speakers");
+        CHECK(after.keeper.hasInput());
+    }
+}
+
 TEST_CASE("The Audio Settings dialog lets an input be chosen", "[devices][gui]")
 {
     Rig rig;

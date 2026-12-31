@@ -154,7 +154,8 @@ namespace
 }
 
 MainComponent::MainComponent()
-    : settings_(makeSettingsOptions())
+    : settings_(makeSettingsOptions()),
+      engine_(settings_.getValue("audioDevices"))
 {
     menuBar_.setModel(this);
     addAndMakeVisible(menuBar_);
@@ -1496,6 +1497,7 @@ void MainComponent::menuItemSelected(int menuItemID, int)
             settings_.saveIfNeeded();
             if (followSystemOutput_)
                 followSystemOutputIfEnabled();
+            saveAudioDevices();
             showStatus(followSystemOutput_ ? "Following the system output device"
                                            : "Staying on the selected output device");
             break;
@@ -8578,9 +8580,22 @@ void MainComponent::handleAudioDeviceChange()
     // following the system could only offer the default ones.
     const auto problem = engine_.recoverAudioDevices();
     followSystemOutputIfEnabled();
+    saveAudioDevices();
 
     if (problem.isNotEmpty())
         showError(problem);
+}
+
+void MainComponent::saveAudioDevices()
+{
+    // Empty means nothing was ever chosen, or that a failed launch fell back
+    // to the defaults: neither is a reason to forget an earlier choice.
+    const auto devices = engine_.savedAudioDevices();
+    if (devices.isEmpty() || devices == settings_.getValue("audioDevices"))
+        return;
+
+    settings_.setValue("audioDevices", devices);
+    settings_.saveIfNeeded();
 }
 
 /** The device manager broadcasts whenever the device list changes, which is

@@ -3729,6 +3729,15 @@ dead app. Only launch and the microphone-permission path allowed for that.
 - **Microphone permission** (macOS) is unchanged: asked for at launch and by Record, not by the dialog. If it
   is refused, an input can still be picked but stays silent, and Record explains why.
 
+**Chosen devices are remembered between launches**, with their channels, sample rate and buffer size, in the
+app's settings and not the project.
+
+- **A device that is missing at launch** is replaced by the default for that session. The choice is kept, so it
+  is used again once the device is back, unless something else is chosen meanwhile.
+- **An output the system chose is not pinned**: with Follow System Output Device on, each launch asks again.
+- **An input switched off stays off**, but one that merely failed is tried again. If both were off, the
+  defaults open: an app that starts unable to play looks broken.
+
 ### Verification
 
 `tests/gui/AudioDeviceKeeperTests.cpp` runs the real `juce::AudioDeviceManager` and the real dialog panel
@@ -3739,14 +3748,17 @@ with a throwaway program driving the keeper and the dialog's panel, not by click
 microphone could be switched off, chosen again and re-asked for, with sound arriving on two channels each time.
 With another program holding the microphone exclusively, JUCE closed everything and the output came back.
 
-**Not checked on real hardware:** a take recorded from a chosen input, a second input device or an audio
+On the same machine the app itself was launched with saved choices in its settings: an input switched off, a
+missing input, and one channel of the microphone. Each opened as described above, and the choice was kept.
+
+**Not checked on real hardware:** choosing a device by clicking in the app and finding it saved, a take
+recorded from a chosen input, a second input device or an audio
 interface with more than two channels, unplugging an input, Exclusive Mode in the app itself, following a new
 system output, and anything on macOS (including the permission prompt) or Linux.
 
 ### Still open
 
-- **Chosen devices are not remembered between launches.** Every launch opens the system defaults: nothing
-  saves the device manager's state (`createStateXml`). This was already so for the output.
 - **With Follow System Output Device on, which is the default, an output chosen in the dialog is changed back
-  at once** if it is not the system's own. Also there before. The input is not affected.
+  at once** if it is not the system's own, so it is not remembered either. The switching back was there before.
+  The input is not affected.
 - **An input that is unplugged and plugged back in** has to be chosen again.

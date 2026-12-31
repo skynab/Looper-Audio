@@ -43,6 +43,91 @@ public:
         remember();
     }
 
+    /** Opens the devices in @p state, from savedState(). One that is missing is
+        replaced by the default for now, without forgetting which was chosen. */
+    void openSaved(const juce::String& state)
+    {
+        const auto xml = juce::parseXML(state);
+
+        juce::AudioIODeviceType* type = nullptr;
+        if (xml != nullptr && xml->hasTagName("DEVICESETUP"))
+            for (auto* candidate : devices_.getAvailableDeviceTypes()) // also scans
+                if (candidate->getTypeName() == xml->getStringAttribute("deviceType"))
+                    type = candidate;
+
+        if (type == nullptr)
+            return openDefaults();
+
+        const auto defaultFor = [type](bool input)
+        {
+            return type->getDeviceNames(input)[type->getDefaultDeviceIndex(input)];
+        };
+
+        // Left out by savedState() when it wasn't the user's choice.
+        const bool outputChosen = xml->hasAttribute(kOutputKey);
+        const bool inputChosen  = xml->hasAttribute(kInputKey);
+        if (! outputChosen) xml->setAttribute(kOutputKey, defaultFor(false));
+        if (! inputChosen)  xml->setAttribute(kInputKey, defaultFor(true));
+
+        auto output = xml->getStringAttribute(kOutputKey);
+        auto input  = xml->getStringAttribute(kInputKey);
+
+        // Both off would start an app that can't play, with nothing to say why.
+        if (output.isEmpty() && input.isEmpty())
+            return openDefaults();
+
+        const auto error = devices_.initialise(kMaxInputs, kMaxOutputs, xml.get(), false);
+        if (error.isNotEmpty() || ! isOpen())
+        {
+            Setup setup;
+            setup.sampleRate = xml->getDoubleAttribute("audioDeviceRate");
+            setup.bufferSize = xml->getIntAttribute("audioDeviceBufferSize");
+
+            const bool outputGone = output.isNotEmpty() && ! type->getDeviceNames(false).contains(output);
+            const bool inputGone  = input.isNotEmpty() && ! type->getDeviceNames(true).contains(input);
+            setup.outputDeviceName = outputGone ? defaultFor(false) : output;
+            setup.inputDeviceName  = inputGone ? defaultFor(true) : input;
+
+            // Channels picked on one device mean nothing on another.
+            readChannels(*xml, "audioDeviceOutChans", outputGone, setup.outputChannels, setup.useDefaultOutputChannels);
+            readChannels(*xml, "audioDeviceInChans", inputGone, setup.inputChannels, setup.useDefaultInputChannels);
+
+            const auto secondError = open(setup);
+            if (secondError.isNotEmpty() && ! dropInput(setup, secondError))
+                return openDefaults();
+        }
+
+        outputFollowed_ = ! outputChosen;
+        inputTurnedOff_ = inputChosen && input.isEmpty();
+        openMissingInputChannels();
+        remember();
+    }
+
+    /** The devices the user has chosen, to pass to openSaved() at the next
+        launch, or empty if they have chosen none. */
+    juce::String savedState() const
+    {
+        const auto xml = devices_.createStateXml();
+        if (xml == nullptr)
+            return {};
+
+        // The system's choice, so the next launch should ask the system again.
+        if (outputFollowed_)
+            xml->removeAttribute(kOutputKey);
+
+        // JUCE writes down what is open. An input that failed is not one that
+        // was switched off.
+        if (xml->getStringAttribute(kInputKey).isEmpty() && ! inputTurnedOff_)
+        {
+            if (lostInput_.isNotEmpty())
+                xml->setAttribute(kInputKey, lostInput_);
+            else
+                xml->removeAttribute(kInputKey);
+        }
+
+        return xml->toString(juce::XmlElement::TextFormat().singleLine());
+    }
+
     /** Asks for the input again, keeping the devices already in use. Does
         nothing if the user has switched the input off. */
     bool reopenInput()
@@ -88,7 +173,10 @@ public:
 
         auto setup = devices_.getAudioDeviceSetup();
         if (isOpen() && setup.outputDeviceName == name)
+        {
+            outputFollowed_ = true;
             return {};
+        }
 
         // Every attempt broadcasts a change, and a change is what leads here:
         // without this, a default that won't open is retried for ever.
@@ -109,6 +197,7 @@ public:
         }
 
         failedFollow_.clear();
+        outputFollowed_ = true;
         remember();
         return name;
     }
@@ -120,7 +209,10 @@ public:
         if (! isOpen())
         {
             if (bothTurnedOff())
-                good_ = {};
+            {
+                good_           = {};
+                inputTurnedOff_ = true;
+            }
 
             if (good_.outputDeviceName.isEmpty() && good_.inputDeviceName.isEmpty())
                 return {};
@@ -131,6 +223,9 @@ public:
             return inputError_.isEmpty() ? "That audio device could not be opened - using the previous one"
                                          : "The audio input could not be opened - playback only";
         }
+
+        if (stateNow() != goodState_)
+            outputFollowed_ = false; // chosen in the dialog, unless followSystemOutput() says otherwise
 
         const auto setup = devices_.getAudioDeviceSetup();
         const auto input = setup.inputDeviceName;
@@ -176,6 +271,24 @@ public:
 
 private:
     using Setup = juce::AudioDeviceManager::AudioDeviceSetup;
+
+    static constexpr const char* kOutputKey = "audioOutputDeviceName"; // JUCE's names
+    static constexpr const char* kInputKey  = "audioInputDeviceName";
+
+    static void readChannels(const juce::XmlElement& xml, const char* key, bool ignore,
+                             juce::BigInteger& channels, bool& useDefault)
+    {
+        useDefault = ignore || ! xml.hasAttribute(key);
+        if (! useDefault)
+            channels.parseString(xml.getStringAttribute(key), 2);
+    }
+
+    /** Changes only when the user chooses something: see open(). */
+    juce::String stateNow() const
+    {
+        const auto xml = devices_.createStateXml();
+        return xml != nullptr ? xml->toString() : juce::String {};
+    }
 
     bool isOpen() const { return devices_.getCurrentAudioDevice() != nullptr; }
 
@@ -288,8 +401,8 @@ private:
     {
         const auto xml = devices_.createStateXml();
         return xml != nullptr && xml->toString() != goodState_
-            && xml->getStringAttribute("audioOutputDeviceName").isEmpty()
-            && xml->getStringAttribute("audioInputDeviceName").isEmpty();
+            && xml->getStringAttribute(kOutputKey).isEmpty()
+            && xml->getStringAttribute(kInputKey).isEmpty();
     }
 
     void remember()
@@ -297,11 +410,9 @@ private:
         if (! isOpen())
             return;
 
-        good_     = devices_.getAudioDeviceSetup();
-        goodType_ = devices_.getCurrentAudioDeviceType();
-
-        const auto xml = devices_.createStateXml();
-        goodState_     = xml != nullptr ? xml->toString() : juce::String {};
+        good_      = devices_.getAudioDeviceSetup();
+        goodType_  = devices_.getCurrentAudioDeviceType();
+        goodState_ = stateNow();
 
         if (good_.inputDeviceName.isNotEmpty())
         {
@@ -318,6 +429,7 @@ private:
 
     juce::String inputError_, lostInput_, failedFollow_;
     bool         inputTurnedOff_ = false;
+    bool         outputFollowed_ = false; // the output in use is the system's choice
 };
 
 } // namespace looper::engine

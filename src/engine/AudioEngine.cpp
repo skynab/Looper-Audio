@@ -13,7 +13,7 @@ namespace
 {
 }
 
-AudioEngine::AudioEngine()
+AudioEngine::AudioEngine(const juce::String& savedDevices)
 {
     formatManager_.registerBasicFormats();
 
@@ -24,7 +24,7 @@ AudioEngine::AudioEngine()
 
     // Input is asked for, but never at the cost of output: a microphone the OS
     // refuses must cost recording rather than all audio. See AudioDeviceKeeper.
-    deviceKeeper_.openDefaults();
+    deviceKeeper_.openSaved(savedDevices); // the defaults, if there are none
 
     deviceManager_.addAudioCallback(this);
 

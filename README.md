@@ -384,7 +384,7 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > **Choose what you record from — [§47](docs/PLAN.md).** **File > Audio Settings** now has an input device and
 > its channels, up to two. If an input won't open or is unplugged, playback carries on without it. Checked on one
 > Windows machine with a USB microphone; **not yet checked** with an audio interface, by unplugging a real
-> device, or on macOS or Linux. The choice is **not yet remembered between launches.**
+> device, or on macOS or Linux. Your choice is remembered the next time you open the app.
 >
 > **Recorded audio lines up with what you played to — [§46](docs/PLAN.md).** Takes used to land late by the
 > time sound spends getting out of the computer and back in. They are now corrected by what the audio device

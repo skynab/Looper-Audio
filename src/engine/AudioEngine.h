@@ -109,7 +109,8 @@ class AudioEngine final : public juce::AudioIODeviceCallback,
 public:
     static constexpr int kMaxTracks = 8;
 
-    AudioEngine();
+    /** Opens @p savedDevices, from savedAudioDevices(), or the system defaults. */
+    explicit AudioEngine(const juce::String& savedDevices = {});
     ~AudioEngine() override;
 
     juce::AudioDeviceManager& deviceManager() noexcept { return deviceManager_; }
@@ -264,6 +265,9 @@ public:
         if a device that was just chosen, or unplugged, took it away. Returns
         what to tell the user, or empty if there is nothing to say. */
     juce::String recoverAudioDevices() { return deviceKeeper_.update(); }
+
+    /** The devices the user has chosen, or empty if none: see the constructor. */
+    juce::String savedAudioDevices() const { return deviceKeeper_.savedState(); }
 
     /** Why the audio input could not be opened, or empty if it did.
 
