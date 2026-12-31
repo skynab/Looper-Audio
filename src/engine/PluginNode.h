@@ -8,6 +8,7 @@
 #include "engine/PluginModule.h"
 
 #include "engine/EffectChain.h"
+#include "engine/LatencyDelay.h"
 
 namespace looper::engine
 {
@@ -85,10 +86,21 @@ public:
         instance_->prepareToPlay(sampleRate, blockSize);
         scratch_.setSize(juce::jmax(2, pluginChannels()), juce::jmax(1, blockSize)); // for process()
         fade_.prepare(sampleRate, blockSize);
+        late_.setSize(2, juce::jmax(1, blockSize));
+        maxLatency_ = LatencyDelay::maxSamples(sampleRate);
+        bypassDelay_ = ! instrument_ && instance_->getLatencySamples() > 0
+                           ? std::make_unique<LatencyDelay>(sampleRate, blockSize) : nullptr;
         prepared_ = true;
     }
 
     bool isInstrument() const noexcept override { return instrument_; }
+
+    /** The same bypassed as not: what passes through is held back to match, so
+        that switching it moves nothing in time. */
+    int latencySamples() const noexcept override
+    {
+        return instance_ != nullptr && prepared_ ? juce::jlimit(0, maxLatency_, instance_->getLatencySamples()) : 0;
+    }
 
     void setPerformance(const juce::MidiBuffer& midi, const ProcessContext& context) override
     {
@@ -116,11 +128,29 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (instance_ == nullptr || ! prepared_ || ! fade_.begin(! bypassed_, buffer))
+        if (instance_ == nullptr || ! prepared_)
+            return;
+
+        // Kept going whether or not it is bypassed, to be ready when it is.
+        const int  numSamples = buffer.getNumSamples();
+        const bool passesLate = bypassDelay_ != nullptr && numSamples <= late_.getNumSamples();
+        if (passesLate)
+        {
+            constexpr float unity[2] { 1.0f, 1.0f };
+            late_.clear();
+            bypassDelay_->process(late_, &buffer, numSamples, latencySamples(), unity, unity);
+        }
+
+        if (! fade_.begin(! bypassed_, buffer))
         {
             asleep_ = true;
+            if (passesLate)
+                for (int ch = 0; ch < juce::jmin(buffer.getNumChannels(), 2); ++ch)
+                    buffer.copyFrom(ch, 0, late_, ch, 0, numSamples);
             return;
         }
+        if (passesLate)
+            fade_.replaceDry(late_, numSamples);
 
         if (instrument_)
             buffer.clear();
@@ -330,6 +360,9 @@ private:
     bool                                       prepared_ = false;
     bool                                       bypassed_ = false;
     const bool                                 instrument_;
+    std::unique_ptr<LatencyDelay>              bypassDelay_;
+    juce::AudioBuffer<float>                   late_;
+    int                                        maxLatency_ = 0;
     bool                                       asleep_ = false; // audio thread: bypassed last block
     ProcessContext                             context_;        // audio thread: the block being rendered
 };

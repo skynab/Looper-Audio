@@ -54,6 +54,9 @@ public:
         LOOPER_ADD_PLUGIN_FORMATS(formatManager_);
     }
 
+    /** Adds a format to those compiled in. */
+    void addFormat(std::unique_ptr<juce::AudioPluginFormat> format) { formatManager_.addFormat(std::move(format)); }
+
     /** Formats actually available in this build, for the UI to offer. */
     std::vector<std::string> availableFormats() const
     {

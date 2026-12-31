@@ -1280,6 +1280,9 @@ MainComponent::MainComponent()
         importAudioFileAtBeat(file, dropBeat, trackIndex);
     };
 
+    compensatePluginDelay_ = settings_.getValue("compensatePluginDelay", "1") == "1";
+    engine_.setLatencyCompensation(compensatePluginDelay_);
+
     // Mirror the initial document into the engine + UI.
     syncEngineTracks();
     engine_.setArmedTrack(0);
@@ -1390,6 +1393,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
         menu.addSeparator();
         menu.addItem(6, "Audio Settings...");
         menu.addItem(66, "MIDI Controllers...");
+        menu.addItem(69, "Compensate for Plugin Delay   (off: less lag when playing live)", true, compensatePluginDelay_);
         // Right next to Audio Settings, which is where anyone whose sound is
         // coming out of the wrong device goes looking.
         menu.addItem(32, "Follow System Output Device", true, followSystemOutput_);
@@ -1555,6 +1559,14 @@ void MainComponent::menuItemSelected(int menuItemID, int)
         case 65: setLoopSection(0.0, 0.0); break;
         case 66: showMidiMappings(); break;
         case 67: showMissingFiles(); break;
+        case 69:
+            compensatePluginDelay_ = ! compensatePluginDelay_;
+            engine_.setLatencyCompensation(compensatePluginDelay_);
+            settings_.setValue("compensatePluginDelay", compensatePluginDelay_ ? "1" : "0");
+            settings_.saveIfNeeded();
+            showStatus(compensatePluginDelay_ ? "Tracks wait for the ones plugins delay"
+                                              : "Plugins that add delay will play late, except in exports");
+            break;
         case 68: collectAllAndSave(); break;
 
         case 33:

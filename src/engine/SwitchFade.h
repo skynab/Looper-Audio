@@ -62,6 +62,15 @@ public:
         return on;
     }
 
+    /** After begin(): what to cross to and from in place of what went in, for an
+        effect whose sound comes out late. */
+    void replaceDry(const juce::AudioBuffer<float>& dry, int numSamples) noexcept
+    {
+        if (fading_)
+            for (int ch = 0; ch < juce::jmin(dry.getNumChannels(), 2); ++ch)
+                dry_.copyFrom(ch, 0, dry, ch, 0, numSamples);
+    }
+
     void end(juce::AudioBuffer<float>& buffer) noexcept
     {
         if (! fading_)

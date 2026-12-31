@@ -69,6 +69,7 @@ This is a living document. As sections mature they should graduate into their ow
 53. [Automating effects and plugins](#53-automating-effects-and-plugins-implemented)
 54. [MIDI learn](#54-midi-learn-implemented)
 55. [Projects that keep hold of their files](#55-projects-that-keep-hold-of-their-files-implemented)
+56. [Making up for plugins that are late](#56-making-up-for-plugins-that-are-late-implemented)
 
 ---
 
@@ -3709,7 +3710,7 @@ so that a real take lines up without the offset, is untested.
 - **The last round trip before Stop is not captured**, as before: it is still on its way in when the
   transport stops.
 - **A MIDI instrument heard directly**, not through the app, would need the output latency taken off.
-- **Plugin delay compensation** is a separate job.
+- ~~Plugin delay compensation is a separate job.~~ Done, §56.
 
 ## 47. Choosing what you record from (implemented)
 
@@ -3889,7 +3890,7 @@ Two faults this turned up, both older:
 ### Still open
 
 - **Not checked with a real plugin.** The tests use a pretend one.
-- **There is no delay compensation**: a plugin that adds latency plays late.
+- ~~There is no delay compensation.~~ There is now, §56.
 - **Any change to a chain reloads the plugins in it**, which a large instrument will make noticeable.
 
 ## 53. Automating effects and plugins (implemented)
@@ -3959,3 +3960,31 @@ them all, and nothing said so: the engine left the clip out and the timeline dre
 - **Plugins' own samples** aren't collected: only the plugin knows about them.
 - **New recordings still go to the shared recordings folder**, until they are collected.
 - **A missing drum sample** is in the list, but its pad doesn't show it.
+
+## 56. Making up for plugins that are late (implemented)
+
+A plugin that looks ahead, as many compressors and equalisers do, puts out its sound later than it took it in.
+Its track then played behind all the others. Now the others wait for it.
+
+- **Who waits for whom** is worked out in one place (`engine::planLatency`), away from the audio. Tracks in a
+  group are matched to each other first, and the groups then to the rest. A send goes round its group, so it
+  waits separately.
+- **Exports are in time from the first sample**: the render runs on by as much as the mix is late, and that much
+  is cut from the front. Stems line up with the mix and each other.
+- **The metronome waits too**, and an audio recording is placed knowing the player heard everything that late.
+- **Bypassing a plugin moves nothing in time.** What passes through is held back to match.
+- **Volume, pan and send automation** follow the sound, not the playhead.
+- **A song with no late plugins is mixed exactly as before.** Nothing is held, and no memory is set aside for it.
+- **File > Compensate for Plugin Delay** turns it off for playing live, when hearing yourself sooner matters
+  more. Exports are always compensated.
+
+`tests/gui/LatencyTests.cpp` puts a pretend late plugin through the real engine and checks where clicks land, to
+the sample. The built-in effects delay nothing. The mastering limiter does, but delays everything alike.
+
+### Still open
+
+- **A compressor ducking to another track** hears that track as late as its own plugins make it.
+- **Effect and plugin automation** isn't moved for effects later in a chain than a late one.
+- **The playhead and meters** run ahead of the sound by as much as it is late.
+- **Past one second** a plugin is late by the rest.
+- **Not checked with a real plugin.**

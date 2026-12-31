@@ -167,6 +167,9 @@ struct EffectProcessor
         own instrument, rather than working on its sound. */
     virtual bool isInstrument() const noexcept { return false; }
 
+    /** How many samples later its sound comes out than it went in. */
+    virtual int latencySamples() const noexcept { return 0; }
+
     /** Moves one of a hosted plugin's own parameters, to 0..1 of its range. */
     virtual void setPluginParameter(int /*index*/, float /*value*/) {}
 };
@@ -428,6 +431,14 @@ public:
     {
         for (auto& node : nodes_)
             node->setPerformance(midi, context);
+    }
+
+    int latencySamples() const noexcept
+    {
+        int total = 0;
+        for (const auto& node : nodes_)
+            total += node->latencySamples();
+        return total;
     }
 
     bool hasInstrument() const noexcept

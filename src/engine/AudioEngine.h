@@ -35,6 +35,8 @@
 #include "engine/MasteringProcessor.h"
 #include "engine/Metronome.h"
 #include "engine/ControllerInbox.h"
+#include "engine/LatencyDelay.h"
+#include "engine/LatencyPlan.h"
 #include "engine/PluginHost.h"
 #include "engine/PluginNode.h"
 #include "engine/Pattern.h"
@@ -355,6 +357,17 @@ public:
     void setInputMonitoring(bool on) { inputMonitoring_.store(on, std::memory_order_relaxed); }
     bool isInputMonitoring() const noexcept { return inputMonitoring_.load(std::memory_order_relaxed); }
     void setInputMonitorGain(float gain) { inputMonitorGain_.store(gain, std::memory_order_relaxed); }
+
+    /** Whether tracks are held back for one a plugin delays. Exports always are.
+        Off, what is played live is heard sooner. Message thread. */
+    void setLatencyCompensation(bool on)
+    {
+        compensateLatency_ = on;
+        updateLatency();
+    }
+
+    /** How late the whole mix is because of that, in samples. */
+    int compensatedLatencySamples() const noexcept { return totalLatency_.load(std::memory_order_relaxed); }
 
     /** The knobs and faders of whatever MIDI controllers are connected. */
     ControllerInbox& controllers() noexcept { return controllers_; }
@@ -792,6 +805,16 @@ private:
     /** Renders @p numSamples in which the transport doesn't jump. */
     void renderSegment(const float* const* input, int numInputChannels,
                        juce::AudioBuffer<float>& output, juce::MidiBuffer& midi, int numSamples);
+
+    /** Works out afresh who has to wait for whom. Message thread. Asked often,
+        as a plugin can change how late it is at any time. */
+    void updateLatency();
+    bool             compensateLatency_ = true; // message thread
+    std::atomic<int> totalLatency_ { 0 };
+
+    // The click is heard with the mix, so it has to be as late.
+    OnDemand<>               clickDelay_;
+    juce::AudioBuffer<float> clickScratch_;
 
     /** Prepares the slots in use, and leaves the rest to setActiveTrackCount. */
     void prepareTrackSlots(double sampleRate, int blockSize);

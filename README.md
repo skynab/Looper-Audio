@@ -434,6 +434,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **Plugins that add delay no longer play late — [§56](docs/PLAN.md).** The other tracks wait for them,
+> and exports line up to the sample. **File > Compensate for Plugin Delay** turns it off for playing
+> live.
+>
 > **Projects keep hold of their files — [§55](docs/PLAN.md).** Keep a project's audio in its folder and
 > the folder can be moved, or opened on another machine. **File > Collect All and Save** puts it
 > there for you. If something is missing, the project says what, and helps you find it.

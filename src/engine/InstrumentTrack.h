@@ -11,6 +11,8 @@
 #include "engine/EffectChain.h"
 #include "engine/EffectParams.h"
 #include "engine/GuitarNode.h"
+#include "engine/LatencyDelay.h"
+#include "engine/LatencyPlan.h"
 #include "engine/PerformanceControls.h"
 #include "engine/PianoNode.h"
 #include "engine/ProcessContext.h"
@@ -165,6 +167,26 @@ struct InstrumentTrack
         settled_ = false;
         wasHeard_ = false;
         prepared_ = true;
+
+        // For the old rate. Whoever prepares the tracks plans their waiting anew.
+        waitForOutput_.reset();
+        waitForMaster_.reset();
+        preparedRate_  = sampleRate;
+        preparedBlock_ = blockSize;
+    }
+
+    /** How long to hold this track back for the others; see planLatency. Message
+        thread. */
+    void setLatency(const LatencyOutput& plan)
+    {
+        if (plan.toOutput > 0 && preparedRate_ > 0.0)
+            waitForOutput_.ensure(preparedRate_, preparedBlock_);
+        if (plan.toMaster > 0 && preparedRate_ > 0.0)
+            waitForMaster_.ensure(preparedRate_, preparedBlock_);
+
+        toOutput_.store(plan.toOutput, std::memory_order_relaxed);
+        toMaster_.store(plan.toMaster, std::memory_order_relaxed);
+        contentLate_.store(plan.content, std::memory_order_relaxed);
     }
 
     /** Whether prepare() has run since the last forgetPreparation(). Building
@@ -176,7 +198,25 @@ struct InstrumentTrack
     void forgetPreparation() noexcept { prepared_ = false; }
 
 private:
-    bool prepared_ = false;
+    bool   prepared_      = false;
+    double preparedRate_  = 0.0;
+    int    preparedBlock_ = 512;
+
+    // One for the way through the fader, one for the send, which can be in time
+    // with different things when the track is in a group.
+    OnDemand<>       waitForOutput_, waitForMaster_;
+    std::atomic<int> toOutput_ { 0 }, toMaster_ { 0 }, contentLate_ { 0 };
+
+    /** Lets out what is still being held, when the track has nothing to add. */
+    void releaseHeld(juce::AudioBuffer<float>& mix, juce::AudioBuffer<float>& sendBus, int numSamples,
+                     int toOutput, int toMaster) noexcept
+    {
+        constexpr float none[2] {};
+        if (auto* wait = waitForOutput_.get(); wait != nullptr && wait->isNeeded(toOutput))
+            wait->process(mix, nullptr, numSamples, toOutput, none, none);
+        if (auto* wait = waitForMaster_.get(); wait != nullptr && wait->isNeeded(toMaster))
+            wait->process(sendBus, nullptr, numSamples, toMaster, none, none);
+    }
 
     // Automation lookups. Each returns nullptr when that parameter isn't
     // automated, which is what makes the track fall back to its static value.
@@ -334,8 +374,19 @@ public:
                 const juce::MidiBuffer& liveMidi,
                 const ProcessContext& context, bool receivesLiveMidi, bool anySoloActive,
                 double launchQuantumSamples = 0.0,
-                const juce::AudioBuffer<float>* sidechainInput = nullptr)
+                const juce::AudioBuffer<float>* sidechainInput = nullptr, bool asStem = false)
     {
+        // A stem skips its bus, so there it is the rest of the song it waits for.
+        const int toMaster = toMaster_.load(std::memory_order_relaxed);
+        const int toOutput = asStem ? toMaster : toOutput_.load(std::memory_order_relaxed);
+        if (! settled_)
+        {
+            if (auto* wait = waitForOutput_.get())
+                wait->startAt(toOutput);
+            if (auto* wait = waitForMaster_.get())
+                wait->startAt(toMaster);
+        }
+
         // Cleared up front so an early return below cannot leave last block's
         // audio readable as if it were this block's — a stale detector signal
         // would duck another track to a kick that isn't playing any more.
@@ -399,6 +450,7 @@ public:
             rememberMissedControls();
             channelPeak_[0].store(0.0f, std::memory_order_relaxed);
             channelPeak_[1].store(0.0f, std::memory_order_relaxed);
+            releaseHeld(mix, sendBus, context.numSamples, toOutput, toMaster);
             return;
         }
 
@@ -531,6 +583,7 @@ public:
             channelPeak_[0].store(0.0f, std::memory_order_relaxed);
             channelPeak_[1].store(0.0f, std::memory_order_relaxed);
             hasBlockOutput_ = false;
+            releaseHeld(mix, sendBus, numSamples, toOutput, toMaster);
             return;
         }
 
@@ -549,7 +602,12 @@ public:
         // only a breakpoint landing mid-block is approximated, and then by at
         // most one block. This is what the message thread can't do — it only
         // gets to set a value every ~33ms, which steps audibly on a fast move.
-        const double beatAtStart = context.transport.ppqPosition;
+        //
+        // The curves are read where the sound is in the song, which behind a
+        // plugin that delays it is a little way back.
+        const int    contentLate = contentLate_.load(std::memory_order_relaxed);
+        const double beatAtStart = context.transport.ppqPosition
+                                 - (contentLate > 0 ? beatsPerBlock(context) * contentLate / juce::jmax(1, numSamples) : 0.0);
         const double beatAtEnd   = beatAtStart + beatsPerBlock(context);
 
         const float gainStart = decibelsAt(automationGain(), beatAtStart, fromGainDb) * audibleStart;
@@ -561,6 +619,12 @@ public:
 
         const int channels = juce::jmin(mix.getNumChannels(), scratch.getNumChannels());
 
+        auto* outputWait = waitForOutput_.get();
+        auto* masterWait = waitForMaster_.get();
+        const bool outputWaits = outputWait != nullptr && outputWait->isNeeded(toOutput);
+        const bool sendWaits   = masterWait != nullptr && masterWait->isNeeded(toMaster);
+        float gainsStart[2] {}, gainsEnd[2] {};
+
         for (int ch = 0; ch < channels; ++ch)
         {
             // A linear pan law with a unity centre, the same one the drum pads
@@ -570,16 +634,22 @@ public:
             const float channelGainStart = gainStart * panGainFor(ch, panStart);
             const float channelGainEnd   = gainEnd   * panGainFor(ch, panEnd);
 
-            if (channelGainStart == channelGainEnd)
+            if (ch < 2)
+            {
+                gainsStart[ch] = channelGainStart;
+                gainsEnd[ch]   = channelGainEnd;
+            }
+
+            if (! outputWaits && channelGainStart == channelGainEnd)
                 mix.addFrom(ch, 0, scratch, ch, 0, numSamples, channelGainStart);
-            else
+            else if (! outputWaits)
                 mix.addFromWithRamp(ch, 0, scratch.getReadPointer(ch), numSamples,
                                     channelGainStart, channelGainEnd);
 
             // The send stays pre-fader *and* pre-pan: it's a mono-ish aux
             // feed, and panning it would move the track's reverb around the
             // stereo field independently of the track, which isn't wanted.
-            if (ch < sendBus.getNumChannels() && (sendStart > 0.0f || sendEnd > 0.0f))
+            if (! sendWaits && ch < sendBus.getNumChannels() && (sendStart > 0.0f || sendEnd > 0.0f))
             {
                 if (sendStart == sendEnd)
                     sendBus.addFrom(ch, 0, scratch, ch, 0, numSamples, sendStart);
@@ -598,6 +668,14 @@ public:
                     peak = std::max(peak, std::abs(data[i]) * peakGain);
                 channelPeak_[ch].store(peak, std::memory_order_relaxed);
             }
+        }
+
+        if (outputWaits)
+            outputWait->process(mix, &scratch, numSamples, toOutput, gainsStart, gainsEnd);
+        if (sendWaits)
+        {
+            const float from[2] { sendStart, sendStart }, to[2] { sendEnd, sendEnd };
+            masterWait->process(sendBus, &scratch, numSamples, toMaster, from, to);
         }
     }
 };

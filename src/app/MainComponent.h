@@ -529,6 +529,8 @@ private:
     engine::Pattern patternFromEvents(model::TrackType type, std::vector<engine::TimedMidiEvent> events,
                                       double takeEndBeats, double lengthBeats) const;
 
+    bool compensatePluginDelay_ = true;
+
     // The files the project uses — see ProjectFiles.h.
     void updateMissingFiles();
     void showMissingFiles();

@@ -1,5 +1,7 @@
 #include "engine/AudioEngine.h"
 
+#include <cstring>
+
 #include "rt/RealtimeGuard.h"
 
 #include <algorithm>
@@ -458,7 +460,8 @@ bool AudioEngine::beginRecording(const juce::File& destination, int64_t startFro
     const auto roundTrip = RecordingLatency::roundTripSamples(device->getInputLatencyInSamples(),
                                                               device->getOutputLatencyInSamples(),
                                                               recordingOffsetMs_,
-                                                              device->getCurrentSampleRate());
+                                                              device->getCurrentSampleRate())
+                         + totalLatency_.load(std::memory_order_relaxed); // the player hears the mix that late too
     return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples(startFrom), roundTrip);
 }
 
@@ -491,6 +494,32 @@ void AudioEngine::setActiveTrackCount(int count)
 
         track.active.store(i < clamped, std::memory_order_release);
     }
+    updateLatency();
+}
+
+void AudioEngine::updateLatency()
+{
+    std::array<LatencyInput, kMaxTracks>  tracks;
+    std::array<LatencyOutput, kMaxTracks> plan;
+
+    const int most = LatencyDelay::maxSamples(preparedSampleRate_);
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        tracks[i].active = tracks_[i].active.load(std::memory_order_relaxed);
+        tracks[i].isBus  = tracks_[i].isBus.load(std::memory_order_relaxed);
+        tracks[i].bus    = outputBus_[i].load(std::memory_order_relaxed);
+        if (submittedChain_[i] != nullptr && (compensateLatency_ || renderingOffline_))
+            tracks[i].latency = juce::jmin(most, submittedChain_[i]->latencySamples());
+    }
+
+    const int total = planLatency(tracks, plan);
+    for (size_t i = 0; i < plan.size(); ++i)
+        if (tracks[i].active)
+            tracks_[i].setLatency(plan[i]);
+
+    if (total > 0 && preparedSampleRate_ > 0.0)
+        clickDelay_.ensure(preparedSampleRate_, currentBlockSize_);
+    totalLatency_.store(total, std::memory_order_relaxed);
 }
 
 void AudioEngine::setTrackClips(int index, const std::vector<ClipSlot>& clips)
@@ -893,6 +922,7 @@ void AudioEngine::pump() noexcept
         track.session.collectRetired();
         track.collectRetiredEffectChain();
     }
+    updateLatency();
 
     filePlayer_.collectRetiredClips();
 
@@ -1009,7 +1039,20 @@ void AudioEngine::renderSegment(const float* const* inputChannelData, int numInp
     // effects and gain, stays off the meter, and can never be exported (it
     // sits outside processBlock, which is what renderOffline renders).
     // `force` sounds it through a count-in even when it's otherwise off.
-    metronome_.process(output, context, isCountingIn());
+    const int total = totalLatency_.load(std::memory_order_relaxed);
+    auto*     late  = clickDelay_.get();
+    if (late == nullptr || ! late->isNeeded(total))
+    {
+        metronome_.process(output, context, isCountingIn());
+        return;
+    }
+
+    constexpr float unity[2] { 1.0f, 1.0f };
+    clickScratch_.setSize(2, numSamples, false, false, true);
+    clickScratch_.clear();
+    metronome_.process(clickScratch_, context, isCountingIn());
+    late->startAt(total); // crossing over would let the first click out early
+    late->process(output, &clickScratch_, numSamples, total, unity, unity);
 }
 
 void AudioEngine::captureMidi(const juce::MidiBuffer& midi, const ProcessContext& context) noexcept
@@ -1310,7 +1353,7 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
         }
 
         tracks_[(size_t) i].render(*destination, sendBus_, midi, context, i == armed, anySolo,
-                                   launchQuantumSamples, detector);
+                                   launchQuantumSamples, detector, soloTrack >= 0);
 
         trackOutputs_[(size_t) i] = tracks_[(size_t) i].blockOutput();
     }
@@ -1427,7 +1470,11 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
     transport_.seek(startSample);
     transport_.setPlaying(true);
 
-    output.setSize(2, totalSamples);
+    // The mix comes out this much late, if a plugin holds it back: rendered for
+    // that much longer, and the wait then cut off the front.
+    const int late            = totalLatency_.load(std::memory_order_relaxed);
+    const int renderedSamples = totalSamples + late;
+    output.setSize(2, renderedSamples);
     output.clear();
 
     juce::MidiBuffer noLiveMidi;
@@ -1440,9 +1487,9 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
     bool cancelled = false;
     int  blockIndex = 0;
 
-    for (int pos = 0; pos < totalSamples; pos += blockSize, ++blockIndex)
+    for (int pos = 0; pos < renderedSamples; pos += blockSize, ++blockIndex)
     {
-        const int n = juce::jmin(blockSize, totalSamples - pos);
+        const int n = juce::jmin(blockSize, renderedSamples - pos);
 
         ProcessContext context;
         context.sampleRate = sampleRate;
@@ -1455,7 +1502,7 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
 
         if (options.onProgress != nullptr && blockIndex % kBlocksPerProgressReport == 0)
         {
-            if (! options.onProgress((double) (pos + n) / (double) totalSamples))
+            if (! options.onProgress((double) (pos + n) / (double) renderedSamples))
             {
                 cancelled = true;
                 break; // the restore below still runs — that is the point of breaking rather than returning
@@ -1480,6 +1527,13 @@ juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& 
     transport_.seek(wasPlayhead);
 
     deviceManager_.addAudioCallback(this);
+
+    if (late > 0)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            std::memmove(output.getWritePointer(ch), output.getReadPointer(ch, late), sizeof(float) * (size_t) totalSamples);
+        output.setSize(2, totalSamples, true);
+    }
 
     if (cancelled)
         output.setSize(2, 0); // see OfflineRenderOptions::onProgress
@@ -1516,6 +1570,10 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
     // have caught up with.
     for (int i = 0; i < kMaxTracks; ++i)
         rebuildTrackEffectChain(i, true);
+
+    clickDelay_.reset();
+    clickScratch_.setSize(2, juce::jmax(1, blockSize));
+    updateLatency();
 
     filePlayer_.prepare(sampleRate, blockSize);
     masterFilter_.prepare(sampleRate, blockSize);

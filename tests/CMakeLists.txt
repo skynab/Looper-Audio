@@ -21,6 +21,7 @@ add_executable(looper_tests
   engine/MidiRecorderTests.cpp
   engine/LoopTakesTests.cpp
   engine/ControllerInboxTests.cpp
+  engine/LatencyPlanTests.cpp
   engine/NoteOpsTests.cpp
   engine/RecordingLatencyTests.cpp
   engine/OscillatorTests.cpp
@@ -126,6 +127,7 @@ if (LOOPER_BUILD_APP)
     gui/LoopSectionTests.cpp
     gui/AudioEngineTests.cpp
     gui/ProjectFilesTests.cpp
+    gui/LatencyTests.cpp
     gui/EffectAutomationTests.cpp
     gui/PluginInstrumentTests.cpp
     gui/PaneWiringTests.cpp
