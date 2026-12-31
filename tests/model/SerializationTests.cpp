@@ -1243,3 +1243,71 @@ TEST_CASE("A theremin track and its settings round-trip", "[model][io]")
     REQUIRE(deserialize(older, restored));
     REQUIRE(findTrack(restored, trackId)->thereminSettings == ThereminSettings {});
 }
+
+TEST_CASE("A pad's built-in sound and spaced label survive a round trip", "[model][serialization]")
+{
+    Song song;
+    addTrack(song, TrackType::Drum, "Drums");
+    auto& pads = song.tracks.back().drumKit.pads;
+    pads.clear();
+
+    DrumPad modelled;
+    modelled.noteNumber = 46;
+    modelled.label      = "Open Hat";
+    modelled.sound      = "studio-open-hat";
+    modelled.gainDb     = -3.0f;
+    modelled.solo       = true;
+    pads.push_back(modelled);
+
+    DrumPad file;
+    file.noteNumber = 52;
+    file.label      = "100% Pad %20";
+    file.samplePath = "samples/Big Hit.wav";
+    pads.push_back(file);
+
+    DrumPad unlabelled;
+    unlabelled.noteNumber = 53;
+    unlabelled.label      = "";
+    pads.push_back(unlabelled);
+
+    Song        restored;
+    std::string error;
+    REQUIRE(deserialize(serialize(song), restored, &error));
+    REQUIRE(restored.tracks.back().drumKit == song.tracks.back().drumKit);
+}
+
+TEST_CASE("A hand-added pad in an older file is read correctly", "[model][serialization]")
+{
+    // "Pad 5" used to be written with its space unescaped, so on reading, the
+    // 5 became the gain and every later field moved along one: the pad came
+    // back 5dB louder with "0 " stuck on the front of its sample's path.
+    Song song;
+    addTrack(song, TrackType::Drum, "Drums");
+    auto& pads = song.tracks.back().drumKit.pads;
+    pads.resize(1);
+    pads[0].noteNumber = 46;
+    pads[0].label      = "Marker";
+
+    std::string text = serialize(song);
+    auto swap = [&text](const std::string& from, const std::string& to)
+    {
+        const auto at = text.find(from);
+        REQUIRE(at != std::string::npos);
+        text.replace(at, from.size(), to);
+    };
+    swap("LOOPER " + std::to_string(kFormatVersion), "LOOPER 43");
+    swap("DPAD 46 Marker 0 0 0 0 0 - ", "DPAD 46 Pad 5 -6 0.5 2 1 0 samples/Big Hit.wav");
+
+    Song        restored;
+    std::string error;
+    REQUIRE(deserialize(text, restored, &error));
+    const auto& pad = restored.tracks.back().drumKit.pads[0];
+    REQUIRE(pad.label == "Pad 5");
+    REQUIRE(pad.gainDb == -6.0f);
+    REQUIRE(pad.pan == 0.5f);
+    REQUIRE(pad.pitchSemitones == 2.0f);
+    REQUIRE(pad.muted);
+    REQUIRE_FALSE(pad.solo);
+    REQUIRE(pad.sound.empty());
+    REQUIRE(pad.samplePath == "samples/Big Hit.wav");
+}

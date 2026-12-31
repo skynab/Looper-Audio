@@ -1,11 +1,14 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/ClipData.h"
+#include "engine/DrumSoundBank.h"
 #include "engine/Interpolation.h"
 #include "engine/Node.h"
 #include "rt/SpscRingBuffer.h"
@@ -33,6 +36,14 @@ struct DrumPadAssignment
     float pan        = 0.0f; // -1 = hard left, 0 = centre, +1 = hard right
     float pitchRatio = 1.0f; // playback-speed multiplier (2^(semitones/12))
     bool  muted      = false;
+
+    /** A modelled sound, played instead of clipData when set: which of its
+        recordings a hit gets depends on velocity, and on what the last one was. */
+    std::shared_ptr<const DrumHitSet> hits;
+
+    /** Pads sharing a non-zero group cut each other off, as closing a hi-hat
+        silences the open one. */
+    int chokeGroup = 0;
 };
 
 /** A whole kit's current pad→sample mapping, swapped as one unit — same
@@ -72,8 +83,14 @@ public:
             return;
         }
 
-        currentClip_ = pad->clipData.get();
+        currentClip_ = chooseClip(*pad, midiNoteNumber, velocity);
         position_    = 0.0;
+        fade_        = 1.0f;
+        fadeStep_    = 0.0f;
+        chokeGroup_  = pad->chokeGroup;
+        if (chokeGroup_ != 0)
+            chokeOthers();
+
         velocity_    = velocity;
         gain_        = pad->gain;
         pitchRatio_  = pad->pitchRatio;
@@ -97,6 +114,13 @@ public:
         }
         // Otherwise ignore the note-off entirely: the hit keeps playing to
         // its natural end regardless of how long the MIDI note was held.
+    }
+
+    /** Fades this hit out quickly if it belongs to @p group. */
+    void choke(int group) noexcept
+    {
+        if (currentClip_ != nullptr && chokeGroup_ == group && fadeStep_ == 0.0f)
+            fadeStep_ = (float) (1.0 / (kChokeSeconds * juce::jmax(1.0, getSampleRate())));
     }
 
     void pitchWheelMoved(int) override {}
@@ -123,8 +147,9 @@ public:
 
         for (int i = 0; i < numSamples; ++i)
         {
-            if (position_ >= (double) length)
+            if (position_ >= (double) length || fade_ <= 0.0f)
             {
+                currentClip_ = nullptr;
                 clearCurrentNote();
                 break;
             }
@@ -135,15 +160,21 @@ public:
                 const float* srcPtr = currentClip_->audio.getReadPointer(srcCh);
                 const float  pan    = (ch == 0) ? panLeft_ : (ch == 1 ? panRight_ : 1.0f);
                 output.addSample(ch, startSample + i,
-                                 sampleLinear(srcPtr, length, position_) * velocity_ * gain_ * pan);
+                                 sampleLinear(srcPtr, length, position_) * velocity_ * gain_ * pan * fade_);
             }
 
             position_ += ratio;
+            fade_     -= fadeStep_;
         }
     }
 
 private:
-    const DrumPadAssignment* padFor(int noteNumber); // defined below, after DrumKitNode
+    // Defined below, after DrumKitNode.
+    const DrumPadAssignment* padFor(int noteNumber);
+    const ClipData*          chooseClip(const DrumPadAssignment& pad, int noteNumber, float velocity);
+    void                     chokeOthers();
+
+    static constexpr double kChokeSeconds = 0.025; // a foot closing a hat, not a switch
 
     DrumKitNode&     owner_;
     const ClipData*  currentClip_ = nullptr;
@@ -153,6 +184,9 @@ private:
     float            panLeft_     = 1.0f;
     float            panRight_    = 1.0f;
     float            pitchRatio_  = 1.0f;
+    float            fade_        = 1.0f;
+    float            fadeStep_    = 0.0f;
+    int              chokeGroup_  = 0;
 };
 
 /** The sound every DrumSampleVoice can play — any note, any channel; which
@@ -174,8 +208,11 @@ public:
     DrumKitNode()
     {
         synth_.addSound(new DrumKitSound());
-        for (int i = 0; i < kNumVoices; ++i)
-            synth_.addVoice(new DrumSampleVoice(*this));
+        for (auto& voice : voices_)
+        {
+            voice = new DrumSampleVoice(*this); // owned by synth_
+            synth_.addVoice(voice);
+        }
     }
 
     ~DrumKitNode() override
@@ -191,6 +228,10 @@ public:
     void prepare(double sampleRate, int /*maxBlockSize*/) override
     {
         synth_.setCurrentPlaybackSampleRate(sampleRate);
+
+        // So the same song exported twice is the same file.
+        random_ = kRandomSeed;
+        lastTake_.fill(0);
     }
 
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, const ProcessContext& /*context*/) override
@@ -239,10 +280,43 @@ public:
         return nullptr;
     }
 
-private:
-    static constexpr int kNumVoices = 8; // simultaneous one-shot hits
+    /** Which of @p takes recordings the next hit on @p noteNumber plays: any
+        but the one it played last. The same hit twice running is what makes
+        programmed drums sound like a machine gun. */
+    int nextTake(int noteNumber, int takes) noexcept
+    {
+        if (takes <= 1)
+            return 0;
 
-    juce::Synthesiser synth_;
+        random_ ^= random_ << 13;
+        random_ ^= random_ >> 17;
+        random_ ^= random_ << 5;
+
+        auto& last = lastTake_[(size_t) juce::jlimit(0, 127, noteNumber)];
+        int   take = (int) (random_ % (std::uint32_t) (takes - 1));
+        if (take >= last)
+            ++take;
+        last = take;
+        return take;
+    }
+
+    void chokeGroup(int group, const DrumSampleVoice* except) noexcept
+    {
+        for (auto* voice : voices_)
+            if (voice != except)
+                voice->choke(group);
+    }
+
+private:
+    // Cymbals ring for seconds, so eight ran out in one busy bar and cut the
+    // crash off dead.
+    static constexpr int           kNumVoices  = 32;
+    static constexpr std::uint32_t kRandomSeed = 0x9E3779B9u;
+
+    juce::Synthesiser                         synth_;
+    std::array<DrumSampleVoice*, kNumVoices>  voices_ {};
+    std::array<int, 128>                      lastTake_ {}; // audio thread
+    std::uint32_t                             random_ = kRandomSeed;
     DrumPadMap*       current_ = nullptr; // audio-thread owned
 
     rt::SpscRingBuffer<DrumPadMap*> inbox_   { 16 }; // message -> audio
@@ -257,6 +331,22 @@ inline bool DrumSampleVoice::canPlaySound(juce::SynthesiserSound* sound)
 inline const DrumPadAssignment* DrumSampleVoice::padFor(int noteNumber)
 {
     return owner_.padFor(noteNumber);
+}
+
+inline const ClipData* DrumSampleVoice::chooseClip(const DrumPadAssignment& pad, int noteNumber, float velocity)
+{
+    if (pad.hits == nullptr)
+        return pad.clipData.get();
+    if (! pad.hits->ready.load(std::memory_order_acquire))
+        return nullptr;
+
+    return pad.hits->clipFor(drumStrengthForVelocity(velocity, pad.hits->strengths),
+                             owner_.nextTake(noteNumber, pad.hits->takes));
+}
+
+inline void DrumSampleVoice::chokeOthers()
+{
+    owner_.chokeGroup(chokeGroup_, this);
 }
 
 } // namespace looper::engine

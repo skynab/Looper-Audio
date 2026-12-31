@@ -69,6 +69,24 @@ namespace
     }
 }
 
+namespace
+{
+    /** The kit a new Drum track really gets, all ten pads of it. */
+    std::vector<model::DrumPad> studioPads()
+    {
+        std::vector<model::DrumPad> pads;
+        for (const auto& spec : engine::padsForDrumKitStyle(engine::DrumKitStyle::Studio))
+        {
+            model::DrumPad pad;
+            pad.noteNumber = spec.noteNumber;
+            pad.label      = spec.label;
+            pad.sound      = spec.sound;
+            pads.push_back(pad);
+        }
+        return pads;
+    }
+}
+
 TEST_CASE("The drums pane lays out usably at every size", "[gui][panes]")
 {
     JuceFixture fixture;
@@ -82,7 +100,7 @@ TEST_CASE("The drums pane lays out usably at every size", "[gui][panes]")
 
         engine::Pattern pattern;
         pattern.lengthBeats = 4.0;
-        pane.setKit(model::makeDefaultDrumKit().pads, pattern);
+        pane.setKit(studioPads(), pattern);
         pane.resized();
 
         paneaudit::requireUsable(pane, "DrumsPane at " + size.toString());

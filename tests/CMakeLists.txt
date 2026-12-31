@@ -10,6 +10,7 @@ add_executable(looper_tests
   engine/SequencerMathTests.cpp
   engine/DefaultContentTests.cpp
   engine/DrumSynthTests.cpp
+  engine/DrumModelTests.cpp
   engine/DrumKitStyleTests.cpp
   engine/ScaleTests.cpp
   engine/GenerativeLoopTests.cpp

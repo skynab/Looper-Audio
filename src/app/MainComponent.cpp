@@ -2095,7 +2095,10 @@ void MainComponent::assignDrumSample(int padIndex, const juce::File& file)
             return;
         auto& pads = s.tracks[(size_t) trackIdx].drumKit.pads;
         if (padIndex >= 0 && padIndex < (int) pads.size())
+        {
             pads[(size_t) padIndex].samplePath = path;
+            pads[(size_t) padIndex].sound.clear(); // the file replaces it
+        }
     });
 
     syncEngineTracks();
@@ -3219,7 +3222,7 @@ void MainComponent::applySynthTone(engine::SynthTone tone)
 
 /** One-click drum kit styles: replaces the selected Drum track's whole kit
     with the samples and per-pad mix for @p style (see
-    engine::padsForDrumKitStyle). Every style keeps the same four note
+    engine::padsForDrumKitStyle). Every style keeps the same note
     numbers and labels on purpose — clips store raw note numbers, and
     generateDrumLoop looks pads up by label, so a kit that renumbered its
     pads would silently orphan every note already written against it. */
@@ -3675,6 +3678,7 @@ void MainComponent::syncEngineTracks()
                 engine::DrumPadSpec spec;
                 spec.noteNumber     = pad.noteNumber;
                 spec.file           = pad.samplePath.empty() ? juce::File() : juce::File(pad.samplePath);
+                spec.sound          = pad.sound;
                 spec.gainDb         = pad.gainDb;
                 spec.pan            = pad.pan;
                 spec.pitchSemitones = pad.pitchSemitones;
@@ -7356,7 +7360,7 @@ void MainComponent::seedFactoryDrumKit()
     writeOneShot("Snare Industrial", engine::synthesizeSnare(sampleRate, 320.0f, 0.12f, 180.0f, 4500.0f, 204u));
 }
 
-/** engine::padsForDrumKitStyle's four pads for @p style, with each sample
+/** engine::padsForDrumKitStyle's pads for @p style, with each sample
     stem resolved against factoryDrumKitDirectory(). This resolution step is
     the whole reason the table itself lives in the engine layer and deals in
     stems: a file path is exactly the kind of thing neither that layer nor
@@ -7371,22 +7375,22 @@ model::DrumKit MainComponent::kitForDrumKitStyle(engine::DrumKitStyle style) con
         model::DrumPad pad;
         pad.noteNumber     = spec.noteNumber;
         pad.label          = spec.label;
-        pad.samplePath     = dir.getChildFile(juce::String(spec.sampleStem) + ".wav")
+        pad.sound          = spec.sound;
+        if (pad.sound.empty())
+            pad.samplePath = dir.getChildFile(juce::String(spec.sampleStem) + ".wav")
                                 .getFullPathName().toStdString();
         pad.gainDb         = spec.gainDb;
-        pad.pitchSemitones = spec.pitchSemitones;
+        pad.pan            = spec.pan;
         kit.pads.push_back(pad);
     }
     return kit;
 }
 
-/** The kit a new Drum track starts with: the Classic style, which is the
-    same Kick Tight/Snare Crisp/Hat Closed/Clap Classic set this returned
-    before kit styles existed. One definition rather than two, so the
-    starting kit and the Classic button can't drift apart. */
+/** The kit a new Drum track starts with: the Studio style. One definition
+    rather than two, so the starting kit and its button can't drift apart. */
 model::DrumKit MainComponent::defaultDrumKitWithFactorySamples() const
 {
-    return kitForDrumKitStyle(engine::DrumKitStyle::Classic);
+    return kitForDrumKitStyle(engine::DrumKitStyle::Studio);
 }
 
 /** The project that exists the moment the app opens — deliberately not also

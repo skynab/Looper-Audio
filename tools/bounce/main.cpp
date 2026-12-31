@@ -827,6 +827,98 @@ int main(int argc, char** argv)
                        && mixedSnare < 1.0e-5f;                           // muted pad is silent
     }
 
+    // Modelled drums: repeated hits differ, velocity changes tone, a closed hat
+    // cuts an open one, a pad with no built-in sound is untouched by any of it,
+    // and a busy kit is cheap.
+    bool drumHitsVary = false, drumVelocityTone = false, drumHatsChoke = false, drumKitAffordable = false;
+    {
+        const auto set = [](const char* id)
+        {
+            auto hits = std::make_shared<DrumHitSet>();
+            fillDrumHitSet(*hits, *findDrumModelSpec(id));
+            return hits;
+        };
+        const auto pad = [](int note, std::shared_ptr<const DrumHitSet> hits, int choke = 0)
+        {
+            DrumPadAssignment assignment;
+            assignment.noteNumber = note;
+            assignment.hits       = std::move(hits);
+            assignment.chokeGroup = choke;
+            return assignment;
+        };
+        const auto snare = set("studio-snare"), closed = set("studio-hat"), open = set("studio-open-hat");
+        const std::vector<DrumPadAssignment> kit { pad(38, snare), pad(42, closed, kHatChokeGroup),
+                                                   pad(46, open, kHatChokeGroup) };
+        const int beat = (int) (0.5 * sampleRate), window = (int) (0.2 * sampleRate);
+
+        // Eight snares: no two neighbours may match.
+        Pattern roll;
+        roll.lengthBeats = 8.0;
+        for (int i = 0; i < 8; ++i)
+            roll.notes.push_back({ (double) i, 0.1, 38, 0.95f });
+        const auto rolled = OfflineRenderer::renderDrumPattern(kit, roll, bpm, sampleRate, 4.0);
+        drumHitsVary = true;
+        for (int i = 1; i < 8; ++i)
+        {
+            const float* a = rolled.getReadPointer(0, (i - 1) * beat);
+            const float* b = rolled.getReadPointer(0, i * beat);
+            double difference = 0.0, level = 0.0;
+            for (int s = 0; s < window; ++s)
+            {
+                difference += std::pow((double) a[s] - (double) b[s], 2.0);
+                level += (double) a[s] * (double) a[s];
+            }
+            drumHitsVary = drumHitsVary && level > 0.0 && difference > 0.01 * level;
+        }
+
+        // Soft against hard, with the plain gain divided out: what is left is tone.
+        Pattern dynamics;
+        dynamics.lengthBeats = 4.0;
+        dynamics.notes.push_back({ 0.0, 0.1, 38, 0.1f });
+        dynamics.notes.push_back({ 2.0, 0.1, 38, 1.0f });
+        const auto played = OfflineRenderer::renderDrumPattern(kit, dynamics, bpm, sampleRate, 2.0);
+        const auto roughness = [&](int start)
+        {
+            const float* x = played.getReadPointer(0, start);
+            double steps = 0.0, level = 0.0;
+            for (int s = 1; s < window; ++s)
+            {
+                steps += std::pow((double) x[s] - (double) x[s - 1], 2.0);
+                level += (double) x[s] * (double) x[s];
+            }
+            return level > 0.0 ? steps / level : 0.0;
+        };
+        const float softLevel = played.getRMSLevel(0, 0, window), hardLevel = played.getRMSLevel(0, 2 * beat, window);
+        drumVelocityTone = roughness(2 * beat) > 1.3 * roughness(0)
+                        && hardLevel / softLevel > 7.0f && hardLevel / softLevel < 13.0f; // 10x velocity, about 10x level
+
+        // An open hat, left alone and then closed after half a beat.
+        Pattern ringing;
+        ringing.lengthBeats = 4.0;
+        ringing.notes.push_back({ 0.0, 0.1, 46, 0.9f });
+        Pattern closing = ringing;
+        closing.notes.push_back({ 0.5, 0.1, 42, 0.01f });
+        const auto  rang   = OfflineRenderer::renderDrumPattern(kit, ringing, bpm, sampleRate, 1.0);
+        const auto  shut   = OfflineRenderer::renderDrumPattern(kit, closing, bpm, sampleRate, 1.0);
+        const int   after  = (int) (0.29 * sampleRate);
+        const float before = std::abs(rang.getRMSLevel(0, 0, beat / 4) - shut.getRMSLevel(0, 0, beat / 4));
+        drumHatsChoke = before < 1.0e-6f && rang.getRMSLevel(0, after, window) > 0.003f
+                     && shut.getRMSLevel(0, after, window) < 0.1f * rang.getRMSLevel(0, after, window);
+
+        // Sixteenths on all three at once, against the clock.
+        Pattern busy;
+        busy.lengthBeats = 4.0;
+        for (int i = 0; i < 16; ++i)
+            for (int note : { 38, 42, 46 })
+                busy.notes.push_back({ 0.25 * i, 0.1, note, 0.8f });
+        const auto   started = std::chrono::steady_clock::now();
+        const auto   busyOut = OfflineRenderer::renderDrumPattern(kit, busy, bpm, sampleRate, 8.0);
+        const double took    = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        drumKitAffordable = busyOut.getRMSLevel(0, 0, beat) > 0.01f && 8.0 / took > 20.0;
+        std::cout << "drums " << 8.0 / took << "x realtime, tone " << roughness(0) << " -> " << roughness(2 * beat)
+                  << ", level x" << hardLevel / softLevel << "\n";
+    }
+
     // Per-pad pitch check: the same one-shot transposed up an octave must
     // read through the sample twice as fast, so it ends around half as far
     // in — audible as a shorter, higher hit.
@@ -3838,6 +3930,10 @@ int main(int argc, char** argv)
               << "  generativeLoopWorks=" << (generativeLoopWorks ? 1 : 0)
               << "  drumPadMixWorks=" << (drumPadMixWorks ? 1 : 0)
               << "  drumPadPitchWorks=" << (drumPadPitchWorks ? 1 : 0)
+              << "  drumHitsVary=" << (drumHitsVary ? 1 : 0)
+              << "  drumVelocityTone=" << (drumVelocityTone ? 1 : 0)
+              << "  drumHatsChoke=" << (drumHatsChoke ? 1 : 0)
+              << "  drumKitAffordable=" << (drumKitAffordable ? 1 : 0)
               << "  pluginsScanned=" << pluginsScanned
               << "  pluginHostWorks=" << (pluginHostWorks ? 1 : 0)
               << "  guitarSounds=" << (guitarSounds ? 1 : 0)
@@ -3934,6 +4030,7 @@ int main(int argc, char** argv)
                  && pianoReplays && pianoBassResonates && pianoBassStaysStable
                  && generativeLoopWorks
                  && drumPadMixWorks && drumPadPitchWorks
+                 && drumHitsVary && drumVelocityTone && drumHatsChoke && drumKitAffordable
                  && pluginHostWorks
                  && guitarSounds && guitarCutsSameString && guitarPlaysSixAtOnce
                  && guitarPicksLowestFret && guitarHammerOn && guitarPalmMuteChugs && tempoChangeMovesNotes && tempoRampAccelerates && guitarStopsOnTransportStop

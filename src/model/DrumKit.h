@@ -23,6 +23,10 @@ struct DrumPad
     std::string label;
     std::string samplePath;
 
+    /** A built-in modelled sound (an engine::DrumModelSpec id), played instead
+        of samplePath when set. Loading a file into the pad clears it. */
+    std::string sound = {};
+
     float gainDb         = 0.0f;
     float pan            = 0.0f; // -1 = hard left, 0 = centre, +1 = hard right
     float pitchSemitones = 0.0f; // resampling transposition, ± an octave or so

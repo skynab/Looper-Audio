@@ -49,6 +49,7 @@ This is a living document. As sections mature they should graduate into their ow
 33. [Making the guitar sound better](#33-making-the-guitar-sound-better-implemented)
 34. [A piano instrument](#34-a-piano-instrument-implemented)
 35. [A theremin](#35-a-theremin-implemented)
+36. [Better drums](#36-better-drums-implemented)
 
 ---
 
@@ -3328,3 +3329,54 @@ realtime with the longest (6s) room.
 
 - **There is no continuous control.** Pitch bend and a volume controller would be the MIDI
   equivalent of the two hands; neither is read or recorded yet.
+
+## 36. Better drums (implemented)
+
+The starter kit was one synthesised recording per drum: a swept sine, filtered noise. Playing it
+softly was only playing it quietly, and every hit was the same hit. `engine::DrumModel` replaces it
+with modelled drums rendered as sets: four or five strengths, and three to five takes of each.
+
+### The model
+
+- **Drums are a struck membrane**: a few inharmonic modes, upper ones dying first, struck for a
+  finite time. A harder blow has a shorter contact, which is what lets the high modes sound. Toms
+  and kicks also start sharp and settle. The snare adds its wires, a moment behind the stick.
+- **Cymbals are a plate**: 480 modes spread evenly in frequency, highs decaying faster and arriving
+  later. The cymbal's modes are the same in every take; only where it was struck changes.
+- **A small room is baked in**, so the drums share one.
+- **The strengths are level-matched.** Loudness stays velocity's own gain, so the recordings change
+  tone alone and velocity does not count twice.
+
+It is rendered ahead of time, unlike the piano, because a one-shot has nothing to react to once
+struck. A kit takes about a second (several in a debug build), so `DrumSoundBank` does it on
+low-priority worker threads: a sound is handed out at once and is silent until it is done, and
+an export waits for it.
+
+### Playing it
+
+`DrumKitNode` picks the strength from velocity and any take but the last one. The choice restarts
+with the engine, so exporting twice gives the same file. Open and closed hats cut each other off
+over 25ms. Polyphony went from 8 to 32, since cymbals ring for seconds. Pads playing a file, theirs
+or a factory one, are unchanged.
+
+### The kits
+
+New Drum tracks get the **Studio** kit, and every kit now has ten pads: the original four on their
+original notes, plus open hat, three toms, crash and ride. **Industrial** and **Midtempo** are
+modelled too. **Classic** keeps the four original recordings. Existing projects keep whatever sounds
+they were saved with until a kit button is pressed.
+
+A pad names its sound by id (`model::DrumPad::sound`, format v44) rather than by path, so a project
+does not depend on files in the user's Documents folder. Ids must never be renamed.
+
+**A bug found on the way:** a pad added by hand is labelled "Pad 5", and the file format wrote that
+space unescaped. Reading it back took the 5 as the gain and moved every later field along one, so
+the pad returned louder and its sample was lost. Labels are now escaped, and older files with the
+fault are recognised and read correctly.
+
+### Still open
+
+- **Nothing here says it sounds good.** The tests check brightness, decay, variation and level; the
+  tuning was done from measurements, not by ear.
+- **Built-in sounds cannot be chosen pad by pad**, only a kit at a time.
+- **The starter song and the drum generator use only kick, snare, hat and clap.**

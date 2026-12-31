@@ -103,10 +103,43 @@ namespace looper::model
       42  + PIANO (per-track model::PianoSettings), and TrackType gains
           Piano. Absent in older files, which keep the defaults.
       43  + THEREMIN (per-track model::ThereminSettings), and TrackType gains
-          Theremin. Absent in older files, which keep the defaults. */
-inline constexpr int kFormatVersion = 43;
+          Theremin. Absent in older files, which keep the defaults.
+      44  DPAD gains the pad's built-in sound before its path ("-" for none,
+          which is every older pad), and its label is now escaped. Before that
+          a pad added by hand ("Pad 5") wrote its space unescaped, shifting
+          every field after it; those are recognised and read correctly. */
+inline constexpr int kFormatVersion = 44;
 namespace detail
 {
+    /** @p text as one space-free token, never empty. */
+    inline std::string escapeToken(const std::string& text)
+    {
+        if (text.empty())
+            return "%";
+        std::string out;
+        for (char c : text)
+        {
+            if (c == '%')                     out += "%25";
+            else if (c == ' ')                out += "%20";
+            else if (c != '\n' && c != '\r') out += c;
+        }
+        return out;
+    }
+
+    inline std::string unescapeToken(const std::string& token)
+    {
+        if (token == "%")
+            return {};
+        std::string out;
+        for (size_t i = 0; i < token.size(); ++i)
+        {
+            if (token.compare(i, 3, "%20") == 0)      { out += ' '; i += 2; }
+            else if (token.compare(i, 3, "%25") == 0) { out += '%'; i += 2; }
+            else                                      out += token[i];
+        }
+        return out;
+    }
+
     inline std::string num(double v)
     {
         char buffer[64];
@@ -241,15 +274,15 @@ inline std::string serialize(const Song& song)
         }
         out << "DRUMKIT " << track.drumKit.pads.size() << "\n";
         for (const auto& pad : track.drumKit.pads)
-            // label is a space-free token (no pad-rename UI exists yet, so
-            // this always holds); samplePath is the rest of the line, like
-            // clip.audioFile/track.name, since a real file path can have
-            // spaces — so every fixed-width field has to precede it.
-            out << "DPAD " << pad.noteNumber << " " << pad.label << " "
+            // label is escaped into a space-free token; samplePath is the
+            // rest of the line, like clip.audioFile/track.name, since a real
+            // file path can have spaces — so every other field precedes it.
+            out << "DPAD " << pad.noteNumber << " " << detail::escapeToken(pad.label) << " "
                 << detail::num((double) pad.gainDb) << " "
                 << detail::num((double) pad.pan) << " "
                 << detail::num((double) pad.pitchSemitones) << " "
                 << (pad.muted ? 1 : 0) << " " << (pad.solo ? 1 : 0) << " "
+                << (pad.sound.empty() ? "-" : pad.sound) << " "
                 << pad.samplePath << "\n";
 
         const auto& synth = track.synthSettings;
@@ -807,6 +840,15 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 std::istringstream ps(rest);
                 DrumPad pad;
                 ps >> pad.noteNumber >> pad.label;
+                if (version >= 44)
+                    pad.label = detail::unescapeToken(pad.label);
+                else if (version >= 13 && pad.label == "Pad")
+                {
+                    // Only "Pad <number>" ever produced this; see v44 above.
+                    std::string number;
+                    ps >> number;
+                    pad.label += " " + number;
+                }
 
                 // The one record whose *shape* changed rather than being
                 // added wholesale: before v13 a pad was just note/label/path,
@@ -823,6 +865,12 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                     pad.pitchSemitones = (float) pitchSemitones;
                     pad.muted          = muted != 0;
                     pad.solo           = solo != 0;
+                }
+                if (version >= 44)
+                {
+                    ps >> pad.sound;
+                    if (pad.sound == "-")
+                        pad.sound.clear();
                 }
 
                 std::string samplePath;

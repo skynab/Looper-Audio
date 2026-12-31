@@ -432,7 +432,7 @@ void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pad
     for (const auto& pad : pads)
     {
         std::shared_ptr<ClipData> clip;
-        if (pad.file != juce::File{})
+        if (pad.sound.empty() && pad.file != juce::File{})
             clip = decodeOrGetCached(pad.file); // nullptr on failure — the pad just stays silent
 
         DrumPadAssignment assignment;
@@ -442,6 +442,12 @@ void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pad
         assignment.pan        = juce::jlimit(-1.0f, 1.0f, pad.pan);
         assignment.pitchRatio = std::pow(2.0f, pad.pitchSemitones / 12.0f);
         assignment.muted      = pad.muted;
+        if (! pad.sound.empty())
+        {
+            assignment.hits = drumSounds_.get(pad.sound);
+            if (const auto* spec = findDrumModelSpec(pad.sound.c_str()))
+                assignment.chokeGroup = spec->chokeGroup;
+        }
         map->push_back(std::move(assignment));
     }
 
@@ -1249,6 +1255,8 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
 
 juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& options)
 {
+    drumSounds_.waitUntilReady();
+
     const double startBeats  = options.startBeats;
     const double lengthBeats = options.lengthBeats;
 

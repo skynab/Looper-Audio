@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "LayoutHelpers.h"
+#include "engine/DrumModel.h"
 #include "model/DrumKit.h"
 
 namespace looper
@@ -168,9 +169,12 @@ public:
             g.drawText(pads_[(size_t) i].label, row.getX() + kButtonsWidth + 4, row.getY(), 60, row.getHeight(),
                        juce::Justification::centredLeft);
 
-            const bool hasSample  = ! pads_[(size_t) i].samplePath.empty();
-            const auto sampleName = hasSample ? juce::File(pads_[(size_t) i].samplePath).getFileName()
-                                              : juce::String("(no sample)");
+            const auto& pad       = pads_[(size_t) i];
+            const auto* builtIn   = engine::findDrumModelSpec(pad.sound.c_str());
+            const bool hasSample  = builtIn != nullptr || (pad.sound.empty() && ! pad.samplePath.empty());
+            const auto sampleName = builtIn != nullptr ? juce::String(builtIn->name)
+                                  : hasSample          ? juce::File(pad.samplePath).getFileName()
+                                                       : juce::String("(no sample)");
             const int  nameX      = row.getX() + kButtonsWidth + 68;
             const int  nameWidth  = juce::jmax(10, row.getRight() - kLoadWidth - 4 - nameX);
             g.setColour(juce::Colours::white.withAlpha(hasSample ? 0.85f : 0.35f));

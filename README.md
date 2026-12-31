@@ -381,6 +381,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **The drums are modelled — [§36](docs/PLAN.md).** New Drum tracks get the **Studio** kit: ten
+> pads, including toms, crash, ride and an open hat that the closed one cuts off. Harder hits are
+> brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
+> too; **Classic** keeps the original sounds.
+>
 > **There is a theremin — [§35](docs/PLAN.md).** **Add Theremin** (in the Mixer) makes a track with
 > the voice from [NatNet-Theremin](https://github.com/skynab/NatNet-Theremin): one gliding tone
 > with vibrato that fades in on held notes, through its own room reverb. Overlap notes to slide

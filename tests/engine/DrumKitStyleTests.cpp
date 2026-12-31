@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <engine/DrumKitStyle.h>
+#include <engine/DrumModel.h>
 
 #include <set>
 #include <string>
@@ -9,7 +10,8 @@ using namespace looper::engine;
 
 namespace
 {
-    constexpr DrumKitStyle kAllStyles[] = { DrumKitStyle::Classic,
+    constexpr DrumKitStyle kAllStyles[] = { DrumKitStyle::Studio,
+                                            DrumKitStyle::Classic,
                                             DrumKitStyle::Industrial,
                                             DrumKitStyle::Midtempo };
 }
@@ -50,6 +52,14 @@ TEST_CASE("Every kit style uses the same pad note numbers", "[engine][drumkitsty
         REQUIRE(pads[1].noteNumber == 38);
         REQUIRE(pads[2].noteNumber == 42);
         REQUIRE(pads[3].noteNumber == 45);
+
+        const auto first = padsForDrumKitStyle(DrumKitStyle::Studio);
+        std::set<int> notes;
+        for (size_t i = 0; i < pads.size(); ++i)
+        {
+            REQUIRE(pads[i].noteNumber == first[i].noteNumber);
+            REQUIRE(notes.insert(pads[i].noteNumber).second); // two pads on a note: only one plays
+        }
     }
 }
 
@@ -68,10 +78,14 @@ TEST_CASE("Every kit style uses the same pad labels", "[engine][drumkitstyle]")
         REQUIRE(std::string(pads[1].label) == "Snare");
         REQUIRE(std::string(pads[2].label) == "Hat");
         REQUIRE(std::string(pads[3].label) == "Other");
+
+        const auto first = padsForDrumKitStyle(DrumKitStyle::Studio);
+        for (size_t i = 0; i < pads.size(); ++i)
+            REQUIRE(std::string(pads[i].label) == first[i].label);
     }
 }
 
-TEST_CASE("Every pad names a sample, and none names a path", "[engine][drumkitstyle]")
+TEST_CASE("Every pad names one sound that exists, and none names a path", "[engine][drumkitstyle]")
 {
     // A pad with no stem resolves to a file that can't exist, which is a
     // silent pad. And a stem carrying a path separator or extension would
@@ -83,7 +97,10 @@ TEST_CASE("Every pad names a sample, and none names a path", "[engine][drumkitst
         {
             const std::string stem = pad.sampleStem;
             INFO("style " << drumKitStyleName(style) << " pad " << pad.label);
-            REQUIRE_FALSE(stem.empty());
+            const std::string sound = pad.sound;
+            REQUIRE(stem.empty() != sound.empty());
+            if (! sound.empty())
+                REQUIRE(findDrumModelSpec(pad.sound) != nullptr);
             REQUIRE(stem.find('/') == std::string::npos);
             REQUIRE(stem.find('\\') == std::string::npos);
             REQUIRE(stem.find(".wav") == std::string::npos);
@@ -93,8 +110,6 @@ TEST_CASE("Every pad names a sample, and none names a path", "[engine][drumkitst
 
 TEST_CASE("Pad trims stay in a sane range", "[engine][drumkitstyle]")
 {
-    // Pitch is resampling transposition, so a large value doesn't just
-    // sound wrong - it stretches a one-shot into something unrecognisable.
     for (auto style : kAllStyles)
     {
         for (const auto& pad : padsForDrumKitStyle(style))
@@ -102,8 +117,8 @@ TEST_CASE("Pad trims stay in a sane range", "[engine][drumkitstyle]")
             INFO("style " << drumKitStyleName(style) << " pad " << pad.label);
             REQUIRE(pad.gainDb >= -24.0f);
             REQUIRE(pad.gainDb <= 12.0f);
-            REQUIRE(pad.pitchSemitones >= -12.0f);
-            REQUIRE(pad.pitchSemitones <= 12.0f);
+            REQUIRE(pad.pan >= -1.0f);
+            REQUIRE(pad.pan <= 1.0f);
         }
     }
 }
@@ -122,11 +137,34 @@ TEST_CASE("The styles actually differ from each other", "[engine][drumkitstyle]"
             for (size_t i = 0; i < first.size(); ++i)
                 anyDifference = anyDifference
                              || std::string(first[i].sampleStem) != std::string(second[i].sampleStem)
-                             || first[i].gainDb != second[i].gainDb
-                             || first[i].pitchSemitones != second[i].pitchSemitones;
+                             || std::string(first[i].sound) != std::string(second[i].sound);
 
             INFO(drumKitStyleName(kAllStyles[a]) << " vs " << drumKitStyleName(kAllStyles[b]));
             REQUIRE(anyDifference);
         }
+    }
+}
+
+TEST_CASE("The Classic kit keeps the original sounds", "[engine][drumkitstyle]")
+{
+    const auto pads = padsForDrumKitStyle(DrumKitStyle::Classic);
+    REQUIRE(std::string(pads[0].sampleStem) == "Kick Tight");
+    REQUIRE(std::string(pads[1].sampleStem) == "Snare Crisp");
+    REQUIRE(std::string(pads[2].sampleStem) == "Hat Closed");
+    REQUIRE(std::string(pads[3].sampleStem) == "Clap Classic");
+}
+
+TEST_CASE("Open and closed hats cut each other off in every modelled kit", "[engine][drumkitstyle]")
+{
+    for (auto style : { DrumKitStyle::Studio, DrumKitStyle::Industrial, DrumKitStyle::Midtempo })
+    {
+        INFO(drumKitStyleName(style));
+        const auto  pads   = padsForDrumKitStyle(style);
+        const auto* closed = findDrumModelSpec(pads[2].sound);
+        const auto* open   = findDrumModelSpec(pads[4].sound);
+        REQUIRE(closed != nullptr);
+        REQUIRE(open != nullptr);
+        REQUIRE(closed->chokeGroup != 0);
+        REQUIRE(closed->chokeGroup == open->chokeGroup);
     }
 }

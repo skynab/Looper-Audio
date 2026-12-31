@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -15,6 +16,7 @@
 #include "engine/AudioClipSlot.h"
 #include "engine/AudioFilePlayerNode.h"
 #include "engine/DrumKitNode.h"
+#include "engine/DrumSoundBank.h"
 #include "engine/AudioRecorder.h"
 #include "engine/MidiRecorder.h"
 #include "engine/TempoDetect.h"
@@ -80,8 +82,9 @@ struct AudioClipSpec
     AudioEngine::setTrackDrumKit. */
 struct DrumPadSpec
 {
-    int        noteNumber = -1;
-    juce::File file;
+    int         noteNumber = -1;
+    juce::File  file;
+    std::string sound; // a DrumModelSpec id; plays instead of file when set
 
     float gainDb         = 0.0f;
     float pan            = 0.0f;
@@ -780,6 +783,8 @@ private:
     juce::AudioBuffer<float> silentDetector_;
 
     std::map<juce::String, std::shared_ptr<ClipData>> audioDecodeCache_;
+
+    DrumSoundBank drumSounds_;
 
     /** Warped renderings, at most one per file — keyed by path, holding the
         factor it was rendered at.
