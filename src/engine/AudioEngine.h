@@ -456,6 +456,9 @@ public:
     void setMasterDelayTimeMs(float ms)        { masterDelay_.setTimeMs(ms); }
     void setMasterDelayFeedback(float amount)  { masterDelay_.setFeedback(amount); }
     void setMasterDelayMix(float amount)       { masterDelay_.setMix(amount); }
+    void setMasterDelayTone(float amount)      { masterDelay_.setTone(amount); }
+    void setMasterDelayPingPong(bool on)       { masterDelay_.setPingPong(on); }
+    void setMasterDelayTimeBeats(float beats)  { masterDelay_.setTimeBeats(beats); } // 0 = the time in ms
 
     void setMasterReverbEnabled(bool enabled)  { masterReverb_.setEnabled(enabled); }
     void setMasterReverbRoomSize(float v)      { masterReverb_.setRoomSize(v); }
@@ -480,6 +483,9 @@ public:
     void setSendBusReverbStyle(int style) { sendBusReverb_.setStyle(style); } // as model::ReverbStyle
     void setSendBusDelayTimeMs(float ms)  { sendBusDelay_.setTimeMs(ms); }
     void setSendBusDelayFeedback(float v) { sendBusDelay_.setFeedback(v); }
+    void setSendBusDelayTone(float v)     { sendBusDelay_.setTone(v); }
+    void setSendBusDelayPingPong(bool on) { sendBusDelay_.setPingPong(on); }
+    void setSendBusDelayTimeBeats(float beats) { sendBusDelay_.setTimeBeats(beats); } // 0 = the time in ms
     void setSendBusReturnLevel(float v)   { sendReturnGain_.store(v, std::memory_order_relaxed); }
 
     /** Housekeeping to run periodically on the message thread (frees retired clips/patterns). */
@@ -594,7 +600,7 @@ public:
         mastering_.setHighShelf(s.highShelfHz, s.highShelfDb);
         mastering_.setExciter(s.exciterAmount, s.exciterCrossoverHz);
         mastering_.setWidth(s.width);
-        mastering_.setReverb(s.reverbAmount, s.reverbRoomSize);
+        mastering_.setReverb(s.reverbAmount, s.reverbRoomSize, (int) s.reverbStyle);
         mastering_.setMaximizer(s.maximizerInputDb, s.maximizerCeilingDb, s.maximizerReleaseMs);
         mastering_.setOutputGainDb(s.outputGainDb);
     }

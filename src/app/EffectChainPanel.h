@@ -7,6 +7,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "DelayOptionsRow.h"
 #include "LayoutHelpers.h"
 #include "engine/PluginHost.h"
 #include "model/Effects.h"
@@ -157,10 +158,7 @@ public:
         filterMode_.onChange = [this] { reportInstantEdit(); };
         addAndMakeVisible(filterMode_);
 
-        for (int i = 0; i < (int) kDelayTimes.size(); ++i)
-            delaySync_.addItem(kDelayTimes[(size_t) i].name, i + 1);
-        delaySync_.setSelectedId(1, juce::dontSendNotification);
-        delaySync_.setTooltip("A note length keeps the echoes in time when the tempo changes");
+        delaytimes::fill(delaySync_);
         delaySync_.onChange = [this]
         {
             timeMs_.setEnabled(delaySync_.getSelectedId() == 1);
@@ -600,7 +598,7 @@ private:
                 timeMs_.setValue(slot.delay.timeMs, juce::dontSendNotification);
                 feedback_.setValue(slot.delay.feedback * 100.0, juce::dontSendNotification);
                 mix_.setValue(slot.delay.mix * 100.0, juce::dontSendNotification);
-                delaySync_.setSelectedId(delayTimeId(slot.delay.timeBeats), juce::dontSendNotification);
+                delaySync_.setSelectedId(delaytimes::idFor(slot.delay.timeBeats), juce::dontSendNotification);
                 timeMs_.setEnabled(slot.delay.timeBeats <= 0.0f);
                 delayTone_.setValue(slot.delay.tone * 100.0, juce::dontSendNotification);
                 delayPingPong_.setToggleState(slot.delay.pingPong, juce::dontSendNotification);
@@ -724,8 +722,7 @@ private:
                 slot.delay.mix      = (float) (mix_.getValue() / 100.0);
                 slot.delay.tone     = (float) (delayTone_.getValue() / 100.0);
                 slot.delay.pingPong = delayPingPong_.getToggleState();
-                slot.delay.timeBeats = kDelayTimes[(size_t) juce::jlimit(0, (int) kDelayTimes.size() - 1,
-                                                                        delaySync_.getSelectedId() - 1)].beats;
+                slot.delay.timeBeats = delaytimes::beatsFor(delaySync_.getSelectedId());
                 break;
             case model::EffectKind::Reverb:
                 slot.reverb.style    = model::reverbStyleFromFile(reverbStyle_.getSelectedId() - 1);
@@ -817,23 +814,6 @@ private:
 
     juce::Label      placeholder_;
     juce::TextButton addButton_, removeButton_, upButton_, downButton_, editorButton_;
-    struct DelayTime { const char* name; float beats; };
-    static constexpr std::array<DelayTime, 9> kDelayTimes {{
-        { "Free time", 0.0f }, { "1/16", 0.25f }, { "1/8 triplet", 1.0f / 3.0f }, { "1/8", 0.5f },
-        { "1/4 triplet", 2.0f / 3.0f }, { "1/8 dotted", 0.75f }, { "1/4", 1.0f }, { "1/4 dotted", 1.5f },
-        { "1/2", 2.0f } }};
-
-    /** The menu's id for the nearest length; anything unset is free time. */
-    static int delayTimeId(float beats)
-    {
-        int best = 0;
-        for (int i = 1; beats > 0.0f && i < (int) kDelayTimes.size(); ++i)
-            if (best == 0 || std::abs(kDelayTimes[(size_t) i].beats - beats)
-                                 < std::abs(kDelayTimes[(size_t) best].beats - beats))
-                best = i;
-        return best + 1;
-    }
-
     juce::ComboBox   filterMode_, reverbStyle_, delaySync_;
     juce::Slider     delayTone_;
     juce::ToggleButton delayPingPong_;

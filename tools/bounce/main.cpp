@@ -3208,7 +3208,7 @@ int main(int argc, char** argv)
             rack.setHighShelf(settings.highShelfHz, settings.highShelfDb);
             rack.setExciter(settings.exciterAmount, settings.exciterCrossoverHz);
             rack.setWidth(settings.width);
-            rack.setReverb(settings.reverbAmount, settings.reverbRoomSize);
+            rack.setReverb(settings.reverbAmount, settings.reverbRoomSize, (int) settings.reverbStyle);
             rack.setMaximizer(settings.maximizerInputDb, settings.maximizerCeilingDb,
                               settings.maximizerReleaseMs);
             rack.setOutputGainDb(settings.outputGainDb);

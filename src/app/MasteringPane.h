@@ -87,11 +87,23 @@ public:
         setupSlider(reverbSlider_,    0.0, 100.0, 1.0, " %",  [this] { settings_.reverbAmount        = (float) (reverbSlider_.getValue() / 100.0); });
         setupSlider(reverbRoomSlider_, 0.0, 100.0, 1.0, " %", [this] { settings_.reverbRoomSize      = (float) (reverbRoomSlider_.getValue() / 100.0); });
 
+        reverbStyleBox_.addItem("Hall", 3); // ids are a ReverbStyle + 1
+        reverbStyleBox_.addItem("Room", 2);
+        reverbStyleBox_.addItem("Classic", 1);
+        reverbStyleBox_.setSelectedId(3, juce::dontSendNotification);
+        reverbStyleBox_.setTooltip("Hall and Room are smooth; Classic is the original, with more of a metallic ring");
+        reverbStyleBox_.onChange = [this]
+        {
+            reportInstantEdit([this] { settings_.reverbStyle = model::reverbStyleFromFile(reverbStyleBox_.getSelectedId() - 1); });
+        };
+        content_.addAndMakeVisible(reverbStyleBox_);
+
         setupLabel(exciterLabel_, "Exciter");
         setupLabel(exciterHzLabel_, "Exc Hz");
         setupLabel(widthLabel_, "Width");
         setupLabel(reverbLabel_, "Reverb");
-        setupLabel(reverbRoomLabel_, "Room");
+        setupLabel(reverbStyleLabel_, "Space");
+        setupLabel(reverbRoomLabel_, "Size");
 
         setupSection(loudnessHeader_, "Loudness");
         setupSlider(driveSlider_,   0.0, 24.0, 0.1, " dB", [this] { settings_.maximizerInputDb   = (float) driveSlider_.getValue(); });
@@ -135,6 +147,7 @@ public:
         exciterHzSlider_.setValue(settings.exciterCrossoverHz, juce::dontSendNotification);
         widthSlider_.setValue(settings.width * 100.0, juce::dontSendNotification);
         reverbSlider_.setValue(settings.reverbAmount * 100.0, juce::dontSendNotification);
+        reverbStyleBox_.setSelectedId((int) settings.reverbStyle + 1, juce::dontSendNotification);
         reverbRoomSlider_.setValue(settings.reverbRoomSize * 100.0, juce::dontSendNotification);
 
         driveSlider_.setValue(settings.maximizerInputDb, juce::dontSendNotification);
@@ -308,8 +321,8 @@ private:
     {
         const int fixedTop   = kRowHeight * 2 + 4 + 6 + kCurveHeight + 4 + kMeterHeight + 6;
         const int leftRows   = 1 + 7; // header + seven EQ rows
-        const int rightRows  = 1 + 5 + 1 + 4; // two headers and their rows
-        return fixedTop + kRowHeight * juce::jmax(leftRows, rightRows) + 8;
+        const int rightRows  = 1 + 6 + 1 + 4; // two headers and their rows
+        return fixedTop + kRowHeight * juce::jmax(leftRows, rightRows) + 16; // and the margins
     }
 
     void layoutContent()
@@ -350,6 +363,7 @@ private:
         layoutRow(right, exciterHzLabel_, exciterHzSlider_);
         layoutRow(right, widthLabel_, widthSlider_);
         layoutRow(right, reverbLabel_, reverbSlider_);
+        layoutRow(right, reverbStyleLabel_, reverbStyleBox_);
         layoutRow(right, reverbRoomLabel_, reverbRoomSlider_);
 
         layoutHeader(loudnessHeader_, right);
@@ -388,11 +402,11 @@ private:
         label.setBounds(area.removeFromTop(kRowHeight).reduced(2, 0));
     }
 
-    void layoutRow(juce::Rectangle<int>& area, juce::Label& label, juce::Slider& slider)
+    void layoutRow(juce::Rectangle<int>& area, juce::Label& label, juce::Component& control)
     {
         auto row = area.removeFromTop(kRowHeight);
         label.setBounds(row.removeFromLeft(juce::jmin(kLabelWidth, row.getWidth())));
-        slider.setBounds(row.reduced(2, 1));
+        control.setBounds(row.reduced(2, 1));
     }
 
     void setupSection(juce::Label& label, const juce::String& text)
@@ -477,7 +491,8 @@ private:
     juce::Label  eqHeader_, toolsHeader_, loudnessHeader_;
     juce::Label  lowHzLabel_, lowDbLabel_, peakHzLabel_, peakDbLabel_, peakQLabel_;
     juce::Label  highHzLabel_, highDbLabel_;
-    juce::Label  exciterLabel_, exciterHzLabel_, widthLabel_, reverbLabel_, reverbRoomLabel_;
+    juce::Label  exciterLabel_, exciterHzLabel_, widthLabel_, reverbLabel_, reverbRoomLabel_, reverbStyleLabel_;
+    juce::ComboBox reverbStyleBox_;
     juce::Label  driveLabel_, ceilingLabel_, releaseLabel_, outputLabel_, reductionLabel_;
 
     juce::Slider lowHzSlider_, lowDbSlider_, peakHzSlider_, peakDbSlider_, peakQSlider_;

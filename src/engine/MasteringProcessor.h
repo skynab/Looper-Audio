@@ -89,8 +89,9 @@ public:
     }
 
     void setWidth(float width)        { width_.store(width, std::memory_order_relaxed); }
-    void setReverb(float amount, float roomSize)
+    void setReverb(float amount, float roomSize, int style) // as model::ReverbStyle
     {
+        reverb_.setStyle(style);
         reverbAmount_.store(amount, std::memory_order_relaxed);
         reverbRoom_.store(roomSize, std::memory_order_relaxed);
     }
@@ -115,6 +116,16 @@ public:
     {
         if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
         {
+            // Or the reverb's tail would be waiting when the rack came back on.
+            if (fade_.justStopped())
+            {
+                for (auto& channel : filters_)
+                    for (auto& filter : channel)
+                        filter.reset();
+                exciter_.reset();
+                reverb_.reset();
+                maximizer_.reset();
+            }
             reduction_.store(0.0f, std::memory_order_relaxed);
             return;
         }

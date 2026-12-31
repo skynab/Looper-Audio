@@ -45,7 +45,7 @@ struct Song
     std::vector<Scene> scenes; // session-grid rows; every track's sessionSlots matches this length
     int                nextId = 1; // monotonic id source for tracks and clips
     FilterSettings     filter;
-    DelaySettings      delay;
+    DelaySettings      delay { .tone = 0.3f }; // a new one starts a little worn, as a track's does
     ReverbSettings     reverb;
     SendBusSettings    sendBus;
     EqSettings         eq;

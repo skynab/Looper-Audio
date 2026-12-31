@@ -398,6 +398,9 @@ MainComponent::MainComponent()
     // below), not a pull-out inside Mixer — it applies to the whole song,
     // not to any one track, so it doesn't belong nested inside the pane
     // that's specifically about per-track strips. ----
+    masterViewport_.setViewedComponent(&masterContent_, false);
+    masterViewport_.setScrollBarsShown(true, false);
+    masterPanel_.addAndMakeVisible(masterViewport_);
     masterPanel_.onResized = [this] { layoutMasterPanel(); };
 
     masterSlider.setRange(-60.0, 6.0, 0.1);
@@ -413,7 +416,7 @@ MainComponent::MainComponent()
             history_.mutableCurrent().masterGainDb.addPoint(beat, db);
         }
     };
-    masterPanel_.addAndMakeVisible(masterSlider);
+    masterContent_.addAndMakeVisible(masterSlider);
     masterLabel.attachToComponent(&masterSlider, true);
 
     // ---- master filter (stored in the document) ----
@@ -424,7 +427,7 @@ MainComponent::MainComponent()
                       [on](model::Song& s) { s.filter.enabled = on; });
         engine_.setMasterFilterEnabled(on);
     };
-    masterPanel_.addAndMakeVisible(filterButton);
+    masterContent_.addAndMakeVisible(filterButton);
 
     filterModeBox_.addItem("Low-pass", 1);
     filterModeBox_.addItem("High-pass", 2);
@@ -436,7 +439,7 @@ MainComponent::MainComponent()
         history_.edit("Set master filter mode", [mode](model::Song& s) { s.filter.mode = mode; });
         engine_.setMasterFilterMode(mode);
     };
-    masterPanel_.addAndMakeVisible(filterModeBox_);
+    masterContent_.addAndMakeVisible(filterModeBox_);
 
     filterCutoffSlider.setRange(20.0, 18000.0, 1.0);
     filterCutoffSlider.setSkewFactorFromMidPoint(1000.0);
@@ -451,7 +454,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(filterCutoffSlider, "Set master filter cutoff",
                        [](const model::Song& s) { return s.filter.cutoff; },
                        [](model::Song& s, float v) { s.filter.cutoff = v; });
-    masterPanel_.addAndMakeVisible(filterCutoffSlider);
+    masterContent_.addAndMakeVisible(filterCutoffSlider);
 
     filterResoSlider.setRange(0.1, 5.0, 0.01);
     filterResoSlider.setValue(0.707, juce::dontSendNotification);
@@ -465,7 +468,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(filterResoSlider, "Set master filter resonance",
                        [](const model::Song& s) { return s.filter.resonance; },
                        [](model::Song& s, float v) { s.filter.resonance = v; });
-    masterPanel_.addAndMakeVisible(filterResoSlider);
+    masterContent_.addAndMakeVisible(filterResoSlider);
 
     // ---- master delay (stored in the document, so it saves + restores) ----
     delayButton.onClick = [this]
@@ -475,7 +478,7 @@ MainComponent::MainComponent()
                       [on](model::Song& s) { s.delay.enabled = on; });
         engine_.setMasterDelayEnabled(on);
     };
-    masterPanel_.addAndMakeVisible(delayButton);
+    masterContent_.addAndMakeVisible(delayButton);
 
     delayTimeSlider.setRange(20.0, 1000.0, 1.0);
     delayTimeSlider.setValue(300.0, juce::dontSendNotification);
@@ -489,11 +492,11 @@ MainComponent::MainComponent()
     wireUndoableSlider(delayTimeSlider, "Set master delay time",
                        [](const model::Song& s) { return s.delay.timeMs; },
                        [](model::Song& s, float v) { s.delay.timeMs = v; });
-    masterPanel_.addAndMakeVisible(delayTimeSlider);
+    masterContent_.addAndMakeVisible(delayTimeSlider);
 
     delayFbSlider.setRange(0.0, 95.0, 1.0);
     delayFbSlider.setValue(35.0, juce::dontSendNotification);
-    delayFbSlider.setTextValueSuffix(" %");
+    delayFbSlider.setTextValueSuffix(" % fb");
     delayFbSlider.onValueChange = [this]
     {
         const float fb = (float) (delayFbSlider.getValue() / 100.0);
@@ -503,11 +506,11 @@ MainComponent::MainComponent()
     wireUndoableSlider(delayFbSlider, "Set master delay feedback",
                        [](const model::Song& s) { return s.delay.feedback; },
                        [](model::Song& s, float v) { s.delay.feedback = v; });
-    masterPanel_.addAndMakeVisible(delayFbSlider);
+    masterContent_.addAndMakeVisible(delayFbSlider);
 
     delayMixSlider.setRange(0.0, 100.0, 1.0);
     delayMixSlider.setValue(30.0, juce::dontSendNotification);
-    delayMixSlider.setTextValueSuffix(" %");
+    delayMixSlider.setTextValueSuffix(" % mix");
     delayMixSlider.onValueChange = [this]
     {
         const float mix = (float) (delayMixSlider.getValue() / 100.0);
@@ -517,7 +520,31 @@ MainComponent::MainComponent()
     wireUndoableSlider(delayMixSlider, "Set master delay mix",
                        [](const model::Song& s) { return s.delay.mix; },
                        [](model::Song& s, float v) { s.delay.mix = v; });
-    masterPanel_.addAndMakeVisible(delayMixSlider);
+    masterContent_.addAndMakeVisible(delayMixSlider);
+
+    delayOptions_.length.onChange = [this]
+    {
+        const float beats = delayOptions_.beats();
+        history_.edit("Set master delay length", [beats](model::Song& s) { s.delay.timeBeats = beats; });
+        engine_.setMasterDelayTimeBeats(beats);
+        delayTimeSlider.setEnabled(beats <= 0.0f); // the note length decides it
+    };
+    delayOptions_.tone.onValueChange = [this]
+    {
+        const float v = delayOptions_.toneAmount();
+        history_.mutableCurrent().delay.tone = v;
+        engine_.setMasterDelayTone(v);
+    };
+    wireUndoableSlider(delayOptions_.tone, "Set master delay tone",
+                       [](const model::Song& s) { return s.delay.tone; },
+                       [](model::Song& s, float v) { s.delay.tone = v; });
+    delayOptions_.pingPong.onClick = [this]
+    {
+        const bool on = delayOptions_.pingPong.getToggleState();
+        history_.edit("Set master delay ping-pong", [on](model::Song& s) { s.delay.pingPong = on; });
+        engine_.setMasterDelayPingPong(on);
+    };
+    masterContent_.addAndMakeVisible(delayOptions_);
 
     // ---- master reverb (stored in the document) ----
     reverbButton.onClick = [this]
@@ -527,7 +554,7 @@ MainComponent::MainComponent()
                       [on](model::Song& s) { s.reverb.enabled = on; });
         engine_.setMasterReverbEnabled(on);
     };
-    masterPanel_.addAndMakeVisible(reverbButton);
+    masterContent_.addAndMakeVisible(reverbButton);
 
     reverbStyleBox_.addItem("Hall", 3);
     reverbStyleBox_.addItem("Room", 2);
@@ -539,7 +566,7 @@ MainComponent::MainComponent()
         history_.edit("Set master reverb type", [style](model::Song& s) { s.reverb.style = style; });
         engine_.setMasterReverbStyle((int) style);
     };
-    masterPanel_.addAndMakeVisible(reverbStyleBox_);
+    masterContent_.addAndMakeVisible(reverbStyleBox_);
 
     reverbRoomSlider.setRange(0.0, 100.0, 1.0);
     reverbRoomSlider.setValue(50.0, juce::dontSendNotification);
@@ -553,7 +580,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(reverbRoomSlider, "Set master reverb room size",
                        [](const model::Song& s) { return s.reverb.roomSize; },
                        [](model::Song& s, float v) { s.reverb.roomSize = v; });
-    masterPanel_.addAndMakeVisible(reverbRoomSlider);
+    masterContent_.addAndMakeVisible(reverbRoomSlider);
 
     reverbDampSlider.setRange(0.0, 100.0, 1.0);
     reverbDampSlider.setValue(50.0, juce::dontSendNotification);
@@ -567,11 +594,11 @@ MainComponent::MainComponent()
     wireUndoableSlider(reverbDampSlider, "Set master reverb damping",
                        [](const model::Song& s) { return s.reverb.damping; },
                        [](model::Song& s, float v) { s.reverb.damping = v; });
-    masterPanel_.addAndMakeVisible(reverbDampSlider);
+    masterContent_.addAndMakeVisible(reverbDampSlider);
 
     reverbMixSlider.setRange(0.0, 100.0, 1.0);
     reverbMixSlider.setValue(30.0, juce::dontSendNotification);
-    reverbMixSlider.setTextValueSuffix(" %");
+    reverbMixSlider.setTextValueSuffix(" % mix");
     reverbMixSlider.onValueChange = [this]
     {
         const float v = (float) (reverbMixSlider.getValue() / 100.0);
@@ -581,7 +608,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(reverbMixSlider, "Set master reverb mix",
                        [](const model::Song& s) { return s.reverb.mix; },
                        [](model::Song& s, float v) { s.reverb.mix = v; });
-    masterPanel_.addAndMakeVisible(reverbMixSlider);
+    masterContent_.addAndMakeVisible(reverbMixSlider);
 
     // ---- master EQ: fixed-band bass/mid/treble, the whole song's tone shape
     // (stored in the document) ----
@@ -593,7 +620,7 @@ MainComponent::MainComponent()
         engine_.setMasterEqEnabled(on);
         eqCurveView_.setSettings(history_.current().eq);
     };
-    masterPanel_.addAndMakeVisible(eqButton);
+    masterContent_.addAndMakeVisible(eqButton);
 
     eqBassSlider.setRange(-18.0, 18.0, 0.1);
     eqBassSlider.setValue(0.0, juce::dontSendNotification);
@@ -608,7 +635,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(eqBassSlider, "Set master EQ bass",
                        [](const model::Song& s) { return s.eq.bassDb; },
                        [](model::Song& s, float v) { s.eq.bassDb = v; });
-    masterPanel_.addAndMakeVisible(eqBassSlider);
+    masterContent_.addAndMakeVisible(eqBassSlider);
 
     eqMidSlider.setRange(-18.0, 18.0, 0.1);
     eqMidSlider.setValue(0.0, juce::dontSendNotification);
@@ -623,7 +650,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(eqMidSlider, "Set master EQ mid",
                        [](const model::Song& s) { return s.eq.midDb; },
                        [](model::Song& s, float v) { s.eq.midDb = v; });
-    masterPanel_.addAndMakeVisible(eqMidSlider);
+    masterContent_.addAndMakeVisible(eqMidSlider);
 
     eqTrebleSlider.setRange(-18.0, 18.0, 0.1);
     eqTrebleSlider.setValue(0.0, juce::dontSendNotification);
@@ -638,8 +665,8 @@ MainComponent::MainComponent()
     wireUndoableSlider(eqTrebleSlider, "Set master EQ treble",
                        [](const model::Song& s) { return s.eq.trebleDb; },
                        [](model::Song& s, float v) { s.eq.trebleDb = v; });
-    masterPanel_.addAndMakeVisible(eqTrebleSlider);
-    masterPanel_.addAndMakeVisible(eqCurveView_);
+    masterContent_.addAndMakeVisible(eqTrebleSlider);
+    masterContent_.addAndMakeVisible(eqCurveView_);
 
     // ---- send bus: a shared reverb-or-delay every track can send into (stored in the document) ----
     sendBusButton.onClick = [this]
@@ -649,7 +676,7 @@ MainComponent::MainComponent()
                       [on](model::Song& s) { s.sendBus.enabled = on; });
         engine_.setSendBusEnabled(on);
     };
-    masterPanel_.addAndMakeVisible(sendBusButton);
+    masterContent_.addAndMakeVisible(sendBusButton);
 
     // Each reverb is a choice of its own here: ids 1 to 3 are a ReverbStyle + 1.
     sendEffectTypeBox_.addItem("Hall", 3);
@@ -672,7 +699,7 @@ MainComponent::MainComponent()
         engine_.setSendBusReverbStyle((int) style);
         updateSendBusEffectVisibility();
     };
-    masterPanel_.addAndMakeVisible(sendEffectTypeBox_);
+    masterContent_.addAndMakeVisible(sendEffectTypeBox_);
 
     sendRoomSlider.setRange(0.0, 100.0, 1.0);
     sendRoomSlider.setValue(60.0, juce::dontSendNotification);
@@ -686,7 +713,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(sendRoomSlider, "Set send bus room size",
                        [](const model::Song& s) { return s.sendBus.roomSize; },
                        [](model::Song& s, float v) { s.sendBus.roomSize = v; });
-    masterPanel_.addAndMakeVisible(sendRoomSlider);
+    masterContent_.addAndMakeVisible(sendRoomSlider);
 
     sendDampSlider.setRange(0.0, 100.0, 1.0);
     sendDampSlider.setValue(40.0, juce::dontSendNotification);
@@ -700,7 +727,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(sendDampSlider, "Set send bus damping",
                        [](const model::Song& s) { return s.sendBus.damping; },
                        [](model::Song& s, float v) { s.sendBus.damping = v; });
-    masterPanel_.addAndMakeVisible(sendDampSlider);
+    masterContent_.addAndMakeVisible(sendDampSlider);
 
     sendDelayTimeSlider.setRange(20.0, 1000.0, 1.0);
     sendDelayTimeSlider.setValue(300.0, juce::dontSendNotification);
@@ -714,11 +741,11 @@ MainComponent::MainComponent()
     wireUndoableSlider(sendDelayTimeSlider, "Set send bus delay time",
                        [](const model::Song& s) { return s.sendBus.delayTimeMs; },
                        [](model::Song& s, float v) { s.sendBus.delayTimeMs = v; });
-    masterPanel_.addAndMakeVisible(sendDelayTimeSlider);
+    masterContent_.addAndMakeVisible(sendDelayTimeSlider);
 
     sendDelayFbSlider.setRange(0.0, 95.0, 1.0);
     sendDelayFbSlider.setValue(35.0, juce::dontSendNotification);
-    sendDelayFbSlider.setTextValueSuffix(" %");
+    sendDelayFbSlider.setTextValueSuffix(" % fb");
     sendDelayFbSlider.onValueChange = [this]
     {
         const float fb = (float) (sendDelayFbSlider.getValue() / 100.0);
@@ -728,7 +755,31 @@ MainComponent::MainComponent()
     wireUndoableSlider(sendDelayFbSlider, "Set send bus delay feedback",
                        [](const model::Song& s) { return s.sendBus.delayFeedback; },
                        [](model::Song& s, float v) { s.sendBus.delayFeedback = v; });
-    masterPanel_.addAndMakeVisible(sendDelayFbSlider);
+    masterContent_.addAndMakeVisible(sendDelayFbSlider);
+
+    sendDelayOptions_.length.onChange = [this]
+    {
+        const float beats = sendDelayOptions_.beats();
+        history_.edit("Set send bus delay length", [beats](model::Song& s) { s.sendBus.delayTimeBeats = beats; });
+        engine_.setSendBusDelayTimeBeats(beats);
+        sendDelayTimeSlider.setEnabled(beats <= 0.0f); // the note length decides it
+    };
+    sendDelayOptions_.tone.onValueChange = [this]
+    {
+        const float v = sendDelayOptions_.toneAmount();
+        history_.mutableCurrent().sendBus.delayTone = v;
+        engine_.setSendBusDelayTone(v);
+    };
+    wireUndoableSlider(sendDelayOptions_.tone, "Set send bus delay tone",
+                       [](const model::Song& s) { return s.sendBus.delayTone; },
+                       [](model::Song& s, float v) { s.sendBus.delayTone = v; });
+    sendDelayOptions_.pingPong.onClick = [this]
+    {
+        const bool on = sendDelayOptions_.pingPong.getToggleState();
+        history_.edit("Set send bus delay ping-pong", [on](model::Song& s) { s.sendBus.delayPingPong = on; });
+        engine_.setSendBusDelayPingPong(on);
+    };
+    masterContent_.addAndMakeVisible(sendDelayOptions_);
 
     sendReturnSlider.setRange(0.0, 100.0, 1.0);
     sendReturnSlider.setValue(50.0, juce::dontSendNotification);
@@ -742,7 +793,7 @@ MainComponent::MainComponent()
     wireUndoableSlider(sendReturnSlider, "Set send bus return level",
                        [](const model::Song& s) { return s.sendBus.returnLevel; },
                        [](model::Song& s, float v) { s.sendBus.returnLevel = v; });
-    masterPanel_.addAndMakeVisible(sendReturnSlider);
+    masterContent_.addAndMakeVisible(sendReturnSlider);
 
     // ---- gain automation: arm, then move the master fader or a track's fader
     // while playing (Rec Auto arms both; Clr Auto clears both, the master lane
@@ -755,10 +806,10 @@ MainComponent::MainComponent()
         if (selectedTrackIndex_ >= 0 && selectedTrackIndex_ < (int) song.tracks.size())
             song.tracks[(size_t) selectedTrackIndex_].automation.clear(); // every parameter, not just gain
     };
-    masterPanel_.addAndMakeVisible(autoRecButton);
-    masterPanel_.addAndMakeVisible(autoClearButton);
+    masterContent_.addAndMakeVisible(autoRecButton);
+    masterContent_.addAndMakeVisible(autoClearButton);
 
-    masterPanel_.addAndMakeVisible(meter_);
+    masterContent_.addAndMakeVisible(meter_);
 
     // ---- per-track channel strips ----
     for (int i = 0; i < engine_.maxTracks(); ++i)
@@ -5467,11 +5518,16 @@ void MainComponent::updateDelayControls()
     delayTimeSlider.setValue(d.timeMs, juce::dontSendNotification);
     delayFbSlider.setValue(d.feedback * 100.0, juce::dontSendNotification);
     delayMixSlider.setValue(d.mix * 100.0, juce::dontSendNotification);
+    delayOptions_.show(d.timeBeats, d.tone, d.pingPong);
+    delayTimeSlider.setEnabled(d.timeBeats <= 0.0f);
 
     engine_.setMasterDelayEnabled(d.enabled);
     engine_.setMasterDelayTimeMs(d.timeMs);
     engine_.setMasterDelayFeedback(d.feedback);
     engine_.setMasterDelayMix(d.mix);
+    engine_.setMasterDelayTone(d.tone);
+    engine_.setMasterDelayPingPong(d.pingPong);
+    engine_.setMasterDelayTimeBeats(d.timeBeats);
 }
 
 void MainComponent::updateFilterControls()
@@ -5530,6 +5586,8 @@ void MainComponent::updateSendBusControls()
     sendDampSlider.setValue(sb.damping * 100.0, juce::dontSendNotification);
     sendDelayTimeSlider.setValue(sb.delayTimeMs, juce::dontSendNotification);
     sendDelayFbSlider.setValue(sb.delayFeedback * 100.0, juce::dontSendNotification);
+    sendDelayOptions_.show(sb.delayTimeBeats, sb.delayTone, sb.delayPingPong);
+    sendDelayTimeSlider.setEnabled(sb.delayTimeBeats <= 0.0f);
     sendReturnSlider.setValue(sb.returnLevel * 100.0, juce::dontSendNotification);
     updateSendBusEffectVisibility();
 
@@ -5540,6 +5598,9 @@ void MainComponent::updateSendBusControls()
     engine_.setSendBusDamping(sb.damping);
     engine_.setSendBusDelayTimeMs(sb.delayTimeMs);
     engine_.setSendBusDelayFeedback(sb.delayFeedback);
+    engine_.setSendBusDelayTone(sb.delayTone);
+    engine_.setSendBusDelayPingPong(sb.delayPingPong);
+    engine_.setSendBusDelayTimeBeats(sb.delayTimeBeats);
     engine_.setSendBusReturnLevel(sb.returnLevel);
 }
 
@@ -5550,6 +5611,7 @@ void MainComponent::updateSendBusEffectVisibility()
     sendDampSlider.setVisible(! isDelay);
     sendDelayTimeSlider.setVisible(isDelay);
     sendDelayFbSlider.setVisible(isDelay);
+    sendDelayOptions_.setVisible(isDelay);
 }
 
 void MainComponent::setTrackGain(int index, float gainDb)
@@ -8961,7 +9023,15 @@ void MainComponent::layoutMixerView()
 
 void MainComponent::layoutMasterPanel()
 {
-    auto masterArea = masterPanel_.getLocalBounds();
+    // What the rows below add up to, meter included.
+    constexpr int kRowsHeight = 354;
+
+    masterViewport_.setBounds(masterPanel_.getLocalBounds());
+    const int height = juce::jmax(kRowsHeight, masterViewport_.getHeight());
+    const int bar    = height > masterViewport_.getHeight() ? masterViewport_.getScrollBarThickness() : 0;
+    masterContent_.setSize(juce::jmax(1, masterViewport_.getWidth() - bar), height);
+
+    auto masterArea = masterContent_.getLocalBounds();
 
     auto masterRow = masterArea.removeFromTop(26);
     autoRecButton.setBounds(masterRow.removeFromRight(76));
@@ -8991,6 +9061,8 @@ void MainComponent::layoutMasterPanel()
     delayFbSlider.setBounds(delayRow.removeFromLeft(dw));
     delayRow.removeFromLeft(8);
     delayMixSlider.setBounds(delayRow);
+    masterArea.removeFromTop(6);
+    delayOptions_.setBounds(masterArea.removeFromTop(26).withTrimmedLeft(78));
     masterArea.removeFromTop(6);
 
     auto reverbRow = masterArea.removeFromTop(26);
@@ -9036,6 +9108,8 @@ void MainComponent::layoutMasterPanel()
     sendDelayTimeSlider.setBounds(param1Bounds);
     sendDelayFbSlider.setBounds(param2Bounds);
     sendReturnSlider.setBounds(sendRow);
+    masterArea.removeFromTop(6);
+    sendDelayOptions_.setBounds(masterArea.removeFromTop(26).withTrimmedLeft(78));
     masterArea.removeFromTop(8);
 
     meter_.setBounds(masterArea.removeFromTop(44));

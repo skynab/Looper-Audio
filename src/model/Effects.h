@@ -14,7 +14,6 @@ struct DelaySettings
     float feedback = 0.35f; // 0..0.95
     float mix      = 0.30f; // 0..1
 
-    // On a track's effect only; the master delay has no controls for them.
     float tone      = 0.0f;  // 0..1: how much each repeat wears down
     bool  pingPong  = false;
     float timeBeats = 0.0f;  // the time in beats, following the song; 0 = use timeMs
@@ -105,6 +104,9 @@ struct SendBusSettings
 
     float delayTimeMs   = 300.0f; // delay only
     float delayFeedback = 0.35f;  // 0..0.95, delay only
+    float delayTone      = 0.3f;  // as DelaySettings::tone; a new one starts a little worn
+    bool  delayPingPong  = false;
+    float delayTimeBeats = 0.0f;  // as DelaySettings::timeBeats; 0 = use delayTimeMs
 
     float returnLevel = 0.5f; // 0..1, linear gain on the wet return
 
@@ -180,6 +182,7 @@ struct MasteringSettings
 
     float reverbAmount   = 0.0f; // 0..1 wet mix
     float reverbRoomSize = 0.6f;
+    ReverbStyle reverbStyle = ReverbStyle::Hall;
 
     float maximizerInputDb  = 0.0f;   // drive into the limiter: this is "louder"
     float maximizerCeilingDb = -0.3f; // nothing gets past this

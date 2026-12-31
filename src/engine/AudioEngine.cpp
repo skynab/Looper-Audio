@@ -1241,6 +1241,10 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
         trackOutputs_[(size_t) i] = tracks_[(size_t) i].blockOutput();
     }
 
+    // For a delay whose time is in beats.
+    sendBusDelay_.setBpm(context.transport.bpm);
+    masterDelay_.setBpm(context.transport.bpm);
+
     // Switching the bus off, or to its other effect, fades the return out first;
     // the effect left behind forgets its tail, so it can't come back later.
     const bool  sendOn     = sendBusEnabled_.load(std::memory_order_relaxed);

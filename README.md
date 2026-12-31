@@ -381,6 +381,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **The master and send bus have the better delay too — [§42](docs/PLAN.md).** Both can follow the song's
+> tempo, bounce from side to side and wear down like tape, and the mastering rack can use the smoother
+> Hall and Room reverbs. Existing projects sound the same until you change them.
+>
 > **No more clicks from the controls — [§41](docs/PLAN.md).** Switching effects on and off, adding and
 > removing them, muting, soloing, and moving any fader or effect slider are all smooth while playing.
 >

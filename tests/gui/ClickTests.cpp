@@ -177,7 +177,7 @@ TEST_CASE("The master EQ and mastering rack switch without a click", "[engine][c
     eachBlock(second, [&](juce::AudioBuffer<float>& v, int b)
     {
         rack.setEnabled(b / 13 % 2 == 1);
-        rack.setReverb(b / 50 % 2 == 1 ? 0.5f : 0.0f, 0.5f);
+        rack.setReverb(b / 50 % 2 == 1 ? 0.5f : 0.0f, 0.5f, b / 30 % 3);
         rack.process(v);
     });
     CHECK(sharpestCorner(first, 0) < kClick);
@@ -225,6 +225,26 @@ TEST_CASE("Old echoes do not come back when an effect is switched on again", "[e
             REQUIRE(audio.getMagnitude(81 * kBlock, 2 * kBlock) > 0.001f); // there was a tail
             REQUIRE(audio.getMagnitude(150 * kBlock, 150 * kBlock) <= 0.0f);
         }
+}
+
+TEST_CASE("The mastering reverb's tail does not come back either", "[engine][clicks]")
+{
+    for (const int style : { 0, 1, 2 })
+    {
+        MasteringProcessor rack;
+        rack.prepare(kRate, kBlock);
+        rack.setReverb(0.5f, 0.8f, style);
+        auto audio = tone(300);
+        audio.clear(80 * kBlock, 220 * kBlock);
+        eachBlock(audio, [&](juce::AudioBuffer<float>& view, int block)
+        {
+            rack.setEnabled(block < 85 || block >= 150);
+            rack.process(view);
+        });
+        INFO("style " << style);
+        REQUIRE(audio.getMagnitude(81 * kBlock, 2 * kBlock) > 0.001f);
+        REQUIRE(audio.getMagnitude(150 * kBlock, 150 * kBlock) <= 0.0f);
+    }
 }
 
 TEST_CASE("Faders, mutes and solos do not click", "[engine][clicks]")

@@ -572,7 +572,9 @@ TEST_CASE("A project from before the mastering rack opens neutral", "[model][io]
     Song        song;
     std::string error;
     REQUIRE(deserialize(v28, song, &error));
-    REQUIRE(song.mastering == MasteringSettings {});
+    MasteringSettings expected;
+    expected.reverbStyle = ReverbStyle::Classic; // the only one there was
+    REQUIRE(song.mastering == expected);
     REQUIRE_FALSE(song.mastering.enabled);
     REQUIRE(song.mastering.peakQ > 0.0f);
     REQUIRE(song.mastering.lowShelfHz > 0.0f);
@@ -1423,7 +1425,7 @@ TEST_CASE("The kind of reverb round-trips, and older songs keep the classic one"
 
     for (const std::string tag : { "\nREVERB ", "\nSENDBUS ", "\nFXSLOT " })
     {
-        for (int i = 0; i < (tag == "\nFXSLOT " ? 4 : 1); ++i) // three more follow it there
+        for (int i = 0; i < (tag == "\nREVERB " ? 1 : 4); ++i) // three more follow it in the others
         {
             const auto end = text.find('\n', text.find(tag) + 1), space = text.rfind(' ', end);
             text.erase(space, end - space);
@@ -1458,4 +1460,39 @@ TEST_CASE("A delay's tone, ping-pong and beat length round-trip, and are off in 
     }
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE(restored.tracks[0].effectChain[0].delay == DelaySettings {});
+}
+
+TEST_CASE("The master and send delays and the mastering reverb round-trip, and older songs sound the same", "[model][serialization]")
+{
+    Song song;
+    song.delay.tone             = 0.25f;
+    song.delay.pingPong         = true;
+    song.delay.timeBeats        = 0.75f;
+    song.sendBus.delayTone      = 0.5f;
+    song.sendBus.delayPingPong  = true;
+    song.sendBus.delayTimeBeats = 1.5f;
+    song.mastering.reverbStyle  = ReverbStyle::Room;
+    song.mastering.outputGainDb = -2.0f;
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.delay == song.delay);
+    REQUIRE(restored.sendBus == song.sendBus);
+    REQUIRE(restored.mastering == song.mastering);
+
+    for (const std::string tag : { "\nDELAY ", "\nSENDBUS ", "\nMASTERING " })
+        for (int i = 0; i < (tag == "\nMASTERING " ? 1 : 3); ++i)
+        {
+            const auto end = text.find('\n', text.find(tag) + 1), space = text.rfind(' ', end);
+            text.erase(space, end - space);
+        }
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.delay == DelaySettings {}); // exact repeats, in milliseconds
+    REQUIRE(restored.sendBus.delayTone <= 0.0f);
+    REQUIRE_FALSE(restored.sendBus.delayPingPong);
+    REQUIRE(restored.sendBus.delayTimeBeats <= 0.0f);
+    REQUIRE(restored.sendBus.reverbStyle == song.sendBus.reverbStyle);
+    REQUIRE(restored.mastering.reverbStyle == ReverbStyle::Classic);
+    REQUIRE(restored.mastering.outputGainDb == song.mastering.outputGainDb);
 }

@@ -116,8 +116,10 @@ namespace looper::model
           filter, at the end of SYNTH.
       48  + which reverb, at the end of REVERB, SENDBUS and FXSLOT. Older files
           keep the Classic one they were made with.
-      49  + a delay's tone, ping-pong and time in beats, at the end of FXSLOT. */
-inline constexpr int kFormatVersion = 49;
+      49  + a delay's tone, ping-pong and time in beats, at the end of FXSLOT.
+      50  + the same three at the end of DELAY and SENDBUS, and which reverb at
+          the end of MASTERING. Older files keep plain repeats and Classic. */
+inline constexpr int kFormatVersion = 50;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -224,7 +226,9 @@ inline std::string serialize(const Song& song)
     out << "DELAY " << (song.delay.enabled ? 1 : 0) << " "
         << detail::num((double) song.delay.timeMs) << " "
         << detail::num((double) song.delay.feedback) << " "
-        << detail::num((double) song.delay.mix) << "\n";
+        << detail::num((double) song.delay.mix) << " "
+        << detail::num((double) song.delay.tone) << " " << (song.delay.pingPong ? 1 : 0) << " "
+        << detail::num((double) song.delay.timeBeats) << "\n";
     out << "REVERB " << (song.reverb.enabled ? 1 : 0) << " "
         << detail::num((double) song.reverb.roomSize) << " "
         << detail::num((double) song.reverb.damping) << " "
@@ -235,7 +239,9 @@ inline std::string serialize(const Song& song)
         << detail::num((double) song.sendBus.damping) << " "
         << detail::num((double) song.sendBus.delayTimeMs) << " "
         << detail::num((double) song.sendBus.delayFeedback) << " "
-        << detail::num((double) song.sendBus.returnLevel) << " " << (int) song.sendBus.reverbStyle << "\n";
+        << detail::num((double) song.sendBus.returnLevel) << " " << (int) song.sendBus.reverbStyle << " "
+        << detail::num((double) song.sendBus.delayTone) << " " << (song.sendBus.delayPingPong ? 1 : 0) << " "
+        << detail::num((double) song.sendBus.delayTimeBeats) << "\n";
     out << "EQ " << (song.eq.enabled ? 1 : 0) << " "
         << detail::num((double) song.eq.bassDb) << " "
         << detail::num((double) song.eq.midDb) << " "
@@ -252,7 +258,7 @@ inline std::string serialize(const Song& song)
             << detail::num((double) m.reverbAmount) << " " << detail::num((double) m.reverbRoomSize) << " "
             << detail::num((double) m.maximizerInputDb) << " " << detail::num((double) m.maximizerCeilingDb) << " "
             << detail::num((double) m.maximizerReleaseMs) << " "
-            << detail::num((double) m.outputGainDb) << "\n";
+            << detail::num((double) m.outputGainDb) << " " << (int) m.reverbStyle << "\n";
     }
     out << "PROJECTROOT " << song.projectRootFolder << "\n";
     out << "AUTO " << song.masterGainDb.points().size() << "\n";
@@ -675,12 +681,20 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         song.filter.resonance = (float) resonance;
     }
 
+    // Not the default for a new song: a file that doesn't say had exact repeats.
+    song.delay.tone        = 0.0f;
+    song.sendBus.delayTone = 0.0f;
+
     if (readTagged("DELAY", rest))
     {
         std::istringstream ds(rest);
-        int    enabled = 0;
+        int    enabled = 0, pingPong = 0;
         double timeMs = 0.0, feedback = 0.0, mix = 0.0;
-        ds >> enabled >> timeMs >> feedback >> mix;
+        double tone = 0.0, beats = 0.0; // these and ping-pong are absent before v50
+        ds >> enabled >> timeMs >> feedback >> mix >> tone >> pingPong >> beats;
+        song.delay.tone      = (float) tone;
+        song.delay.pingPong  = pingPong != 0;
+        song.delay.timeBeats = (float) beats;
         song.delay.enabled  = enabled != 0;
         song.delay.timeMs   = (float) timeMs;
         song.delay.feedback = (float) feedback;
@@ -690,6 +704,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
     // Not the default: a file that doesn't say was made with the only one there was.
     song.reverb.style        = ReverbStyle::Classic;
     song.sendBus.reverbStyle = ReverbStyle::Classic;
+    song.mastering.reverbStyle = ReverbStyle::Classic;
 
     if (readTagged("REVERB", rest))
     {
@@ -707,9 +722,14 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
     if (readTagged("SENDBUS", rest))
     {
         std::istringstream sb(rest);
-        int    enabled = 0, effectType = 0, style = 0;
+        int    enabled = 0, effectType = 0, style = 0, pingPong = 0;
+        double tone = 0.0, beats = 0.0; // these and ping-pong are absent before v50
         double roomSize = 0.0, damping = 0.0, delayTimeMs = 0.0, delayFeedback = 0.0, returnLevel = 0.0;
-        sb >> enabled >> effectType >> roomSize >> damping >> delayTimeMs >> delayFeedback >> returnLevel >> style;
+        sb >> enabled >> effectType >> roomSize >> damping >> delayTimeMs >> delayFeedback >> returnLevel >> style
+           >> tone >> pingPong >> beats;
+        song.sendBus.delayTone      = (float) tone;
+        song.sendBus.delayPingPong  = pingPong != 0;
+        song.sendBus.delayTimeBeats = (float) beats;
         song.sendBus.reverbStyle   = reverbStyleFromFile(style);
         song.sendBus.enabled       = enabled != 0;
         song.sendBus.effectType    = (SendBusEffectType) effectType;
@@ -750,10 +770,11 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         double revAmount = m.reverbAmount, revRoom = m.reverbRoomSize;
         double maxIn = m.maximizerInputDb, maxCeil = m.maximizerCeilingDb, maxRel = m.maximizerReleaseMs;
         double outDb = m.outputGainDb;
+        int    style = 0; // absent before v50: Classic
 
         ms >> enabled >> lowHz >> lowDb >> peakHz >> peakDb >> peakQ >> highHz >> highDb
            >> excAmount >> excHz >> width >> revAmount >> revRoom
-           >> maxIn >> maxCeil >> maxRel >> outDb;
+           >> maxIn >> maxCeil >> maxRel >> outDb >> style;
 
         m.enabled            = enabled != 0;
         m.lowShelfHz         = (float) lowHz;
@@ -768,6 +789,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         m.width              = (float) width;
         m.reverbAmount       = (float) revAmount;
         m.reverbRoomSize     = (float) revRoom;
+        m.reverbStyle        = reverbStyleFromFile(style);
         m.maximizerInputDb   = (float) maxIn;
         m.maximizerCeilingDb = (float) maxCeil;
         m.maximizerReleaseMs = (float) maxRel;

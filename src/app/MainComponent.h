@@ -31,6 +31,7 @@
 #include "ArrangementView.h"
 #include "DockWorkspace.h"
 #include "DrumsPane.h"
+#include "DelayOptionsRow.h"
 #include "EffectChainPanel.h"
 #include "EqCurveView.h"
 #include "AnalyserPane.h"
@@ -609,6 +610,7 @@ private:
     juce::Slider       filterCutoffSlider, filterResoSlider;
     juce::ToggleButton delayButton { "Delay" };
     juce::Slider       delayTimeSlider, delayFbSlider, delayMixSlider;
+    DelayOptionsRow    delayOptions_;
     juce::ToggleButton reverbButton { "Reverb" };
     juce::ComboBox     reverbStyleBox_;
     juce::Slider       reverbRoomSlider, reverbDampSlider, reverbMixSlider;
@@ -620,6 +622,7 @@ private:
     juce::ComboBox     sendEffectTypeBox_;
     juce::Slider       sendRoomSlider, sendDampSlider; // shown when the send bus effect is Reverb
     juce::Slider       sendDelayTimeSlider, sendDelayFbSlider; // shown when it's Delay
+    DelayOptionsRow    sendDelayOptions_;                      // likewise
     juce::Slider       sendReturnSlider;
     juce::ToggleButton autoRecButton   { "Rec Auto" };
     juce::TextButton   autoClearButton { "Clr Auto" };
@@ -709,7 +712,11 @@ private:
     juce::TextButton                   generateLoopButton_  { "Generate Loop..." };
 
     CallbackComponent                  mixerView_;
-    CallbackComponent                  masterPanel_; // own top-level dock tab; see layoutMasterPanel()
+    // The Master dock tab. Its rows need a certain height, so they sit in a
+    // viewport that scrolls when the pane is shorter than that.
+    juce::Component                    masterContent_;
+    juce::Viewport                     masterViewport_;
+    CallbackComponent                  masterPanel_; // see layoutMasterPanel()
     juce::OwnedArray<MixerStrip>       trackStrips_;
     std::unique_ptr<juce::FileChooser> chooser_;
 

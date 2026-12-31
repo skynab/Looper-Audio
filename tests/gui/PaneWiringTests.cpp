@@ -7,6 +7,7 @@
 #include <app/AnalyserPane.h>
 #include <app/ApplyEffectsDialog.h>
 #include <app/AudioEditorPane.h>
+#include <app/DelayOptionsRow.h>
 #include <app/MasteringPane.h>
 #include <app/DrumsPane.h>
 #include <app/EffectChainPanel.h>
@@ -636,6 +637,64 @@ TEST_CASE("Each synth slider changes one setting of its own", "[gui][wiring]")
         REQUIRE(std::abs(slider->getValue() - shown) < 0.02);
     }
     REQUIRE(results.size() == 18);
+}
+
+TEST_CASE("The mastering pane shows and changes which reverb it uses", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    MasteringPane pane;
+    pane.setVisible(true);
+    pane.setBounds(0, 0, 700, 600);
+    model::MasteringSettings settings;
+    settings.reverbStyle = model::ReverbStyle::Classic;
+    pane.setSettings(settings);
+
+    std::vector<juce::Component*> controls;
+    paneaudit::collectControls(pane, controls);
+    juce::ComboBox* box = nullptr;
+    for (auto* control : controls)
+        if (auto* found = dynamic_cast<juce::ComboBox*>(control))
+            box = found;
+    REQUIRE(box != nullptr);
+    REQUIRE(box->getText() == "Classic");
+
+    int                      starts = 0, ends = 0;
+    model::MasteringSettings reported = settings;
+    pane.onSettingsDragStart = [&] { ++starts; };
+    pane.onSettingsDragEnd   = [&] { ++ends; };
+    pane.onSettingsChanged   = [&](const model::MasteringSettings& s) { reported = s; };
+    box->setSelectedId((int) model::ReverbStyle::Room + 1, juce::sendNotificationSync);
+    REQUIRE(reported.reverbStyle == model::ReverbStyle::Room);
+    REQUIRE((starts == 1 && ends == 1)); // one undo step
+}
+
+TEST_CASE("The delay options row shows what it is given, without reporting it", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    DelayOptionsRow row;
+    row.setVisible(true);
+    int reports = 0;
+    row.length.onChange    = [&] { ++reports; };
+    row.tone.onValueChange = [&] { ++reports; };
+    row.pingPong.onClick   = [&] { ++reports; };
+
+    for (const auto& length : delaytimes::kLengths)
+    {
+        row.show(length.beats, 0.4f, true);
+        REQUIRE(row.length.getText() == length.name);
+        REQUIRE(std::abs(row.beats() - length.beats) < 1.0e-6f);
+        REQUIRE(std::abs(row.toneAmount() - 0.4f) < 1.0e-6f);
+        REQUIRE(row.pingPong.getToggleState());
+    }
+    REQUIRE(reports == 0);
+
+    for (const int width : { 240, 420, 900 })
+    {
+        row.setBounds(0, 0, width, 26);
+        paneaudit::requireUsable(row, "DelayOptionsRow");
+    }
 }
 
 TEST_CASE("Every effect slider has a name on screen", "[gui][wiring]")

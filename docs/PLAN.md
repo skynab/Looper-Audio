@@ -55,6 +55,7 @@ This is a living document. As sections mature they should graduate into their ow
 39. [Room and hall reverbs](#39-room-and-hall-reverbs-implemented)
 40. [A better delay](#40-a-better-delay-implemented)
 41. [No clicks from the controls](#41-no-clicks-from-the-controls-implemented)
+42. [The new delay and reverbs, on the master too](#42-the-new-delay-and-reverbs-on-the-master-too-implemented)
 
 ---
 
@@ -3559,7 +3560,7 @@ all do now.
 
 ### Still open
 
-- **The master and send-bus delays have only the click fix**, not the new controls.
+- ~~The master and send-bus delays have only the click fix.~~ Done, §42.
 
 ## 41. No clicks from the controls (implemented)
 
@@ -3586,3 +3587,15 @@ tone itself:
 - **The send bus** fades when switched off or between reverb and delay.
 
 `tests/gui/ClickTests.cpp` keeps all of this true.
+
+## 42. The new delay and reverbs, on the master too (implemented)
+
+The better delay (§40) and reverbs (§39) reached a track's effects first. Now (format v50):
+
+- **The master and send-bus delays** have a row of their own for a time in beats, tone and ping-pong. The
+  send bus is where a delay is most often shared, and it could only be set in milliseconds.
+- **The mastering rack's reverb** offers Hall, Room and Classic. New projects and the rack's presets use
+  Hall; an existing project keeps Classic, and exact repeats, until something is changed.
+- **Switching the rack off forgets its reverb's tail.** §41 fixed this for the separate effects and missed
+  the rack: the tail stopped dead and played on when it was switched back on.
+- **The Master pane scrolls** when it is too short for its rows, which used to run off the bottom.
