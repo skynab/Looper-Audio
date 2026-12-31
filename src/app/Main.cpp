@@ -48,7 +48,11 @@ public:
             return;
         }
 
-        main->confirmDiscardChanges([] { quit(); }); // JUCEApplicationBase::quit() is static
+        main->confirmDiscardChanges([main]
+        {
+            main->endRecovery();
+            quit(); // JUCEApplicationBase::quit() is static
+        });
     }
 
 private:

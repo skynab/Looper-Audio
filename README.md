@@ -381,6 +381,17 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Choose what you record from — [§47](docs/PLAN.md).** **File > Audio Settings** now has an input device and
+> its channels, up to two. If an input won't open or is unplugged, playback carries on without it. Checked on one
+> Windows machine with a USB microphone; **not yet checked** with an audio interface, by unplugging a real
+> device, or on macOS or Linux. Your choice is remembered the next time you open the app.
+>
+> **Recorded audio lines up with what you played to — [§46](docs/PLAN.md).** Takes used to land late by the
+> time sound spends getting out of the computer and back in. They are now corrected by what the audio device
+> reports, and **Recording offset** in **File > Audio Settings** fixes devices that report it wrong. Tested
+> with a simulated loopback; **not yet checked on real hardware with a loopback cable.** MIDI takes are left as
+> they were, on purpose.
+>
 > **Guitar notes bloom — [§45](docs/PLAN.md).** They settle quickly and then hang on with a slow drift, as
 > real strings do, instead of fading in a straight line. Existing projects are unchanged until you turn up
 > **Bloom**.
@@ -422,6 +433,13 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > pads, including toms, crash, ride and an open hat that the closed one cuts off. Harder hits are
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
+>
+> **Plugins keep their settings — [§49](docs/PLAN.md).** What you change in a plugin's own window is saved
+> with the project and in presets, can be undone, and is covered by autosave.
+>
+> **A crash no longer takes your work with it — [§48](docs/PLAN.md).** Unsaved changes are copied to
+> a recovery file about every ten seconds, never over your own project. If the app doesn't close
+> properly, the next launch offers to restore them.
 >
 > **There is a theremin — [§35](docs/PLAN.md).** **Add Theremin** (in the Mixer) makes a track with
 > the voice from [NatNet-Theremin](https://github.com/skynab/NatNet-Theremin): one gliding tone

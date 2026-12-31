@@ -59,6 +59,10 @@ This is a living document. As sections mature they should graduate into their ow
 43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
 44. [The amp, in reach](#44-the-amp-in-reach-implemented)
 45. [Strings that bloom](#45-strings-that-bloom-implemented)
+46. [Takes that line up](#46-takes-that-line-up-implemented)
+47. [Choosing what you record from](#47-choosing-what-you-record-from-implemented)
+48. [Autosave and crash recovery](#48-autosave-and-crash-recovery-implemented)
+49. [Plugins that keep their settings](#49-plugins-that-keep-their-settings-implemented)
 
 ---
 
@@ -3658,3 +3662,161 @@ is loud and soon spent; across it, it hardly moves the bridge, so that half is q
 - **Bloom** on the fretboard is how much of the second there is: 60% on new tracks and the tone buttons, none
   in existing projects (format v52), where nothing extra is run and the sound is exactly what it was.
 - **A palm mute stops both alike**, so chugs stay tight.
+
+## 46. Takes that line up (implemented)
+
+An audio take was placed where the playhead was when its first block arrived. But the player hears the
+backing one output latency after it is rendered, and what they play arrives one input latency after that, so
+every overdub landed late by the round trip. Nothing in the code read the device's latency.
+
+- **`RecordingLatency`** works out the round trip: the input and output latency the device reports, plus a
+  manual offset. `AudioRecorder` throws away that much input before it keeps any, and the take starts
+  exactly where capture did.
+- **Discarding, rather than starting the clip earlier**, is what makes the edges work. A take at the start of
+  the timeline needs no room before it, one after a count-in starts on the bar line and so survives being
+  dragged with snap on, and one begun just after the loop wrapped does not reach back across it.
+- **The count-in now ends on its exact sample.** The recorder used to drop the whole block it ended inside,
+  up to a block of the downbeat, as `MidiRecorder` once did (§27). Being late used to hide it.
+- **Looping is switched off before the recorder is armed**, not after, so a take started while playing does not
+  begin just as the loop wraps.
+- **Recording offset**, in File > Audio Settings, corrects drivers that report the wrong figure. Positive
+  moves takes earlier, up to 500ms either way. It is in milliseconds, so it holds at any sample rate, and it
+  is saved with the app's settings, not the project. The latency the device reports is shown beside it.
+
+**MIDI takes are not corrected, on purpose.** The notes are heard through this engine, with the same output
+latency as the backing. A player lining the two up by ear has already lined up the positions captured, and
+moving them would play back something other than what was heard.
+
+### Verification
+
+`tests/engine/RecordingLatencyTests.cpp` covers the maths. `tests/gui/RecordingAlignmentTests.cpp` runs the
+real recorder against a simulated loopback and checks that each hit in the written file lands on the sample
+it was played to: several block sizes, the start of the timeline, count-ins ending mid-block, a loop that has
+just wrapped, and a negative offset.
+
+**This has not been checked on real hardware with a loopback cable.** That a driver's figures are right, and
+so that a real take lines up without the offset, is untested.
+
+### Still open
+
+- **Measure it on hardware**: play a click, record it back through a cable, and see how far off it lands.
+- **The offset is one number for every device.** Changing interface may mean changing it.
+- **The last round trip before Stop is not captured**, as before: it is still on its way in when the
+  transport stops.
+- **A MIDI instrument heard directly**, not through the app, would need the output latency taken off.
+- **Plugin delay compensation** is a separate job.
+
+## 47. Choosing what you record from (implemented)
+
+Audio Settings told JUCE the app wanted no inputs, so JUCE hid the input controls and the only input was
+whatever the system called its default. It now offers an input device and up to two channels, the same
+number the engine opens at launch.
+
+Offering the choice makes a failed input much easier to reach, and JUCE opens input and output as a pair: if
+either fails it closes both. With no output the transport does not move, so a bad microphone looks like a
+dead app. Only launch and the microphone-permission path allowed for that.
+
+- **`AudioDeviceKeeper`** remembers the last devices that worked. When a choice fails it goes back to them, or
+  to the output alone if the old input has gone too. It tries once, so a machine where nothing opens is not
+  retried for ever.
+- **Unplugging the input** leaves the output playing, and a message says what went.
+- **Changing the kind of device** (Windows Audio to Exclusive Mode, say) uses the new kind for output only if
+  its input won't open, and goes back to the old kind if its output won't either.
+- **`reopenAudioInput`** used to go back to the default devices, which would have thrown away the choice just
+  made. It now asks for the chosen ones again, and closes them first, because JUCE ignores a request for what
+  is already open. An input set to "none" on purpose stays off.
+- **`followSystemDefaultOutput`** keeps the chosen input, and drops it only if it won't open with the new
+  output. If the new output won't open, it stays on the old one; it used to end up with nothing.
+- **JUCE forgets how many channels to open** after a spell with no input, and opens the next one chosen with
+  none: it looks selected and records nothing. The keeper asks again for two.
+- **Microphone permission** (macOS) is unchanged: asked for at launch and by Record, not by the dialog. If it
+  is refused, an input can still be picked but stays silent, and Record explains why.
+
+**Chosen devices are remembered between launches**, with their channels, sample rate and buffer size, in the
+app's settings and not the project.
+
+- **A device that is missing at launch** is replaced by the default for that session. The choice is kept, so it
+  is used again once the device is back, unless something else is chosen meanwhile.
+- **An output the system chose is not pinned**: with Follow System Output Device on, each launch asks again.
+- **An input switched off stays off**, but one that merely failed is tried again. If both were off, the
+  defaults open: an app that starts unable to play looks broken.
+
+### Verification
+
+`tests/gui/AudioDeviceKeeperTests.cpp` runs the real `juce::AudioDeviceManager` and the real dialog panel
+against pretend devices that can be broken, unplugged or refused as a pair.
+
+**Checked on real hardware, on one Windows machine** (Realtek output, Logitech BRIO microphone, shared mode),
+with a throwaway program driving the keeper and the dialog's panel, not by clicking through the app. The
+microphone could be switched off, chosen again and re-asked for, with sound arriving on two channels each time.
+With another program holding the microphone exclusively, JUCE closed everything and the output came back.
+
+On the same machine the app itself was launched with saved choices in its settings: an input switched off, a
+missing input, and one channel of the microphone. Each opened as described above, and the choice was kept.
+
+**Not checked on real hardware:** choosing a device by clicking in the app and finding it saved, a take
+recorded from a chosen input, a second input device or an audio
+interface with more than two channels, unplugging an input, Exclusive Mode in the app itself, following a new
+system output, and anything on macOS (including the permission prompt) or Linux.
+
+### Still open
+
+- **With Follow System Output Device on, which is the default, an output chosen in the dialog is changed back
+  at once** if it is not the system's own, so it is not remembered either. The switching back was there before.
+  The input is not affected.
+- **An input that is unplugged and plugged back in** has to be chosen again.
+
+## 48. Autosave and crash recovery (implemented)
+
+Hosted plugins run inside the app, so a bad one could end it and take everything since the last save along.
+
+- **Unsaved work is copied to a snapshot** in a `Recovery` folder beside the app's settings, at most every ten
+  seconds and only when something has changed. The user's `.looper` file is never touched.
+- **Finding a snapshot at launch means the last session didn't end properly.** Saving, undoing back to the saved
+  state, New, Open and a normal quit all remove it. `RecoverySchedule` works that out from the document's state
+  instead of being told by each of them, so a new one can't forget to.
+- **The next launch asks:** Restore, Delete or Not Now. Restored work reads as unsaved and still belongs to its
+  original file, unless that file was saved more recently. Then it opens untitled, so Save can't replace newer
+  work with older.
+- **Two copies of the app don't offer each other's work.** Each session holds a system lock on its snapshot, which
+  goes when the process does, however it ends.
+- **Writing is on a background thread**, through a temporary file. A crash during a write leaves the previous
+  snapshot, and one cut short is recognised and refused.
+
+Opening a project now loads its **tempo changes** too: restoring shares that code, and it used to pass on only
+the first tempo.
+
+### Still open
+
+- **A recording in progress is not covered.** Finished takes are: they are files already, in
+  `Looper-Audio Recordings`, and the snapshot points at them.
+- ~~Hosted plugins' own settings are not covered.~~ They are now, and projects save them (§49).
+
+## 49. Plugins that keep their settings (implemented)
+
+The project format always had a place for a hosted plugin's settings, and opening a project restored them, but
+nothing ever read them from the plugin. Every reopened project had its plugins back at their defaults.
+
+- **The document is what counts.** `PluginNode` remembers which settings it last had from the document, and
+  loads new ones only when the document's change. So opening another project with the same plugins, undoing, or
+  deleting a track whose neighbour has the same plugin all end with the right settings. The chain is not
+  rebuilt for any of them, and before this the plugin kept whatever it had.
+- **Changes are captured** before a save, a quit, an undo, and any edit that rebuilds or moves a chain. Every two
+  seconds, plugins that have reported a change are asked too, so the title shows unsaved work and autosave has it.
+- **A run of changes is one undo step** ("Change plugin settings").
+- **Opening a project doesn't mark it as edited**, though many plugins write their state differently from how
+  they read it. A plugin is compared with what it reported after loading, not with what was loaded.
+- **A plugin that isn't installed keeps its slot**, with an empty node. It used to be left out, which moved every
+  later effect up one: they got each other's parameters, and would now have saved each other's settings.
+- **Changing the audio device** rebuilds every chain, and plugins now keep their settings through it.
+
+### Verification
+
+`tests/gui/PluginNodeTests.cpp` runs the node with a pretend plugin, and `tests/app/PluginSettingsCaptureTests.cpp`
+covers the undo steps. **Not checked with a real plugin.**
+
+### Still open
+
+- **A plugin that doesn't report its changes** is only noticed at the next save, quit or edit to the chain, so
+  autosave can miss it.
+- **A plugin whose saved state differs every time it is read** asks to be saved on quitting.

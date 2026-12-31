@@ -20,6 +20,7 @@ add_executable(looper_tests
   engine/MidiCaptureTests.cpp
   engine/MidiRecorderTests.cpp
   engine/NoteOpsTests.cpp
+  engine/RecordingLatencyTests.cpp
   engine/OscillatorTests.cpp
   engine/AutomationCurveTests.cpp
   engine/SessionMathTests.cpp
@@ -71,7 +72,9 @@ add_executable(looper_tests
   app/RecordSourceChoiceTests.cpp
   app/AutomationGeometryTests.cpp
   app/DragCommitTests.cpp
-  app/ClipLengthRepairTests.cpp)
+  app/ClipLengthRepairTests.cpp
+  app/RecoverySnapshotTests.cpp
+  app/PluginSettingsCaptureTests.cpp)
 
 target_link_libraries(looper_tests
   PRIVATE
@@ -94,6 +97,7 @@ catch_discover_tests(looper_tests)
 if (LOOPER_BUILD_APP)
   add_executable(looper_gui_tests
     gui/FretboardPaneTests.cpp
+    gui/FileBrowserPanelTests.cpp
     gui/ArrangementViewTests.cpp
     gui/ArticulationTests.cpp
     gui/MidiFileTests.cpp
@@ -105,11 +109,15 @@ if (LOOPER_BUILD_APP)
   gui/AudioFileTypesTests.cpp
     gui/IconsTests.cpp
     gui/PianoRollTests.cpp
+    gui/AudioDeviceKeeperTests.cpp
+    gui/RecordingAlignmentTests.cpp
     gui/AutomationPaneTests.cpp
     gui/ShortcutsTests.cpp
     gui/WaveformCacheTests.cpp
     gui/RowWrapLayoutTests.cpp
     gui/StemNamingTests.cpp
+    gui/RecoveryStoreTests.cpp
+    gui/PluginNodeTests.cpp
     gui/PaneLayoutTests.cpp
     gui/PaneWiringTests.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)

@@ -8,6 +8,7 @@
 #include "engine/ClipSlot.h"
 #include "engine/DefaultContent.h"
 #include "engine/DrumSynth.h"
+#include "app/AudioSettingsPanel.h"
 #include "app/ExportAudioDialog.h"
 #include "app/RowWrapLayout.h"
 #include "app/OfflineRenderJob.h"
@@ -153,7 +154,8 @@ namespace
 }
 
 MainComponent::MainComponent()
-    : settings_(makeSettingsOptions())
+    : settings_(makeSettingsOptions()),
+      engine_(settings_.getValue("audioDevices"))
 {
     menuBar_.setModel(this);
     addAndMakeVisible(menuBar_);
@@ -334,6 +336,8 @@ MainComponent::MainComponent()
                               juce::dontSendNotification);
     engine_.setCountInBars(juce::jmax(0, countInBox_.getSelectedId() - 1));
     leftPane_.addAndMakeVisible(countInBox_);
+
+    engine_.setRecordingOffsetMs(settings_.getDoubleValue("recordingOffsetMs", 0.0));
 
     leftPane_.onResized = [this] { layoutLeftPane(); };
     applyTransportCollapse(); // apply whatever state was restored above
@@ -1296,6 +1300,11 @@ MainComponent::~MainComponent()
 
     saveDockLayout();
     stopTimer();
+
+    // Closing without going through the quit prompt: keep unsaved work.
+    if (! hasUnsavedChanges())
+        endRecovery();
+
     menuBar_.setModel(nullptr);
     engine_.deviceManager().removeChangeListener(this);
 }
@@ -1493,13 +1502,14 @@ void MainComponent::menuItemSelected(int menuItemID, int)
             settings_.saveIfNeeded();
             if (followSystemOutput_)
                 followSystemOutputIfEnabled();
+            saveAudioDevices();
             showStatus(followSystemOutput_ ? "Following the system output device"
                                            : "Staying on the selected output device");
             break;
         case 8:  importMidiFileDialog(); break;
         case 9:  exportMidiFileDialog(); break;
-        case 10: history_.undo(); refreshFromModel(); break;
-        case 11: history_.redo(); refreshFromModel(); break;
+        case 10: capturePluginSettings(); history_.undo(); refreshFromModel(); break;
+        case 11: capturePluginSettings(); history_.redo(); refreshFromModel(); break;
         case 12: pianoRoll_.clear(); break;
         case 13: setProjectRootFolderDialog(); break;
         case 14: buildDefaultDockLayout(); saveDockLayout(); break;
@@ -1570,12 +1580,19 @@ void MainComponent::createEmptyProject()
 
 void MainComponent::showAudioSettings()
 {
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent>(
-        engine_.deviceManager(), 0, 0, 0, 2, false, false, false, false);
-    selector->setSize(500, 420);
+    auto panel = std::make_unique<AudioSettingsPanel>(
+        engine_.deviceManager(), engine_.recordingOffsetMs(),
+        [safeThis = juce::Component::SafePointer<MainComponent>(this)](double ms)
+        {
+            if (safeThis == nullptr)
+                return;
+            safeThis->engine_.setRecordingOffsetMs(ms);
+            safeThis->settings_.setValue("recordingOffsetMs", safeThis->engine_.recordingOffsetMs());
+            safeThis->settings_.saveIfNeeded();
+        });
 
     juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(selector.release());
+    options.content.setOwned(panel.release());
     options.dialogTitle                  = "Audio Settings";
     options.dialogBackgroundColour       = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
     options.escapeKeyTriggersCloseButton = true;
@@ -2567,6 +2584,8 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
+    capturePluginSettings();
+
     const int index = selectedTrackIndex_;
     history_.edit("Add effect", [index, kind, &plugin](model::Song& s)
     {
@@ -2594,6 +2613,8 @@ void MainComponent::removeEffectSlot(int slotIndex)
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
+    capturePluginSettings();
+
     const int index = selectedTrackIndex_;
     history_.edit("Remove effect", [index, slotIndex](model::Song& s)
     {
@@ -2618,6 +2639,8 @@ void MainComponent::moveEffectSlot(int slotIndex, int delta)
 {
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
+
+    capturePluginSettings();
 
     const int index = selectedTrackIndex_;
     history_.edit("Reorder effects", [index, slotIndex, delta](model::Song& s)
@@ -2954,6 +2977,7 @@ void MainComponent::deleteTrackAt(int trackIndex)
     const auto name = track.name.empty() ? ("track " + juce::String(trackIndex + 1))
                                          : ("\"" + juce::String(track.name) + "\"");
 
+    capturePluginSettings();
     history_.edit("Delete track", [trackId](model::Song& s) { model::removeTrack(s, trackId); });
 
     selectTrackAndRefreshAll(selectionAfterTrackRemoved(selectedTrackIndex_, trackIndex,
@@ -2996,6 +3020,7 @@ void MainComponent::duplicateTrackAt(int trackIndex)
 
     const auto sourceName = juce::String(song.tracks[(size_t) trackIndex].name);
 
+    capturePluginSettings();
     history_.edit("Duplicate track", [trackIndex](model::Song& s)
     {
         model::duplicateTrack(s, trackIndex);
@@ -3221,6 +3246,7 @@ void MainComponent::applyGuitarTone(engine::GuitarTone tone)
 
     const int trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForGuitarTone(tone);
+    capturePluginSettings();
     history_.edit(std::string(engine::guitarToneName(tone)) + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -3249,6 +3275,7 @@ void MainComponent::applyPianoTone(engine::PianoTone tone)
 
     const int  trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForPianoTone(tone);
+    capturePluginSettings();
     history_.edit(std::string(engine::pianoToneName(tone)) + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -3279,6 +3306,7 @@ void MainComponent::applySynthTone(engine::SynthTone tone)
 
     const int  trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForSynthTone(tone);
+    capturePluginSettings();
     history_.edit(preset.name + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -6108,6 +6136,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     // are handled apart from the commands that don't.
     if (key == keys::undo || key == keys::redo || key == keys::redoAlt)
     {
+        capturePluginSettings();
+
         const bool undoing = (key == keys::undo);
         const auto action  = undoing ? history_.undoLabel() : history_.redoLabel();
         const bool did     = undoing ? history_.canUndo() : history_.canRedo();
@@ -6619,17 +6649,17 @@ app::RecordSource MainComponent::chooseRecordSource(int trackIndex, juce::String
             break;
 
         case app::RecordSourceReason::NoAudioInput:
-            explanation = "No audio input device to record from";
+            explanation = "No audio input to record from - choose one in File > Audio Settings";
             break;
 
         case app::RecordSourceReason::NoAudioInputPermission:
-            explanation = "No audio input - check microphone permission "
-                          "(System Settings > Privacy & Security > Microphone), then restart";
+            explanation = "The audio input could not be opened - choose another in File > Audio "
+                          "Settings, or check microphone permission in your system settings";
             break;
 
         case app::RecordSourceReason::NothingConnected:
-            explanation = "Nothing to record from - connect a MIDI controller, or an audio "
-                          "input (and check microphone permission)";
+            explanation = "Nothing to record from - connect a MIDI controller, or choose an audio "
+                          "input in File > Audio Settings (and check microphone permission)";
             break;
     }
 
@@ -6782,8 +6812,20 @@ void MainComponent::toggleRecording()
     {
         const auto file = recordingsDirectory().getNonexistentChildFile("Recording", ".wav");
 
+        // The transport runs free for the length of a take. Looping would wrap
+        // it at the end of what is already arranged, which is precisely where
+        // a recording needs to keep going — you are recording the part that
+        // isn't there yet. The button's own state is left alone and restored
+        // when the take ends, so the user's setting survives.
+        //
+        // Before arming: with the transport already rolling, capture can begin
+        // on the very next block, and must not begin just as the loop wraps.
+        post(Cmd::SetLooping, 0.0);
+
         if (! engine_.beginRecording(file))
         {
+            post(Cmd::SetLooping, loopButton.getToggleState() ? 1.0 : 0.0);
+
             // Names microphone permission first when that is what actually
             // happened, rather than making the user guess between three
             // possible causes. No longer says "then restart": the input is
@@ -6813,12 +6855,6 @@ void MainComponent::toggleRecording()
         recordButton.setToggleState(true, juce::dontSendNotification); // swaps to the stop square
         recordButton.setTooltip(withShortcut("Stop recording", keys::record));
 
-        // The transport runs free for the length of a take. Looping would wrap
-        // it at the end of what is already arranged, which is precisely where
-        // a recording needs to keep going — you are recording the part that
-        // isn't there yet. The button's own state is left alone and restored
-        // when the take ends, so the user's setting survives.
-        post(Cmd::SetLooping, 0.0);
         post(Cmd::SetPlaying, 1.0);
     }
     else
@@ -6856,8 +6892,9 @@ void MainComponent::finishRecordingIfReady()
     }
 
     // Where the take goes on the timeline: where the transport actually was
-    // when capture began, which is after any count-in. Falls back to the start
-    // only if the engine never reported a position.
+    // when capture began, which is after any count-in. The recorder has already
+    // lined the file up for latency (see engine::RecordingLatency). Falls back
+    // to the start only if the engine never reported a position.
     const double startBeats = startedAt >= 0
                                 ? juce::jmax(0.0, uiTempoMap_.ppqFromSamples(startedAt))
                                 : 0.0;
@@ -7193,6 +7230,8 @@ void MainComponent::savePresetDialog()
                 if (name.isEmpty())
                     return;
 
+                self->capturePluginSettings();
+
                 const auto& song = self->history_.current();
                 if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
                     return;
@@ -7239,6 +7278,7 @@ void MainComponent::applyPreset(int index)
     }
 
     const int trackIndex = selectedTrackIndex_;
+    capturePluginSettings();
     history_.edit("Load preset \"" + preset.name + "\"", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -7704,6 +7744,8 @@ void MainComponent::updateWindowTitle()
     edit made while the file chooser was up still counts as unsaved. */
 bool MainComponent::writeProjectTo(const juce::File& file)
 {
+    capturePluginSettings();
+
     const auto stateWritten = history_.stateId();
     const std::string text  = model::serialize(history_.current());
 
@@ -7768,6 +7810,8 @@ void MainComponent::saveProjectAs(std::function<void(bool)> onDone)
     the destructive action doesn't happen. */
 void MainComponent::confirmDiscardChanges(std::function<void()> onProceed)
 {
+    capturePluginSettings(); // a change there is something to lose too
+
     if (! hasUnsavedChanges())
     {
         if (onProceed)
@@ -7827,18 +7871,199 @@ void MainComponent::chooseProjectToOpen()
             return;
         }
 
-        history_.reset(song);
-        selectedTrackIndex_ = 0;
-
-        tempoSlider.setValue(song.bpm, juce::dontSendNotification);
-        uiTempoMap_.setTempo(song.bpm);
-        post(Cmd::SetTempo, song.bpm);
-        refreshFromModel();
+        showLoadedSong(song);
 
         projectFile_  = file;
         savedStateId_ = history_.stateId(); // what's on screen is what's on disk
         updateWindowTitle();
     });
+}
+
+/** Replaces the document with one read from disk, tempo changes included. */
+void MainComponent::showLoadedSong(const model::Song& song)
+{
+    history_.reset(song);
+    selectedTrackIndex_ = 0;
+
+    tempoSlider.setValue(song.bpm, juce::dontSendNotification);
+    post(Cmd::SetTempo, song.bpm);
+    refreshFromModel();
+    pushTempoMap();
+}
+
+/** Brings the document up to date with changes made in plugins' own windows.
+
+    Called before anything that writes the document out, and before any edit that
+    rebuilds a chain or moves one to another track, since both take plugins'
+    settings from the document. @p onlyIfReported asks only the plugins that have
+    said something changed, which is cheap enough for the timer. */
+void MainComponent::capturePluginSettings(bool onlyIfReported)
+{
+    // The render may be rebuilding chains on its own thread. The plugins keep
+    // their settings, so the next capture finds them.
+    if (offlineRenderInProgress_)
+        return;
+
+    std::vector<CapturedPluginSettings> captured;
+
+    const auto& tracks = history_.current().tracks;
+    for (size_t t = 0; t < tracks.size(); ++t)
+    {
+        const auto& chain = tracks[t].effectChain;
+        for (size_t s = 0; s < chain.size(); ++s)
+        {
+            if (chain[s].kind != model::EffectKind::Plugin)
+                continue;
+
+            auto* node = engine_.trackPluginNode((int) t, (int) s);
+            if (node == nullptr || (onlyIfReported && ! node->settingsMayHaveChanged()))
+                continue;
+
+            auto state = node->captureSettings(chain[s].plugin.state);
+            if (state != chain[s].plugin.state)
+                captured.push_back({ (int) t, (int) s, std::move(state) });
+        }
+    }
+
+    commitPluginSettings(history_, captured);
+}
+
+/** Keeps the recovery snapshot in step with the document. Called every timer
+    tick; RecoverySchedule decides when there is anything to do. */
+void MainComponent::updateRecoverySnapshot()
+{
+    if (recoveryEnded_)
+        return;
+
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    switch (recoverySchedule_.next(history_.stateId(), hasUnsavedChanges(), now))
+    {
+        case RecoveryAction::None:
+            break;
+
+        case RecoveryAction::Write:
+            writeRecoverySnapshot();
+            break;
+
+        case RecoveryAction::Clear:
+            recovery_.clear();
+            recoverySchedule_.cleared();
+            break;
+    }
+}
+
+void MainComponent::writeRecoverySnapshot()
+{
+    recoverySchedule_.writeStarted(history_.stateId(), juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+    recovery_.write({ projectFile_.getFullPathName().toStdString(), model::serialize(history_.current()) },
+                    [self = juce::Component::SafePointer<MainComponent>(this)](bool ok)
+    {
+        if (self == nullptr || ok)
+            return;
+
+        self->recoverySchedule_.writeFailed();
+
+        // Once: it is retried every few seconds, and a full disk would
+        // otherwise put this up for the rest of the session.
+        if (! self->recoveryFailureShown_)
+        {
+            self->recoveryFailureShown_ = true;
+            self->showError("Could not autosave - save your project to keep your changes");
+        }
+    });
+}
+
+void MainComponent::endRecovery()
+{
+    recoveryEnded_ = true;
+    recovery_.clear();
+    recovery_.flush();
+}
+
+/** Asks about the newest of @p orphans, and then the next if that one is
+    deleted. Any not dealt with are offered again at the next launch. */
+void MainComponent::offerRecovery(std::vector<RecoveryStore::Orphan> orphans)
+{
+    if (orphans.empty())
+        return;
+
+    const auto&        newest = orphans.front();
+    const juce::String path   = juce::String::fromUTF8(newest.snapshot.projectPath.c_str());
+    const juce::String name   = path.isEmpty() ? juce::String("an untitled project")
+                                               : "\"" + juce::File(path).getFileNameWithoutExtension() + "\"";
+
+    const auto options = juce::MessageBoxOptions()
+                             .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                             .withTitle("Recover unsaved work?")
+                             .withMessage("Looper-Audio closed unexpectedly with unsaved changes to " + name
+                                          + ".\n\nThey were last autosaved on "
+                                          + newest.taken.toString(true, true, false) + ".")
+                             .withButton("Restore")
+                             .withButton("Delete")
+                             .withButton("Not Now")
+                             .withAssociatedComponent(this);
+
+    juce::AlertWindow::showAsync(options,
+        [self = juce::Component::SafePointer<MainComponent>(this), orphans](int result) mutable
+    {
+        if (self == nullptr)
+            return;
+
+        // JUCE numbers three buttons 1, 2, 0 — the last being Escape too.
+        if (result == 1)
+        {
+            self->confirmDiscardChanges([self, orphan = orphans.front()]
+            {
+                if (self != nullptr)
+                    self->restoreRecovered(orphan);
+            });
+        }
+        else if (result == 2)
+        {
+            orphans.front().file.deleteFile();
+            orphans.erase(orphans.begin());
+            self->offerRecovery(std::move(orphans));
+        }
+    });
+}
+
+void MainComponent::restoreRecovered(const RecoveryStore::Orphan& orphan)
+{
+    model::Song song;
+    std::string error;
+    if (! model::deserialize(orphan.snapshot.document, song, &error))
+    {
+        showError("Could not recover the project: " + juce::String(error));
+        return; // left on disk: a newer version may be able to read it
+    }
+
+    showLoadedSong(song);
+
+    const juce::String path    = juce::String::fromUTF8(orphan.snapshot.projectPath.c_str());
+    const juce::File   project = path.isEmpty() ? juce::File{} : juce::File(path);
+    const bool         keeps   = recoveryKeepsProjectFile(project.existsAsFile(),
+                                                          project.getLastModificationTime().toMilliseconds(),
+                                                          orphan.taken.toMilliseconds());
+
+    projectFile_  = keeps ? project : juce::File{};
+    savedStateId_ = 0; // no state has this id, so it reads as unsaved
+    updateWindowTitle();
+
+    // Into this session's own snapshot before the old one goes, so there is
+    // always a copy on disk.
+    recoverySchedule_.writeStarted(history_.stateId(), juce::Time::getMillisecondCounterHiRes() * 0.001);
+    recovery_.write({ projectFile_.getFullPathName().toStdString(), orphan.snapshot.document },
+                    [self = juce::Component::SafePointer<MainComponent>(this), orphan](bool ok)
+    {
+        if (ok)
+            orphan.file.deleteFile();
+        else if (self != nullptr)
+            self->recoverySchedule_.writeFailed();
+    });
+
+    showStatus(keeps ? "Recovered your unsaved work - save it to keep it"
+                     : "Recovered as a new project, because the original was saved more recently");
 }
 
 /** Asks what kind of file to write, then where to put it, then writes it.
@@ -8060,7 +8285,7 @@ void MainComponent::startExport(const std::vector<ExportTask>& tasks, const juce
         // Device changes were ignored while the render owned the engine, so
         // this catches up on any that happened — headphones plugged in
         // mid-export are still plugged in now.
-        self->followSystemOutputIfEnabled();
+        self->handleAudioDeviceChange();
 
         // Cancelling keeps whatever was already written rather than deleting
         // it: those files are complete, and throwing away finished work
@@ -8374,6 +8599,17 @@ double MainComponent::loopEndBeats() const
 
 void MainComponent::timerCallback()
 {
+    // Before the early return below: these only touch the document and its
+    // snapshot, never the engine, and an export can run for minutes.
+    if (! recoveryOffered_)
+    {
+        // Asked on the first tick rather than in the constructor, so that the
+        // window is on screen behind the question.
+        recoveryOffered_ = true;
+        offerRecovery(recovery_.findOrphans());
+    }
+    updateRecoverySnapshot();
+
     // A background render owns the engine right now. pump() frees the objects
     // the audio thread has handed back, and doing that against a render in
     // flight is a use-after-free — so nothing here touches the engine until it
@@ -8396,6 +8632,15 @@ void MainComponent::timerCallback()
     {
         midiRescanTicks_ = 0;
         engine_.refreshMidiInputs();
+    }
+
+    // Every two seconds, as a plugin's state can be large. Not while the mouse
+    // is down: a knob is still moving, or a drag here is about to commit.
+    if (++pluginCaptureTicks_ >= 60
+        && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+    {
+        pluginCaptureTicks_ = 0;
+        capturePluginSettings(true);
     }
     updateWindowTitle();
     stopAtEndOfArrangement();
@@ -8550,9 +8795,33 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
     if (offlineRenderInProgress_)
         return;
 
-    followSystemOutputIfEnabled();
+    handleAudioDeviceChange();
     logAudioDeviceStatus();
     updateLoopRegion();
+}
+
+void MainComponent::handleAudioDeviceChange()
+{
+    // Recovery first: it goes back to the devices that were in use, where
+    // following the system could only offer the default ones.
+    const auto problem = engine_.recoverAudioDevices();
+    followSystemOutputIfEnabled();
+    saveAudioDevices();
+
+    if (problem.isNotEmpty())
+        showError(problem);
+}
+
+void MainComponent::saveAudioDevices()
+{
+    // Empty means nothing was ever chosen, or that a failed launch fell back
+    // to the defaults: neither is a reason to forget an earlier choice.
+    const auto devices = engine_.savedAudioDevices();
+    if (devices.isEmpty() || devices == settings_.getValue("audioDevices"))
+        return;
+
+    settings_.setValue("audioDevices", devices);
+    settings_.saveIfNeeded();
 }
 
 /** The device manager broadcasts whenever the device list changes, which is
@@ -8570,13 +8839,17 @@ void MainComponent::followSystemOutputIfEnabled()
 
     const auto switchedTo = engine_.followSystemDefaultOutput();
     if (switchedTo.isNotEmpty())
-        showStatus("Output: " + switchedTo);
+        showStatus("Output: " + switchedTo
+                   + (engine_.inputOpenError().isEmpty() ? juce::String {}
+                                                         : juce::String(" - no audio input is open")));
 }
 
 void MainComponent::logAudioDeviceStatus()
 {
     if (auto* device = engine_.deviceManager().getCurrentAudioDevice())
         juce::Logger::writeToLog("Audio device: " + device->getName()
+            + " | in: " + engine_.deviceManager().getAudioDeviceSetup().inputDeviceName
+            + " (" + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + " ch)"
             + " | " + juce::String(device->getCurrentSampleRate(), 0) + " Hz"
             + " | buffer " + juce::String(device->getCurrentBufferSizeSamples()) + " samples");
     else

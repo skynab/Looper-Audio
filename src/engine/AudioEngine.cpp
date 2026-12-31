@@ -13,7 +13,7 @@ namespace
 {
 }
 
-AudioEngine::AudioEngine()
+AudioEngine::AudioEngine(const juce::String& savedDevices)
 {
     formatManager_.registerBasicFormats();
 
@@ -22,31 +22,9 @@ AudioEngine::AudioEngine()
     // hits record is exactly the wrong moment to be doing it.
     recordWriterThread_.startThread(juce::Thread::Priority::normal);
 
-    // Input is asked for, but never at the cost of output.
-    //
-    // This used to be a bare initialiseWithDefaultDevices(2, 2) whose result
-    // was ignored, on the assumption that JUCE would quietly fall back to
-    // however many inputs the device actually had. It does not: if the input
-    // cannot be opened the *whole* call fails and no device opens at all — no
-    // output, so the transport never advances and the app looks like it has
-    // stopped responding to the transport controls entirely.
-    //
-    // That became reachable the moment this app started asking macOS for real
-    // microphone access. Before then the OS handed over silent input without
-    // gating it; now a denied permission is a genuine failure to open the
-    // input, and it must cost recording rather than all audio.
-    inputOpenError_ = deviceManager_.initialiseWithDefaultDevices(2, 2);
-
-    if (inputOpenError_.isNotEmpty())
-    {
-        const auto outputOnlyError = deviceManager_.initialiseWithDefaultDevices(0, 2);
-
-        juce::Logger::writeToLog("Audio input unavailable (" + inputOpenError_
-                                 + ") - opening output only");
-
-        if (outputOnlyError.isNotEmpty())
-            juce::Logger::writeToLog("Audio output also unavailable: " + outputOnlyError);
-    }
+    // Input is asked for, but never at the cost of output: a microphone the OS
+    // refuses must cost recording rather than all audio. See AudioDeviceKeeper.
+    deviceKeeper_.openSaved(savedDevices); // the defaults, if there are none
 
     deviceManager_.addAudioCallback(this);
 
@@ -69,27 +47,6 @@ AudioEngine::~AudioEngine()
 
     deviceManager_.removeAudioCallback(this);
     deviceManager_.closeAudioDevice();
-}
-
-bool AudioEngine::reopenAudioInput()
-{
-    // The same two-step the constructor does, and for the same reason: asking
-    // for input is allowed to fail, but it must never cost the output device.
-    // If this second attempt also fails we are no worse off than before it.
-    inputOpenError_ = deviceManager_.initialiseWithDefaultDevices(2, 2);
-
-    if (inputOpenError_.isNotEmpty())
-    {
-        const auto outputOnlyError = deviceManager_.initialiseWithDefaultDevices(0, 2);
-
-        juce::Logger::writeToLog("Audio input still unavailable (" + inputOpenError_
-                                 + ") - reopening output only");
-
-        if (outputOnlyError.isNotEmpty())
-            juce::Logger::writeToLog("Audio output also unavailable: " + outputOnlyError);
-    }
-
-    return hasAudioInput();
 }
 
 bool AudioEngine::refreshMidiInputs()
@@ -135,12 +92,6 @@ bool AudioEngine::refreshMidiInputs()
 bool AudioEngine::hasMidiInput() const
 {
     return ! registeredMidiInputs_.isEmpty();
-}
-
-bool AudioEngine::hasAudioInput() const
-{
-    auto* device = deviceManager_.getCurrentAudioDevice();
-    return device != nullptr && device->getActiveInputChannels().countNumberOfSetBits() > 0;
 }
 
 void AudioEngine::handleIncomingMidiMessage(juce::MidiInput* /*source*/, const juce::MidiMessage& message)
@@ -484,7 +435,14 @@ bool AudioEngine::beginRecording(const juce::File& destination)
 
     // Opening the file is part of arming: a take that was never going to be
     // written should fail before the user plays it, not after.
-    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples());
+    //
+    // The latency is read now, not when the device opened: it changes with the
+    // buffer size, and some drivers only settle on a figure once running.
+    const auto roundTrip = RecordingLatency::roundTripSamples(device->getInputLatencyInSamples(),
+                                                              device->getOutputLatencyInSamples(),
+                                                              recordingOffsetMs_,
+                                                              device->getCurrentSampleRate());
+    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples(), roundTrip);
 }
 
 void AudioEngine::beginMidiRecording()
@@ -492,6 +450,12 @@ void AudioEngine::beginMidiRecording()
     // Grown on the message thread, before the audio thread can need it: the
     // capture translation in the callback must never allocate.
     midiCaptureScratch_.reserve(kMaxCapturedEventsPerBlock);
+
+    // No latency correction, unlike an audio take, and on purpose. The notes
+    // are heard through this engine, delayed by the same output latency as the
+    // backing, so a player lining the two up by ear has already lined up the
+    // positions captured here. Moving them would play back a different
+    // performance from the one that was heard.
     midiRecorder_.arm(countInLeadInSamples());
 }
 
@@ -734,7 +698,7 @@ void AudioEngine::setTrackSynthCharacter(int index, float unisonWidth, float ana
         tracks_[(size_t) index].synth.setCharacter(unisonWidth, analog, filterKeyTrack, filterSteep);
 }
 
-void AudioEngine::rebuildTrackEffectChain(int index)
+void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
 {
     if (index < 0 || index >= kMaxTracks)
         return;
@@ -762,8 +726,9 @@ void AudioEngine::rebuildTrackEffectChain(int index)
                 // Instantiated here, on the message thread: loading a binary
                 // and running third-party initialisation must never happen
                 // under the audio thread. A plugin this machine doesn't have
-                // simply leaves a gap in the chain rather than failing the
-                // load — the document still remembers which one it wanted.
+                // gets an empty node rather than failing the load — the
+                // document still remembers which one it wanted, and slots after
+                // it keep their positions.
                 std::string error;
                 auto instance = pluginHost_.createInstance(spec.pluginFormat, spec.pluginIdentifier,
                                                            rateForPlugins > 0.0 ? rateForPlugins : 48000.0,
@@ -771,11 +736,16 @@ void AudioEngine::rebuildTrackEffectChain(int index)
                 if (instance == nullptr)
                 {
                     DBG("plugin unavailable: " << spec.pluginIdentifier.c_str() << " (" << error.c_str() << ")");
-                    break;
                 }
 
                 auto node = std::make_unique<PluginNode>(std::move(instance));
-                node->restoreState(spec.pluginState);
+
+                auto* previous = keepPluginSettings ? trackPluginNode(index, (int) chain->size()) : nullptr;
+                if (previous != nullptr && previous->instance() != nullptr)
+                    node->takeOverFrom(*previous);
+                else
+                    node->loadSettings(spec.pluginState);
+
                 chain->add(std::move(node));
                 break;
             }
@@ -810,10 +780,19 @@ bool AudioEngine::setTrackEffectChain(int index, const std::vector<EffectSlotSpe
         sameShape = existing[i].sameShapeAs(slots[i]);
 
     if (sameShape)
+    {
+        // The same plugins needn't mean the same settings: this may be another
+        // project, an undo, or a neighbouring track moved up after a delete.
+        for (size_t i = 0; i < slots.size(); ++i)
+            if (auto* node = trackPluginNode(index, (int) i))
+                node->loadSettings(slots[i].pluginState);
+
+        chainStructure_[(size_t) index] = slots;
         return false;
+    }
 
     chainStructure_[(size_t) index] = slots;
-    rebuildTrackEffectChain(index);
+    rebuildTrackEffectChain(index, false);
     return true;
 }
 
@@ -1438,8 +1417,10 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
     // submitted before the device started (or before a rate change) was
     // prepared for the wrong rate, or not at all. Rebuilding here guarantees
     // it; device starts are rare enough that the cost doesn't matter.
+    // Plugins carry over what they are set to now, which the document may not
+    // have caught up with.
     for (int i = 0; i < kMaxTracks; ++i)
-        rebuildTrackEffectChain(i);
+        rebuildTrackEffectChain(i, true);
 
     filePlayer_.prepare(sampleRate, blockSize);
     masterFilter_.prepare(sampleRate, blockSize);
@@ -1467,47 +1448,6 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
 
     recorder_.prepare(sampleRate, 2);
     metronome_.prepare(sampleRate);
-}
-
-juce::String AudioEngine::systemDefaultOutputName()
-{
-    auto* type = deviceManager_.getCurrentDeviceTypeObject();
-    if (type == nullptr)
-        return {};
-
-    // Without a rescan the list is whatever it was when the type was created,
-    // so a device that has just been plugged in isn't in it yet — which is
-    // precisely the moment this gets asked.
-    type->scanForDevices();
-
-    const auto names = type->getDeviceNames(false); // false = outputs
-    const int  index = type->getDefaultDeviceIndex(false);
-
-    return juce::isPositiveAndBelow(index, names.size()) ? names[index] : juce::String {};
-}
-
-juce::String AudioEngine::followSystemDefaultOutput()
-{
-    const auto defaultName = systemDefaultOutputName();
-    if (defaultName.isEmpty())
-        return {};
-
-    if (auto* current = deviceManager_.getCurrentAudioDevice())
-        if (current->getName() == defaultName)
-            return {}; // already on it
-
-    auto setup = deviceManager_.getAudioDeviceSetup();
-    setup.outputDeviceName         = defaultName;
-    setup.useDefaultOutputChannels = true;
-
-    // treatAsChosenDevice = false: this is the app following the system, not
-    // the user picking something, so it shouldn't be written back as a
-    // remembered preference.
-    const auto error = deviceManager_.setAudioDeviceSetup(setup, false);
-    if (error.isNotEmpty())
-        return {};
-
-    return defaultName;
 }
 
 void AudioEngine::audioDeviceStopped()

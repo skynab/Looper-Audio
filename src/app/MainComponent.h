@@ -39,6 +39,7 @@
 #include "ApplyEffectsDialog.h"
 #include "AudioEditorPane.h"
 #include "MasteringPane.h"
+#include "RecoveryStore.h"
 #include "WorkspaceLayouts.h"
 #include "FretboardPane.h"
 #include "FileBrowserPanel.h"
@@ -47,6 +48,7 @@
 #include "PianoPane.h"
 #include "PianoRoll.h"
 #include "PluginEditorWindow.h"
+#include "PluginSettingsCapture.h"
 #include "ChordStamp.h"
 #include "ClipLengthRepair.h"
 #include "DragCommit.h"
@@ -102,6 +104,11 @@ public:
         — and every destructive path must ask the same question the same way. */
     void confirmDiscardChanges(std::function<void()> onProceed);
 
+    /** Call once the user has agreed to quit: whatever is still unsaved was
+        discarded on purpose, so nothing is left to recover. Ending any other
+        way keeps the snapshot. */
+    void endRecovery();
+
     // juce::MenuBarModel
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu   getMenuForIndex(int topLevelMenuIndex, const juce::String& menuName) override;
@@ -110,6 +117,8 @@ public:
 private:
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void handleAudioDeviceChange();
+    void saveAudioDevices();
     void logAudioDeviceStatus();
     /** Switches to the system's default output when it changes — see
         AudioEngine::followSystemDefaultOutput. Guarded against re-entry
@@ -156,6 +165,7 @@ private:
     bool                   writeProjectTo(const juce::File& file);
     void                   openProject();
     void                   chooseProjectToOpen();
+    void                   showLoadedSong(const model::Song& song);
     void                   updateWindowTitle();
     static bool            isSilentAudioFile(const juce::File& file);
     void                   exportAudioDialog();
@@ -466,6 +476,11 @@ private:
     void                   layoutEditTab();
     int                    trackCount() const;
 
+    // App-level preferences (not project data): which panel lives in which
+    // dock region, and the file browser's user bookmarks. Saved on the
+    // panel-move/bookmark-change that produces them, not the project.
+    // Declared before the engine, which opens the audio devices saved in it.
+    juce::PropertiesFile        settings_;
     engine::AudioEngine         engine_;
     model::History<model::Song> history_;
     int                         selectedTrackIndex_ = 0;
@@ -504,11 +519,6 @@ private:
     // (see engine::MidiRecorder).
     std::vector<engine::RecordedMidiEvent> midiTakeEvents_;
 
-    // App-level preferences (not project data): which panel lives in which
-    // dock region, and the file browser's user bookmarks. Saved on the
-    // panel-move/bookmark-change that produces them, not the project.
-    juce::PropertiesFile settings_;
-
     // The file this document came from and will Save over — empty until it has
     // been saved once — plus the state id that was last written, which is what
     // hasUnsavedChanges() compares against. windowTitle_ caches what the title
@@ -516,6 +526,22 @@ private:
     juce::File         projectFile_;
     unsigned long long savedStateId_ = 0;
     juce::String       windowTitle_;
+
+    // Autosave: a copy of unsaved work for the next launch to offer if this
+    // one never ends properly — see RecoverySnapshot.h.
+    void capturePluginSettings(bool onlyIfReported = false);
+    int  pluginCaptureTicks_ = 0;
+
+    void updateRecoverySnapshot();
+    void writeRecoverySnapshot();
+    void offerRecovery(std::vector<RecoveryStore::Orphan> orphans);
+    void restoreRecovered(const RecoveryStore::Orphan& orphan);
+
+    RecoveryStore    recovery_ { settings_.getFile().getSiblingFile("Recovery") };
+    RecoverySchedule recoverySchedule_;
+    bool             recoveryOffered_       = false;
+    bool             recoveryEnded_         = false;
+    bool             recoveryFailureShown_  = false;
 
     // Where a fader was grabbed, so the whole drag can be committed as one
     // undo step when it is released rather than one step per pixel.

@@ -5,6 +5,8 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "engine/RecordingLatency.h"
+
 namespace looper::engine
 {
 /**
@@ -53,12 +55,15 @@ public:
         still starts at the first sample you actually played; only the wait is
         counted.
 
+        @p roundTripSamples is how late input arrives against what the player
+        was hearing; the take is lined up by that much. See RecordingLatency.
+
         Returns false if the file could not be opened, in which case nothing is
         armed - better to say so now than to let someone play a take into a
         writer that was never going to exist.
     */
     bool arm(const juce::File& destination, juce::TimeSliceThread& writerThread,
-             int64_t leadInSamples = 0)
+             int64_t leadInSamples = 0, int64_t roundTripSamples = 0)
     {
         discardWriter(); // a previous take's writer, if it was never collected
 
@@ -92,6 +97,7 @@ public:
         droppedSamples_.store(0, std::memory_order_relaxed);
         startPlayhead_.store(-1, std::memory_order_relaxed);
         leadInRemaining_.store(juce::jmax((int64_t) 0, leadInSamples), std::memory_order_relaxed);
+        roundTrip_ = roundTripSamples;
         finished_.store(false, std::memory_order_relaxed);
 
         // Released last: it is what makes the writer visible to the audio
@@ -131,10 +137,11 @@ public:
     int64_t droppedSampleCount() const noexcept { return droppedSamples_.load(std::memory_order_relaxed); }
 
     /**
-        Where the transport was when capture actually began, in samples, or -1
-        if nothing was captured.
+        Where the take belongs on the timeline: the position of the file's first
+        sample, or -1 if capture never began. Already lined up with what the
+        player heard, so it must not be corrected for latency again.
 
-        Latched on the audio thread on the first captured block rather than
+        Latched on the audio thread as capture begins rather than
         computed on the message thread, because the count-in means capture
         starts later than arming - and re-deriving that offset from bars and
         tempo is arithmetic that can disagree with what really happened.
@@ -174,12 +181,18 @@ public:
         // hasn't started yet. Deliberately not treated as "recording", so a
         // take that is stopped during its own count-in finishes empty rather
         // than being reported as a zero-length recording that already began.
+        //
+        // It almost never ends on a block boundary, and the rest of the block
+        // it ends inside is part of the take: it starts with the downbeat.
+        int     offset = 0; // the first sample of this block still wanted
         int64_t leadIn = leadInRemaining_.load(std::memory_order_relaxed);
         if (armedNow && transportPlaying && leadIn > 0)
         {
-            leadIn = juce::jmax((int64_t) 0, leadIn - (int64_t) numSamples);
+            offset = RecordingLatency::consume(leadIn, numSamples);
             leadInRemaining_.store(leadIn, std::memory_order_relaxed);
-            return;
+
+            if (offset >= numSamples)
+                return; // the whole block was count-in
         }
 
         const bool recordingNow = armedNow && transportPlaying;
@@ -207,7 +220,16 @@ public:
             return;
 
         if (startPlayhead_.load(std::memory_order_relaxed) < 0)
-            startPlayhead_.store(playheadSamples, std::memory_order_relaxed);
+        {
+            const auto placement = RecordingLatency::place(playheadSamples + offset, roundTrip_);
+            startPlayhead_.store(placement.startSample, std::memory_order_relaxed);
+            skipRemaining_ = placement.samplesToSkip;
+        }
+
+        // Input that was played to something before the take's start.
+        offset += RecordingLatency::consume(skipRemaining_, numSamples - offset);
+        if (offset >= numSamples)
+            return;
 
         // The writer wants exactly the channel count it was created with. A
         // device offering fewer means duplicating what there is rather than
@@ -218,16 +240,18 @@ public:
         for (int ch = 0; ch < numChannels_ && ch < kMaxChannels; ++ch)
         {
             const int source = juce::jmin(ch, numInputChannels - 1);
-            channels[ch] = source >= 0 ? inputChannelData[source] : nullptr;
+            channels[ch] = source >= 0 && inputChannelData[source] != nullptr
+                             ? inputChannelData[source] + offset : nullptr;
         }
 
         if (channels[0] == nullptr)
             return;
 
-        if (writer->write(channels, numSamples))
-            writePosition_.fetch_add(numSamples, std::memory_order_relaxed);
+        const int wanted = numSamples - offset;
+        if (writer->write(channels, wanted))
+            writePosition_.fetch_add(wanted, std::memory_order_relaxed);
         else
-            droppedSamples_.fetch_add(numSamples, std::memory_order_relaxed);
+            droppedSamples_.fetch_add(wanted, std::memory_order_relaxed);
     }
 
 private:
@@ -254,6 +278,9 @@ private:
     std::atomic<int64_t> leadInRemaining_ { 0 }; // count-in still to elapse
     std::atomic<bool>    armed_    { false };
     std::atomic<bool>    finished_ { true };     // true initially: no take pending
+
+    int64_t roundTrip_     = 0;                  // set by arm(), before armed_ is released
+    int64_t skipRemaining_ = 0;                  // audio-thread only
 
     bool   wasRecording_ = false;                // audio-thread only
     double sampleRate_   = 48000.0;
