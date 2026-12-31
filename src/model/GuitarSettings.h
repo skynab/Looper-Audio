@@ -73,6 +73,11 @@ struct GuitarSettings
         burst, because the two differ in character. */
     bool naturalPick = true;
 
+    /** How much each string swings across the body as well as towards it, 0..1:
+        a note settles fast, then hangs on and drifts - see
+        engine::TwoPlaneString. Projects older than v52 have none. */
+    float bloom = 0.6f;
+
     float palmMuteDecaySeconds = 0.18f;
     float palmMuteBrightness   = 0.25f;
 

@@ -622,6 +622,7 @@ TEST_CASE("A v29 guitar track opens with a real pickup, not a 0Hz one", "[model]
     REQUIRE(guitar.pickupResonanceHz == GuitarSettings {}.pickupResonanceHz);
     REQUIRE(guitar.pickupQ == GuitarSettings {}.pickupQ);
     REQUIRE_FALSE(guitar.naturalPick); // it was made with the noise burst
+    REQUIRE(guitar.bloom == 0.0f);
 }
 
 TEST_CASE("Note articulation round-trips", "[model][io]")
@@ -1509,8 +1510,16 @@ TEST_CASE("How a guitar's notes start round-trips, and older songs keep the burs
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE(findTrack(restored, trackId)->guitarSettings == findTrack(song, trackId)->guitarSettings);
 
-    const auto end = text.find('\n', text.find("\nGUITAR ") + 1), space = text.rfind(' ', end);
-    text.erase(space, end - space);
+    const auto cutLast = [&text]
+    {
+        const auto end = text.find('\n', text.find("\nGUITAR ") + 1), space = text.rfind(' ', end);
+        text.erase(space, end - space);
+    };
+    cutLast(); // v51 knew the pick but not the bloom
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->guitarSettings.naturalPick);
+    REQUIRE(findTrack(restored, trackId)->guitarSettings.bloom == 0.0f);
+    cutLast();
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE_FALSE(findTrack(restored, trackId)->guitarSettings.naturalPick);
     REQUIRE(findTrack(restored, trackId)->guitarSettings.stiffness

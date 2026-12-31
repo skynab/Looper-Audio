@@ -140,6 +140,10 @@ public:
         setupSlider(palmBright_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
         palmBright_.setTooltip("How dark a palm-muted note is - the picking hand rolls off the top");
 
+        setupSlider(bloom_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
+        bloom_.setTooltip("Notes settle quickly, then hang on and drift, as a string does when it swings both ways");
+        setupLabel(bloomLabel_, "Bloom");
+
         naturalPick_.setButtonText("Natural pick");
         naturalPick_.setTooltip("Every note starts like a real pick stroke. Off is the original sound, where each note's tone is random");
         naturalPick_.onClick = [this] { reportInstantEdit(); };
@@ -194,6 +198,7 @@ public:
         brightness_.setValue(settings.brightness * 100.0, juce::dontSendNotification);
         pickPosition_.setValue(settings.pickPosition * 100.0, juce::dontSendNotification);
         pickHardness_.setValue(settings.pickHardness * 100.0, juce::dontSendNotification);
+        bloom_.setValue(settings.bloom * 100.0, juce::dontSendNotification);
         naturalPick_.setToggleState(settings.naturalPick, juce::dontSendNotification);
         velocitySense_.setValue(settings.velocitySensitivity * 100.0, juce::dontSendNotification);
         coupling_.setValue(settings.stringCoupling * 100.0, juce::dontSendNotification);
@@ -432,6 +437,7 @@ public:
             slider.setBounds(r.reduced(2, 1));
         };
         row(decayLabel_, decay_);
+        row(bloomLabel_, bloom_);
         row(brightnessLabel_, brightness_);
         row(pickPositionLabel_, pickPosition_);
         row(pickHardnessLabel_, pickHardness_);
@@ -451,7 +457,7 @@ public:
 private:
     static constexpr int kNumFrets      = 22; // 0 (open) through 22
     static constexpr int kTuningHeight  = 26;
-    static constexpr int kToneHeight    = 8 * 22; // the tone-template button row + 7 rows of settings, in two columns
+    static constexpr int kToneHeight    = 9 * 22; // the tone-template button row + 8 rows of settings, in two columns
     // A row of open-shape buttons, the strum controls, and the chord-mode row.
     static constexpr int kChordHeight   = 26 + 22 + 22;
     static constexpr int kLowestTuning  = 28; // E1, low enough for any drop tuning
@@ -554,6 +560,7 @@ private:
         settings_.brightness    = (float) (brightness_.getValue() / 100.0);
         settings_.pickPosition  = (float) (pickPosition_.getValue() / 100.0);
         settings_.pickHardness  = (float) (pickHardness_.getValue() / 100.0);
+        settings_.bloom               = (float) (bloom_.getValue() / 100.0);
         settings_.naturalPick         = naturalPick_.getToggleState();
         settings_.velocitySensitivity = (float) (velocitySense_.getValue() / 100.0);
         settings_.stringCoupling      = (float) (coupling_.getValue() / 100.0);
@@ -576,7 +583,7 @@ private:
         std::vector<juce::Component*> controls {
             &decayLabel_, &decay_, &brightnessLabel_, &brightness_,
             &pickPositionLabel_, &pickPosition_, &pickHardnessLabel_,
-            &pickHardness_, &naturalPick_, &velocitySenseLabel_, &velocitySense_,
+            &pickHardness_, &naturalPick_, &bloomLabel_, &bloom_, &velocitySenseLabel_, &velocitySense_,
             &couplingLabel_, &coupling_, &stiffnessLabel_, &stiffness_,
             &widthLabel_, &width_,
             &muteOnReleaseLabel_, &muteOnRelease_,
@@ -626,8 +633,8 @@ private:
     // Phase 1 of the guitar work (docs/PLAN.md §33): how much velocity
     // brightens a note, how much energy crosses at the bridge, and how far the
     // strings are spread.
-    juce::Label     velocitySenseLabel_, couplingLabel_, widthLabel_, stiffnessLabel_;
-    juce::Slider    velocitySense_, coupling_, width_, stiffness_;
+    juce::Label     velocitySenseLabel_, couplingLabel_, widthLabel_, stiffnessLabel_, bloomLabel_;
+    juce::Slider    velocitySense_, coupling_, width_, stiffness_, bloom_;
     juce::Label     pickupHzLabel_, pickupQLabel_, palmDecayLabel_, palmBrightLabel_;
     juce::Slider    pickupHz_, pickupQ_, palmDecay_, palmBright_;
     juce::OwnedArray<juce::TextButton> toneButtons_;

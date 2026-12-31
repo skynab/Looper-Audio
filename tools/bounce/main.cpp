@@ -1353,6 +1353,7 @@ int main(int argc, char** argv)
             guitar.prepare(sampleRate, 512);
             guitar.setDecaySeconds(4.0f);
             guitar.setNaturalPick(settings == nullptr || settings->naturalPick); // what a new track has
+            guitar.setBloom(settings == nullptr ? looper::model::GuitarSettings {}.bloom : settings->bloom);
 
             if (settings != nullptr)
             {

@@ -381,6 +381,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Guitar notes bloom — [§45](docs/PLAN.md).** They settle quickly and then hang on with a slow drift, as
+> real strings do, instead of fading in a straight line. Existing projects are unchanged until you turn up
+> **Bloom**.
+>
 > **Real amp options on every drive — [§44](docs/PLAN.md).** Choose a pedal, an amp or a high-gain amp, and
 > a speaker with or without a mic. Only the Modern Metal tone could use these before.
 >

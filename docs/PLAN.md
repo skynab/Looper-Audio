@@ -58,6 +58,7 @@ This is a living document. As sections mature they should graduate into their ow
 42. [The new delay and reverbs, on the master too](#42-the-new-delay-and-reverbs-on-the-master-too-implemented)
 43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
 44. [The amp, in reach](#44-the-amp-in-reach-implemented)
+45. [Strings that bloom](#45-strings-that-bloom-implemented)
 
 ---
 
@@ -3629,7 +3630,7 @@ the burst until it is switched on (format v51).
 ### Still open
 
 - **Nothing here says it sounds good**: this was measured, not heard.
-- **A string moves in one plane.** A real one moves in two, which die away at different rates and beat.
+- ~~A string moves in one plane.~~ Two now, §45.
 
 ## 44. The amp, in reach (implemented)
 
@@ -3645,3 +3646,15 @@ button used them: the panel had no control for either, so no other sound could.
 
 **Aliasing was measured and left alone.** With one stage it is already 68dB or more below the sound at every
 pitch tried, so oversampling stays off unless asked for. It is for the high-gain amps.
+
+## 45. Strings that bloom (implemented)
+
+A guitar note faded in a dead straight line, about 5dB every quarter of a second from first to last. A real
+string is picked at an angle and swings two ways at once. Towards the body it drives the bridge, so that half
+is loud and soon spent; across it, it hardly moves the bridge, so that half is quieter and lasts.
+
+- **`TwoPlaneString`** runs both. The note settles quickly, then hangs on, and the two, a hair out of tune
+  with each other, drift slowly as they beat. The attack is as loud as before.
+- **Bloom** on the fretboard is how much of the second there is: 60% on new tracks and the tone buttons, none
+  in existing projects (format v52), where nothing extra is run and the sound is exactly what it was.
+- **A palm mute stops both alike**, so chugs stay tight.

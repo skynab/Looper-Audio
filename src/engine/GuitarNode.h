@@ -5,7 +5,7 @@
 #include <atomic>
 #include <cmath>
 
-#include "engine/GuitarString.h"
+#include "engine/TwoPlaneString.h"
 #include "engine/Pickup.h"
 #include "engine/MidiNote.h"
 #include "engine/Node.h"
@@ -111,6 +111,9 @@ public:
         0, and mono-compatible at any setting: the strings are distinct
         signals, not delayed copies, so folding down cannot comb-filter. */
     void setWidth(float value) { widthAmount_.store(value, std::memory_order_relaxed); }
+
+    /** How much each string also swings sideways - see engine::TwoPlaneString. */
+    void setBloom(float value) { bloom_.store(value, std::memory_order_relaxed); }
 
     /** A pick's release rather than a noise burst - see GuitarString::setNaturalPick. */
     void setNaturalPick(bool natural) { naturalPick_.store(natural, std::memory_order_relaxed); }
@@ -478,12 +481,14 @@ private:
 
         const float velocitySensitivity = velocitySensitivity_.load(std::memory_order_relaxed);
         const float stiffness           = stiffness_.load(std::memory_order_relaxed);
+        const float bloom               = bloom_.load(std::memory_order_relaxed);
         const bool  naturalPick         = naturalPick_.load(std::memory_order_relaxed);
 
         for (int i = 0; i < kNumGuitarStrings; ++i)
         {
             strings_[(size_t) i].setVelocitySensitivity(velocitySensitivity);
             strings_[(size_t) i].setNaturalPick(naturalPick);
+            strings_[(size_t) i].setBloom(bloom);
 
             // Thickest string gets the full amount, thinnest a third of it.
             const float thickness = 1.0f - 0.67f * (float) i / (float) (kNumGuitarStrings - 1);
@@ -538,13 +543,13 @@ private:
         const float hardness = pickHardness_.load(std::memory_order_relaxed);
 
         auto& string = strings_[(size_t) stringIndex];
-        string.setDecaySeconds(decay);
+        string.setDecaySeconds(decay, muted);
         string.setBrightness(bright);
         string.setPickPosition(pickPosition_.load(std::memory_order_relaxed));
         string.setPickHardness(muted ? hardness * palmBright : hardness);
     }
 
-    std::array<GuitarString, kNumGuitarStrings> strings_;
+    std::array<TwoPlaneString, kNumGuitarStrings> strings_;
     Pickup                                     pickup_;
 
     /** The right channel's pickup. Identical settings to pickup_ — see the
@@ -625,6 +630,7 @@ private:
     std::atomic<float> stiffness_            { 0.0f };
     std::atomic<float> widthAmount_          { 0.0f };
     std::atomic<bool>  naturalPick_          { false };
+    std::atomic<float> bloom_                { 0.0f };
 
     // Resolved from the atomics above once per block; audio thread only.
     float coupling_ = 0.0f;

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <engine/GuitarString.h>
+#include <engine/TwoPlaneString.h>
 
 #include <algorithm>
 #include <cmath>
@@ -973,4 +974,97 @@ TEST_CASE("Hammering on for ever never adds up", "[engine][guitar]")
             peak = std::max(peak, std::abs(sample));
     }
     CHECK(peak < 4.0f);
+}
+
+namespace
+{
+    TwoPlaneString bloomingString(double hz, float bloom)
+    {
+        TwoPlaneString string;
+        string.setBloom(bloom);
+        string.prepare(kSampleRate);
+        string.setNaturalPick(true);
+        string.setDecaySeconds(3.0, false);
+        string.setBrightness(0.7f);
+        string.setPickHardness(0.6f);
+        string.setPickPosition(0.22f);
+        string.setFrequency(hz);
+        return string;
+    }
+
+    std::vector<float> renderBoth(TwoPlaneString& string, double seconds)
+    {
+        std::vector<float> out((size_t) (seconds * kSampleRate));
+        for (auto& sample : out)
+            sample = string.process();
+        return out;
+    }
+
+    double fallDb(const std::vector<float>& note, double from, double to)
+    {
+        const auto level = [&note](double at) { return rmsOf(note, (size_t) (at * kSampleRate), 9600); };
+        return 20.0 * std::log10(level(from) / level(to));
+    }
+}
+
+TEST_CASE("Without bloom a two-way string is exactly a string", "[engine][guitar]")
+{
+    auto one = pickedString(146.83, true);
+    auto two = bloomingString(146.83, 0.0f);
+    one.pluck(0.7f);
+    two.pluck(0.7f);
+    REQUIRE(render(one, 0.5) == renderBoth(two, 0.5));
+}
+
+TEST_CASE("Bloom makes a note settle fast and then hang on", "[engine][guitar]")
+{
+    for (const double hz : { 82.41, 196.0, 329.63 })
+    {
+        auto plain = bloomingString(hz, 0.0f), blooming = bloomingString(hz, 0.6f);
+        plain.pluck(0.8f);
+        blooming.pluck(0.8f);
+        const auto a = renderBoth(plain, 3.0), b = renderBoth(blooming, 3.0);
+
+        INFO(hz << "Hz");
+        CHECK(std::abs(20.0 * std::log10(rmsOf(b, 0, 1200) / rmsOf(a, 0, 1200))) < 0.5); // the attack is as loud
+        CHECK(fallDb(b, 0.0, 0.5) > fallDb(a, 0.0, 0.5) + 1.0);                          // settles faster
+        CHECK(fallDb(b, 1.5, 2.5) < 0.8 * fallDb(a, 1.5, 2.5));                          // then lasts
+        CHECK(std::abs(centsBetween(measurePitch(b, hz), hz)) < 3.0);
+    }
+}
+
+TEST_CASE("A palm-muted or damped note does not bloom", "[engine][guitar]")
+{
+    auto open = bloomingString(82.41, 0.6f), muted = bloomingString(82.41, 0.6f), plain = bloomingString(82.41, 0.0f);
+    for (auto* string : { &open, &muted, &plain })
+        string->setDecaySeconds(0.18, string != &open);
+    for (auto* string : { &open, &muted, &plain })
+        string->pluck(0.8f);
+    const auto a = renderBoth(open, 0.4), b = renderBoth(muted, 0.4), c = renderBoth(plain, 0.4);
+    CHECK(rmsOf(a, 9600, 4800) > 2.0 * rmsOf(b, 9600, 4800));
+    CHECK(rmsOf(b, 9600, 4800) < 1.3 * rmsOf(c, 9600, 4800));
+}
+
+TEST_CASE("Bringing in bloom under a ringing note does not click or let out an old one", "[engine][guitar]")
+{
+    auto string = bloomingString(110.0, 0.0f);
+    string.pluck(1.0f);
+    auto       note = renderBoth(string, 1.0);
+    const auto from = note.size();
+    string.setBloom(1.0f);
+    const auto rest = renderBoth(string, 0.5);
+    note.insert(note.end(), rest.begin(), rest.end());
+    CHECK(sharpestCorner(note, from - 2, note.size()) < 1.5 * sharpestCorner(note, from - 4800, from - 2));
+    CHECK(rmsOf(rest, 0, 4800) < 1.05 * rmsOf(note, from - 4800, 4800));
+}
+
+TEST_CASE("The first note after bloom is turned on already blooms", "[engine][guitar]")
+{
+    auto late = bloomingString(196.0, 0.0f), always = bloomingString(196.0, 0.6f);
+    late.setBloom(0.6f);
+    late.setDecaySeconds(3.0, false);
+    late.pluck(0.8f);
+    always.pluck(0.8f);
+    const auto a = renderBoth(late, 2.0), b = renderBoth(always, 2.0);
+    CHECK(std::abs(20.0 * std::log10(rmsOf(a, 72000, 9600) / rmsOf(b, 72000, 9600))) < 0.1);
 }

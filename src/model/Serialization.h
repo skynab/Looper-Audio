@@ -120,8 +120,9 @@ namespace looper::model
       50  + the same three at the end of DELAY and SENDBUS, and which reverb at
           the end of MASTERING. Older files keep plain repeats and Classic.
       51  + how a guitar's notes start, at the end of GUITAR. Older files keep
-          the noise burst they were made with. */
-inline constexpr int kFormatVersion = 51;
+          the noise burst they were made with.
+      52  + a guitar's bloom, after that. Older files have none. */
+inline constexpr int kFormatVersion = 52;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -355,7 +356,8 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) guitar.stringCoupling)
             << " " << detail::num((double) guitar.stereoWidth)
             << " " << detail::num((double) guitar.stiffness)
-            << " " << (guitar.naturalPick ? 1 : 0) << "\n";
+            << " " << (guitar.naturalPick ? 1 : 0)
+            << " " << detail::num((double) guitar.bloom) << "\n";
 
         const auto& piano = track.pianoSettings;
         out << "PIANO " << detail::num((double) piano.decaySeconds)
@@ -1039,11 +1041,13 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double width         = (double) fallback.stereoWidth;
             double stiffness     = (double) fallback.stiffness;
             int    naturalPick   = 0; // not the default: absent before v51, which had only the burst
+            double bloom         = 0.0; // likewise, before v52
 
             gs >> decay >> brightness >> position >> hardness >> mute
                >> resonanceHz >> pickupQ >> palmDecay >> palmBright
-               >> velocitySense >> coupling >> width >> stiffness >> naturalPick;
+               >> velocitySense >> coupling >> width >> stiffness >> naturalPick >> bloom;
 
+            track.guitarSettings.bloom       = (float) bloom;
             track.guitarSettings.naturalPick = naturalPick != 0;
 
             track.guitarSettings.stiffness = (float) stiffness;
