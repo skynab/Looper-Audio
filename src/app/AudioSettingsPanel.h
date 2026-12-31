@@ -5,6 +5,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "engine/AudioDeviceKeeper.h"
 #include "engine/RecordingLatency.h"
 
 namespace looper
@@ -76,7 +77,8 @@ class AudioSettingsPanel final : public juce::Component,
 public:
     AudioSettingsPanel(juce::AudioDeviceManager& devices, double offsetMs,
                        std::function<void(double)> onOffsetChanged)
-        : devices_(devices), selector_(devices, 0, 0, 0, 2, false, false, false, false)
+        : devices_(devices), selector_(devices, 0, engine::AudioDeviceKeeper::kMaxInputs,
+                                       0, engine::AudioDeviceKeeper::kMaxOutputs, false, false, false, false)
     {
         addAndMakeVisible(selector_);
 
@@ -89,7 +91,7 @@ public:
 
         devices_.addChangeListener(this);
         showLatency();
-        setSize(500, 480);
+        setSize(500, 540);
     }
 
     ~AudioSettingsPanel() override { devices_.removeChangeListener(this); }

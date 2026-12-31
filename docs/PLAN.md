@@ -3702,3 +3702,51 @@ so that a real take lines up without the offset, is untested.
   transport stops.
 - **A MIDI instrument heard directly**, not through the app, would need the output latency taken off.
 - **Plugin delay compensation** is a separate job.
+
+## 47. Choosing what you record from (implemented)
+
+Audio Settings told JUCE the app wanted no inputs, so JUCE hid the input controls and the only input was
+whatever the system called its default. It now offers an input device and up to two channels, the same
+number the engine opens at launch.
+
+Offering the choice makes a failed input much easier to reach, and JUCE opens input and output as a pair: if
+either fails it closes both. With no output the transport does not move, so a bad microphone looks like a
+dead app. Only launch and the microphone-permission path allowed for that.
+
+- **`AudioDeviceKeeper`** remembers the last devices that worked. When a choice fails it goes back to them, or
+  to the output alone if the old input has gone too. It tries once, so a machine where nothing opens is not
+  retried for ever.
+- **Unplugging the input** leaves the output playing, and a message says what went.
+- **Changing the kind of device** (Windows Audio to Exclusive Mode, say) uses the new kind for output only if
+  its input won't open, and goes back to the old kind if its output won't either.
+- **`reopenAudioInput`** used to go back to the default devices, which would have thrown away the choice just
+  made. It now asks for the chosen ones again, and closes them first, because JUCE ignores a request for what
+  is already open. An input set to "none" on purpose stays off.
+- **`followSystemDefaultOutput`** keeps the chosen input, and drops it only if it won't open with the new
+  output. If the new output won't open, it stays on the old one; it used to end up with nothing.
+- **JUCE forgets how many channels to open** after a spell with no input, and opens the next one chosen with
+  none: it looks selected and records nothing. The keeper asks again for two.
+- **Microphone permission** (macOS) is unchanged: asked for at launch and by Record, not by the dialog. If it
+  is refused, an input can still be picked but stays silent, and Record explains why.
+
+### Verification
+
+`tests/gui/AudioDeviceKeeperTests.cpp` runs the real `juce::AudioDeviceManager` and the real dialog panel
+against pretend devices that can be broken, unplugged or refused as a pair.
+
+**Checked on real hardware, on one Windows machine** (Realtek output, Logitech BRIO microphone, shared mode),
+with a throwaway program driving the keeper and the dialog's panel, not by clicking through the app. The
+microphone could be switched off, chosen again and re-asked for, with sound arriving on two channels each time.
+With another program holding the microphone exclusively, JUCE closed everything and the output came back.
+
+**Not checked on real hardware:** a take recorded from a chosen input, a second input device or an audio
+interface with more than two channels, unplugging an input, Exclusive Mode in the app itself, following a new
+system output, and anything on macOS (including the permission prompt) or Linux.
+
+### Still open
+
+- **Chosen devices are not remembered between launches.** Every launch opens the system defaults: nothing
+  saves the device manager's state (`createStateXml`). This was already so for the output.
+- **With Follow System Output Device on, which is the default, an output chosen in the dialog is changed back
+  at once** if it is not the system's own. Also there before. The input is not affected.
+- **An input that is unplugged and plugged back in** has to be chosen again.

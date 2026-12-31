@@ -381,6 +381,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Choose what you record from — [§47](docs/PLAN.md).** **File > Audio Settings** now has an input device and
+> its channels, up to two. If an input won't open or is unplugged, playback carries on without it. Checked on one
+> Windows machine with a USB microphone; **not yet checked** with an audio interface, by unplugging a real
+> device, or on macOS or Linux. The choice is **not yet remembered between launches.**
+>
 > **Recorded audio lines up with what you played to — [§46](docs/PLAN.md).** Takes used to land late by the
 > time sound spends getting out of the computer and back in. They are now corrected by what the audio device
 > reports, and **Recording offset** in **File > Audio Settings** fixes devices that report it wrong. Tested

@@ -106,6 +106,7 @@ if (LOOPER_BUILD_APP)
   gui/AudioFileTypesTests.cpp
     gui/IconsTests.cpp
     gui/PianoRollTests.cpp
+    gui/AudioDeviceKeeperTests.cpp
     gui/RecordingAlignmentTests.cpp
     gui/AutomationPaneTests.cpp
     gui/ShortcutsTests.cpp

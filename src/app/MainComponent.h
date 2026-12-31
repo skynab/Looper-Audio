@@ -110,6 +110,7 @@ public:
 private:
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void handleAudioDeviceChange();
     void logAudioDeviceStatus();
     /** Switches to the system's default output when it changes — see
         AudioEngine::followSystemDefaultOutput. Guarded against re-entry

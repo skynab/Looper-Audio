@@ -22,31 +22,9 @@ AudioEngine::AudioEngine()
     // hits record is exactly the wrong moment to be doing it.
     recordWriterThread_.startThread(juce::Thread::Priority::normal);
 
-    // Input is asked for, but never at the cost of output.
-    //
-    // This used to be a bare initialiseWithDefaultDevices(2, 2) whose result
-    // was ignored, on the assumption that JUCE would quietly fall back to
-    // however many inputs the device actually had. It does not: if the input
-    // cannot be opened the *whole* call fails and no device opens at all — no
-    // output, so the transport never advances and the app looks like it has
-    // stopped responding to the transport controls entirely.
-    //
-    // That became reachable the moment this app started asking macOS for real
-    // microphone access. Before then the OS handed over silent input without
-    // gating it; now a denied permission is a genuine failure to open the
-    // input, and it must cost recording rather than all audio.
-    inputOpenError_ = deviceManager_.initialiseWithDefaultDevices(2, 2);
-
-    if (inputOpenError_.isNotEmpty())
-    {
-        const auto outputOnlyError = deviceManager_.initialiseWithDefaultDevices(0, 2);
-
-        juce::Logger::writeToLog("Audio input unavailable (" + inputOpenError_
-                                 + ") - opening output only");
-
-        if (outputOnlyError.isNotEmpty())
-            juce::Logger::writeToLog("Audio output also unavailable: " + outputOnlyError);
-    }
+    // Input is asked for, but never at the cost of output: a microphone the OS
+    // refuses must cost recording rather than all audio. See AudioDeviceKeeper.
+    deviceKeeper_.openDefaults();
 
     deviceManager_.addAudioCallback(this);
 
@@ -69,27 +47,6 @@ AudioEngine::~AudioEngine()
 
     deviceManager_.removeAudioCallback(this);
     deviceManager_.closeAudioDevice();
-}
-
-bool AudioEngine::reopenAudioInput()
-{
-    // The same two-step the constructor does, and for the same reason: asking
-    // for input is allowed to fail, but it must never cost the output device.
-    // If this second attempt also fails we are no worse off than before it.
-    inputOpenError_ = deviceManager_.initialiseWithDefaultDevices(2, 2);
-
-    if (inputOpenError_.isNotEmpty())
-    {
-        const auto outputOnlyError = deviceManager_.initialiseWithDefaultDevices(0, 2);
-
-        juce::Logger::writeToLog("Audio input still unavailable (" + inputOpenError_
-                                 + ") - reopening output only");
-
-        if (outputOnlyError.isNotEmpty())
-            juce::Logger::writeToLog("Audio output also unavailable: " + outputOnlyError);
-    }
-
-    return hasAudioInput();
 }
 
 bool AudioEngine::refreshMidiInputs()
@@ -135,12 +92,6 @@ bool AudioEngine::refreshMidiInputs()
 bool AudioEngine::hasMidiInput() const
 {
     return ! registeredMidiInputs_.isEmpty();
-}
-
-bool AudioEngine::hasAudioInput() const
-{
-    auto* device = deviceManager_.getCurrentAudioDevice();
-    return device != nullptr && device->getActiveInputChannels().countNumberOfSetBits() > 0;
 }
 
 void AudioEngine::handleIncomingMidiMessage(juce::MidiInput* /*source*/, const juce::MidiMessage& message)
@@ -1480,47 +1431,6 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
 
     recorder_.prepare(sampleRate, 2);
     metronome_.prepare(sampleRate);
-}
-
-juce::String AudioEngine::systemDefaultOutputName()
-{
-    auto* type = deviceManager_.getCurrentDeviceTypeObject();
-    if (type == nullptr)
-        return {};
-
-    // Without a rescan the list is whatever it was when the type was created,
-    // so a device that has just been plugged in isn't in it yet — which is
-    // precisely the moment this gets asked.
-    type->scanForDevices();
-
-    const auto names = type->getDeviceNames(false); // false = outputs
-    const int  index = type->getDefaultDeviceIndex(false);
-
-    return juce::isPositiveAndBelow(index, names.size()) ? names[index] : juce::String {};
-}
-
-juce::String AudioEngine::followSystemDefaultOutput()
-{
-    const auto defaultName = systemDefaultOutputName();
-    if (defaultName.isEmpty())
-        return {};
-
-    if (auto* current = deviceManager_.getCurrentAudioDevice())
-        if (current->getName() == defaultName)
-            return {}; // already on it
-
-    auto setup = deviceManager_.getAudioDeviceSetup();
-    setup.outputDeviceName         = defaultName;
-    setup.useDefaultOutputChannels = true;
-
-    // treatAsChosenDevice = false: this is the app following the system, not
-    // the user picking something, so it shouldn't be written back as a
-    // remembered preference.
-    const auto error = deviceManager_.setAudioDeviceSetup(setup, false);
-    if (error.isNotEmpty())
-        return {};
-
-    return defaultName;
 }
 
 void AudioEngine::audioDeviceStopped()

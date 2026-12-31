@@ -6629,17 +6629,17 @@ app::RecordSource MainComponent::chooseRecordSource(int trackIndex, juce::String
             break;
 
         case app::RecordSourceReason::NoAudioInput:
-            explanation = "No audio input device to record from";
+            explanation = "No audio input to record from - choose one in File > Audio Settings";
             break;
 
         case app::RecordSourceReason::NoAudioInputPermission:
-            explanation = "No audio input - check microphone permission "
-                          "(System Settings > Privacy & Security > Microphone), then restart";
+            explanation = "The audio input could not be opened - choose another in File > Audio "
+                          "Settings, or check microphone permission in your system settings";
             break;
 
         case app::RecordSourceReason::NothingConnected:
-            explanation = "Nothing to record from - connect a MIDI controller, or an audio "
-                          "input (and check microphone permission)";
+            explanation = "Nothing to record from - connect a MIDI controller, or choose an audio "
+                          "input in File > Audio Settings (and check microphone permission)";
             break;
     }
 
@@ -8077,7 +8077,7 @@ void MainComponent::startExport(const std::vector<ExportTask>& tasks, const juce
         // Device changes were ignored while the render owned the engine, so
         // this catches up on any that happened — headphones plugged in
         // mid-export are still plugged in now.
-        self->followSystemOutputIfEnabled();
+        self->handleAudioDeviceChange();
 
         // Cancelling keeps whatever was already written rather than deleting
         // it: those files are complete, and throwing away finished work
@@ -8567,9 +8567,20 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
     if (offlineRenderInProgress_)
         return;
 
-    followSystemOutputIfEnabled();
+    handleAudioDeviceChange();
     logAudioDeviceStatus();
     updateLoopRegion();
+}
+
+void MainComponent::handleAudioDeviceChange()
+{
+    // Recovery first: it goes back to the devices that were in use, where
+    // following the system could only offer the default ones.
+    const auto problem = engine_.recoverAudioDevices();
+    followSystemOutputIfEnabled();
+
+    if (problem.isNotEmpty())
+        showError(problem);
 }
 
 /** The device manager broadcasts whenever the device list changes, which is
@@ -8587,13 +8598,17 @@ void MainComponent::followSystemOutputIfEnabled()
 
     const auto switchedTo = engine_.followSystemDefaultOutput();
     if (switchedTo.isNotEmpty())
-        showStatus("Output: " + switchedTo);
+        showStatus("Output: " + switchedTo
+                   + (engine_.inputOpenError().isEmpty() ? juce::String {}
+                                                         : juce::String(" - no audio input is open")));
 }
 
 void MainComponent::logAudioDeviceStatus()
 {
     if (auto* device = engine_.deviceManager().getCurrentAudioDevice())
         juce::Logger::writeToLog("Audio device: " + device->getName()
+            + " | in: " + engine_.deviceManager().getAudioDeviceSetup().inputDeviceName
+            + " (" + juce::String(device->getActiveInputChannels().countNumberOfSetBits()) + " ch)"
             + " | " + juce::String(device->getCurrentSampleRate(), 0) + " Hz"
             + " | buffer " + juce::String(device->getCurrentBufferSizeSamples()) + " samples");
     else

@@ -14,6 +14,7 @@
 #include "rt/SpscRingBuffer.h"
 
 #include "engine/AudioClipSlot.h"
+#include "engine/AudioDeviceKeeper.h"
 #include "engine/AudioFilePlayerNode.h"
 #include "engine/DrumKitNode.h"
 #include "engine/DrumSoundBank.h"
@@ -242,7 +243,7 @@ public:
     /** True if the open audio device actually has input channels — i.e. there
         is something to record audio *from*. Distinct from inputOpenError(),
         which says why opening one failed. */
-    bool hasAudioInput() const;
+    bool hasAudioInput() const { return deviceKeeper_.hasInput(); }
 
     /**
         Re-opens the audio device asking for input again, and returns true if
@@ -254,17 +255,22 @@ public:
         in System Settings, and the only advice that worked was to restart it.
         Called after a permission grant, so recording can start immediately.
 
-        Falls back to output-only exactly as the constructor does if the input
-        still cannot be opened — playback must never be the price of asking.
+        Keeps the devices already chosen, and falls back to output only if the
+        input still cannot be opened — playback must never be the price of asking.
     */
-    bool reopenAudioInput();
+    bool reopenAudioInput() { return deviceKeeper_.reopenInput(); }
+
+    /** Call when the device manager broadcasts a change: gets the output back
+        if a device that was just chosen, or unplugged, took it away. Returns
+        what to tell the user, or empty if there is nothing to say. */
+    juce::String recoverAudioDevices() { return deviceKeeper_.update(); }
 
     /** Why the audio input could not be opened, or empty if it did.
 
         Non-empty means the app fell back to output only: playback works,
         recording does not. On macOS the usual cause is a denied microphone
         permission. */
-    juce::String inputOpenError() const { return inputOpenError_; }
+    juce::String inputOpenError() const { return deviceKeeper_.inputError(); }
 
     /** Arms a take, streamed to @p destination as it is played. Returns false
         if there is no input device or the file could not be opened. */
@@ -510,12 +516,7 @@ public:
         which is heard as the app ignoring the headphones entirely.
 
         Message thread only: it closes and re-opens the audio device. */
-    juce::String followSystemDefaultOutput();
-
-    /** The system's current default output device name, or empty if that
-        can't be determined. */
-    juce::String systemDefaultOutputName();
-
+    juce::String followSystemDefaultOutput() { return deviceKeeper_.followSystemOutput(); }
 
     /** Renders @p lengthBeats of the project starting at @p startBeats, offline
         and faster than real time, through **the same processBlock() the device
@@ -677,6 +678,7 @@ private:
     std::shared_ptr<ClipData> warpedOrGetCached(const juce::File& file, double stretchFactor);
 
     juce::AudioDeviceManager          deviceManager_;
+    AudioDeviceKeeper                 deviceKeeper_ { deviceManager_ };
     juce::AudioFormatManager          formatManager_;
     juce::MidiMessageCollector        midiCollector_;
     juce::MidiKeyboardState           keyboardState_;
@@ -718,8 +720,6 @@ private:
     using TempoChangeList = std::vector<TempoChange>;
     rt::SpscRingBuffer<TempoChangeList*> tempoInbox_   { 8 };
     rt::SpscRingBuffer<TempoChangeList*> tempoReclaim_ { 16 };
-
-    juce::String  inputOpenError_;
 
     // MIDI input identifiers this engine has registered a callback for.
     // Tracked rather than re-derived from juce::MidiInput::getAvailableDevices()
