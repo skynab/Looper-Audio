@@ -2,6 +2,8 @@
 
 #include <app/DockLayoutTree.h>
 
+#include <cmath>
+
 using namespace looper;
 
 namespace

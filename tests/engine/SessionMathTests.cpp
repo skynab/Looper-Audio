@@ -2,6 +2,8 @@
 
 #include <engine/SessionMath.h>
 
+#include <cstdint>
+
 using namespace looper::engine;
 
 namespace

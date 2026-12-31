@@ -3,6 +3,8 @@
 
 #include <engine/SequencerMath.h>
 
+#include <cmath>
+
 using Catch::Approx;
 using looper::engine::edgeInBlock;
 using looper::engine::wrapPositive;

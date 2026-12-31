@@ -2,6 +2,8 @@
 
 #include <engine/MidiCapture.h>
 
+#include <cmath>
+
 using namespace looper::engine;
 
 namespace

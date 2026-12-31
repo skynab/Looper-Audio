@@ -3,6 +3,8 @@
 
 #include <engine/TempoMap.h>
 
+#include <cstdint>
+
 using Catch::Approx;
 using looper::engine::TempoMap;
 using looper::engine::TempoChange;

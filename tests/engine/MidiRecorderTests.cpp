@@ -2,6 +2,8 @@
 
 #include <engine/MidiRecorder.h>
 
+#include <cstdint>
+
 using namespace looper::engine;
 
 namespace

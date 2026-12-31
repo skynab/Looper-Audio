@@ -4,6 +4,7 @@
 #include <engine/Waveshaper.h>
 
 #include <cmath>
+#include <cstdint>
 
 using namespace looper::engine;
 
