@@ -56,6 +56,7 @@ This is a living document. As sections mature they should graduate into their ow
 40. [A better delay](#40-a-better-delay-implemented)
 41. [No clicks from the controls](#41-no-clicks-from-the-controls-implemented)
 42. [The new delay and reverbs, on the master too](#42-the-new-delay-and-reverbs-on-the-master-too-implemented)
+43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
 
 ---
 
@@ -3599,3 +3600,32 @@ The better delay (§40) and reverbs (§39) reached a track's effects first. Now 
 - **Switching the rack off forgets its reverb's tail.** §41 fixed this for the separate effects and missed
   the rack: the tail stopped dead and played on when it was switched back on.
 - **The Master pane scrolls** when it is too short for its rows, which used to run off the bottom.
+
+## 43. A guitar that picks like one (implemented)
+
+A note started as a burst of noise, the textbook way to pluck a modelled string. The string then repeats
+that one random burst for as long as it rings, so each note's harmonics were random. Picking the same note
+24 times, equally hard:
+
+| | Noise burst | Natural pick |
+|---|---|---|
+| Swing in the first few harmonics | 18 to 33dB | 1 to 3dB |
+| Swing in loudness, low E | 1.7dB | 0.6dB |
+| Swing in loudness, high notes | 9 to 11dB | 1 to 2dB |
+
+- **`GuitarString::setNaturalPick`** starts a note as a string being let go: a pulse, sharper for a harder
+  pick, with a little noise for the scrape. It carries the energy the burst had on average, so parts keep
+  their balance and drives are pushed about as hard.
+- **Picking a ringing string** no longer cuts it off with a step.
+- **Hammer-ons** move the string's length over 2ms or so instead of jumping, and the finger is heard landing. They
+  used to add nothing, so one late in a note was all but silent.
+- **The fretboard's settings are in two columns.** Pickup, Pickup Q, Mute len and Mute tone had no height in
+  the single one, so they could not be seen or used.
+
+It is a "Natural pick" switch on the guitar, on for new tracks and the tone buttons. Existing projects keep
+the burst until it is switched on (format v51).
+
+### Still open
+
+- **Nothing here says it sounds good**: this was measured, not heard.
+- **A string moves in one plane.** A real one moves in two, which die away at different rates and beat.

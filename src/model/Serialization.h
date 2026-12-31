@@ -118,8 +118,10 @@ namespace looper::model
           keep the Classic one they were made with.
       49  + a delay's tone, ping-pong and time in beats, at the end of FXSLOT.
       50  + the same three at the end of DELAY and SENDBUS, and which reverb at
-          the end of MASTERING. Older files keep plain repeats and Classic. */
-inline constexpr int kFormatVersion = 50;
+          the end of MASTERING. Older files keep plain repeats and Classic.
+      51  + how a guitar's notes start, at the end of GUITAR. Older files keep
+          the noise burst they were made with. */
+inline constexpr int kFormatVersion = 51;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -352,7 +354,8 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) guitar.velocitySensitivity)
             << " " << detail::num((double) guitar.stringCoupling)
             << " " << detail::num((double) guitar.stereoWidth)
-            << " " << detail::num((double) guitar.stiffness) << "\n";
+            << " " << detail::num((double) guitar.stiffness)
+            << " " << (guitar.naturalPick ? 1 : 0) << "\n";
 
         const auto& piano = track.pianoSettings;
         out << "PIANO " << detail::num((double) piano.decaySeconds)
@@ -1035,10 +1038,13 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double coupling      = (double) fallback.stringCoupling;
             double width         = (double) fallback.stereoWidth;
             double stiffness     = (double) fallback.stiffness;
+            int    naturalPick   = 0; // not the default: absent before v51, which had only the burst
 
             gs >> decay >> brightness >> position >> hardness >> mute
                >> resonanceHz >> pickupQ >> palmDecay >> palmBright
-               >> velocitySense >> coupling >> width >> stiffness;
+               >> velocitySense >> coupling >> width >> stiffness >> naturalPick;
+
+            track.guitarSettings.naturalPick = naturalPick != 0;
 
             track.guitarSettings.stiffness = (float) stiffness;
 

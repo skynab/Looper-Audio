@@ -788,3 +788,189 @@ TEST_CASE("A string that is never bent sounds exactly as it did", "[engine][guit
     touched.pluck(0.8f);
     REQUIRE(render(plain, 0.5) == render(touched, 0.5));
 }
+
+namespace
+{
+    GuitarString pickedString(double hz, bool natural, float hardness = 0.6f)
+    {
+        GuitarString string;
+        string.prepare(kSampleRate);
+        string.setNaturalPick(natural);
+        string.setDecaySeconds(3.0);
+        string.setBrightness(0.7f);
+        string.setPickHardness(hardness);
+        string.setPickPosition(0.22f);
+        string.setFrequency(hz);
+        return string;
+    }
+
+    double rmsOf(const std::vector<float>& signal, size_t from, size_t count)
+    {
+        double sum = 0.0;
+        for (size_t i = from; i < from + count; ++i)
+            sum += (double) signal[i] * signal[i];
+        return std::sqrt(sum / (double) count);
+    }
+
+    double sharpestCorner(const std::vector<float>& signal, size_t from, size_t to)
+    {
+        double worst = 0.0;
+        for (size_t i = from + 1; i + 1 < to; ++i)
+            worst = std::max(worst, (double) std::abs(signal[i + 1] - 2.0f * signal[i] + signal[i - 1]));
+        return worst;
+    }
+}
+
+TEST_CASE("The same note picked again has the same tone", "[engine][guitar]")
+{
+    for (const double hz : { 65.41, 82.41, 146.83, 329.63, 659.26 })
+    {
+        auto natural = pickedString(hz, true), burst = pickedString(hz, false);
+
+        // The widest swing of the first three harmonics over a run of strokes.
+        const auto spread = [hz](GuitarString& string)
+        {
+            double lowest[3] { 1.0e9, 1.0e9, 1.0e9 }, highest[3] {};
+            for (int stroke = 0; stroke < 12; ++stroke)
+            {
+                string.pluck(0.8f);
+                const auto note = render(string, 0.3);
+                for (int h = 0; h < 3; ++h)
+                {
+                    const double level = magnitudeAt(note, hz * (h + 1), 2400, 9600);
+                    lowest[h]  = std::min(lowest[h], level);
+                    highest[h] = std::max(highest[h], level);
+                }
+            }
+            double worst = 0.0;
+            for (int h = 0; h < 3; ++h)
+                worst = std::max(worst, 20.0 * std::log10(highest[h] / lowest[h]));
+            return worst;
+        };
+
+        INFO(hz << "Hz");
+        const double now = spread(natural);
+        CHECK(now < 5.0);
+        CHECK(now > 0.05); // alike, not identical
+        CHECK(spread(burst) > 10.0);
+    }
+}
+
+TEST_CASE("A natural pick is as loud as the noise burst was on average", "[engine][guitar]")
+{
+    for (const float hardness : { 0.25f, 0.6f, 0.95f })
+        for (const double hz : { 82.41, 146.83, 329.63, 659.26 })
+        {
+            auto   natural = pickedString(hz, true, hardness), burst = pickedString(hz, false, hardness);
+            double levels[2] {};
+            for (int stroke = 0; stroke < 24; ++stroke)
+            {
+                natural.pluck(0.8f);
+                burst.pluck(0.8f);
+                const auto a = render(natural, 0.5), b = render(burst, 0.5);
+                levels[0] += rmsOf(a, 0, a.size());
+                levels[1] += rmsOf(b, 0, b.size());
+            }
+            INFO(hz << "Hz, hardness " << hardness);
+            CHECK(std::abs(20.0 * std::log10(levels[0] / levels[1])) < 3.0);
+        }
+}
+
+TEST_CASE("A natural pick is in tune, brighter when harder, and leaves no DC", "[engine][guitar]")
+{
+    for (const double hz : { 82.41, 196.0, 329.63, 880.0 })
+    {
+        auto string = pickedString(hz, true);
+        string.pluck(0.8f);
+        INFO(hz << "Hz");
+        CHECK(std::abs(centsBetween(measurePitch(render(string, 1.2), hz), hz)) < 3.0);
+    }
+
+    double brightness[2] {};
+    for (const int hard : { 0, 1 })
+    {
+        auto string = pickedString(110.0, true, hard == 1 ? 0.9f : 0.2f);
+        string.pluck(0.8f);
+        const auto note = render(string, 0.5);
+        brightness[hard] = magnitudeAt(note, 1760.0, 1000, 9600) / magnitudeAt(note, 110.0, 1000, 9600);
+
+        double sum = 0.0;
+        for (const float sample : note)
+            sum += sample;
+        CHECK(std::abs(sum / (double) note.size()) < 0.01);
+    }
+    CHECK(brightness[1] > 2.0 * brightness[0]);
+}
+
+TEST_CASE("Picking a ringing string does not cut it off with a step", "[engine][guitar]")
+{
+    // Soft and dull, so that a step would have nothing to hide behind.
+    double steps[2] {};
+    for (const int natural : { 0, 1 })
+        for (int length = 9000; length < 9400; length += 37) // wherever in its swing it is caught
+        {
+            auto string = pickedString(110.0, natural == 1, 0.0f);
+            string.setBrightness(0.2f);
+            string.pluck(0.8f);
+            float last = 0.0f;
+            for (int i = 0; i < length; ++i)
+                last = string.process();
+            string.pluck(0.1f);
+            steps[natural] = std::max(steps[natural], (double) std::abs(string.process() - last));
+        }
+    CHECK(steps[1] < 0.01);
+    CHECK(steps[0] > 4.0 * steps[1]);
+}
+
+TEST_CASE("A hammer-on sounds late in a note, in tune, and softer than a pick", "[engine][guitar]")
+{
+    auto string = pickedString(110.0, true);
+    string.pluck(0.8f);
+    const auto picked = render(string, 2.0); // most of the way gone
+    const auto before = rmsOf(picked, picked.size() - 4800, 4800);
+    string.refret(130.81, 0.8f);
+    const auto hammered = render(string, 1.2);
+
+    CHECK(rmsOf(hammered, 2400, 4800) > 2.0 * before);
+    CHECK(rmsOf(hammered, 0, 4800) < 0.6 * rmsOf(picked, 0, 4800));
+    CHECK(std::abs(centsBetween(measurePitch(hammered, 130.81), 130.81)) < 3.0);
+}
+
+TEST_CASE("Moving a ringing string to a new pitch does not click", "[engine][guitar]")
+{
+    for (const double to : { 98.0, 123.47, 130.81, 220.0 })
+    {
+        auto string = pickedString(110.0, true, 0.2f);
+        string.setBrightness(0.3f);
+        string.setStiffness(0.4f);
+        string.pluck(0.8f);
+        auto       note  = render(string, 0.5);
+        const auto moved = note.size();
+        string.refret(to, 0.0f); // the move alone, without the finger
+        const auto rest = render(string, 0.5);
+        note.insert(note.end(), rest.begin(), rest.end());
+
+        INFO("to " << to << "Hz");
+        // Against the string's own motion, which sharpens with the square of
+        // the pitch. Jumping the length was up to 20 times it.
+        const double ratio = std::max(1.0, to / 110.0);
+        const double own   = sharpestCorner(note, moved - 4800, moved - 2);
+        CHECK(sharpestCorner(note, moved - 2, moved + 2400) < 3.0 * own * ratio * ratio);
+        CHECK(rmsOf(rest, 0, 4800) < 1.5 * rmsOf(note, moved - 4800, 4800)); // and adds nothing
+    }
+}
+
+TEST_CASE("Hammering on for ever never adds up", "[engine][guitar]")
+{
+    auto  string = pickedString(110.0, true);
+    float peak   = 0.0f;
+    string.setDecaySeconds(12.0);
+    string.pluck(1.0f);
+    for (int i = 0; i < 200; ++i)
+    {
+        string.refret(i % 2 == 0 ? 123.47 : 110.0, 1.0f);
+        for (const float sample : render(string, 0.05))
+            peak = std::max(peak, std::abs(sample));
+    }
+    CHECK(peak < 4.0f);
+}

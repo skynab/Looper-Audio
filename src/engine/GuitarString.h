@@ -49,6 +49,7 @@ public:
         // pluck() runs on the audio thread and must not allocate, so it only
         // ever *indexes* into this — never resizes it.
         excitation_.assign(buffer_.size(), 0.0f);
+        residualCoeff_ = (float) std::exp(-1.0 / (0.0015 * sampleRate_));
         reset();
         bendRatio_ = 1.0;
         setFrequency(frequency_);
@@ -65,7 +66,25 @@ public:
         pendingCoupling_ = 0.0f;
         dispersionX_.fill(0.0f);
         dispersionY_.fill(0.0f);
+        lastOut_  = 0.0f;
+        residual_ = 0.0f;
     }
+
+    /**
+        How pluck() starts the string: a pick letting go of it, or a burst of
+        noise as it always was.
+
+        Noise is the textbook way and has a fault the textbook doesn't dwell
+        on: the string repeats that one random burst for the whole note, so its
+        harmonics are random too. The same note picked twenty times had a
+        fundamental anywhere across 20dB, and a high note's loudness across 8.
+
+        A real pick pulls the string aside and lets go, the same way each time.
+        That is a smooth pulse, sharper the harder the pick, carrying the
+        energy the noise had on average, with a little noise left in for the
+        scrape. The two differ in character, so older projects keep the burst.
+    */
+    void setNaturalPick(bool natural) noexcept { naturalPick_ = natural; }
 
     /** Sets the pitch. Changing this *without* plucking is exactly a hammer-on
         or pull-off: the string keeps whatever energy it has and simply rings
@@ -90,6 +109,39 @@ public:
     {
         bendRatio_      = std::clamp(ratio, 0.5, 2.0);
         glideRemaining_ = std::max(0, samples);
+        updateDamping();
+    }
+
+    /**
+        Hammers on, or pulls off, to a new pitch: the string keeps ringing, its
+        length moves over a couple of milliseconds rather than jumping, and the
+        finger landing adds a little of its own. Without that last part a
+        hammer-on late in a note was as quiet as the note had become.
+    */
+    void refret(double hz, float velocity) noexcept
+    {
+        if (! naturalPick_)
+        {
+            setFrequency(hz);
+            return;
+        }
+
+        const int size   = (int) buffer_.size();
+        const int length = std::clamp(integerDelay_, 2, size - 2);
+
+        // Blunter than any pick: a fingertip.
+        const int combOffset = combOffsetFor(length);
+        buildPick(length, combOffset, 0.0f, 0.001, kFingerLevel * std::clamp(velocity, 0.0f, 1.0f));
+        for (int i = 0; i < length; ++i)
+            buffer_[(size_t) wrap(writeIndex_ - length + i)] += combed(i, combOffset, length);
+        energy_ = std::max(energy_, kFingerLevel * velocity);
+
+        // A long way takes longer, so the wave is never squeezed into a click:
+        // an octave on a low string is about 10ms, a semitone the usual two.
+        const double from = frequency_;
+        frequency_        = std::clamp(hz, 20.0, sampleRate_ * 0.25);
+        glideRemaining_   = (int) std::max(kRefretSeconds * sampleRate_,
+                                           2.0 * std::abs(sampleRate_ / from - sampleRate_ / frequency_));
         updateDamping();
     }
 
@@ -195,7 +247,7 @@ public:
         // sound silence for its first pass.
         const int length = std::clamp(integerDelay_, 2, size - 2);
 
-        const int combOffset = std::max(1, (int) std::lround(pickPosition_ * (float) length));
+        const int combOffset = combOffsetFor(length);
 
         // Harder picking is brighter as well as louder — the deviation is from
         // kReferenceVelocity, so a note at that velocity is excited exactly as
@@ -223,6 +275,19 @@ public:
                 + velocitySensitivity_ * (velocity - kReferenceVelocity)
                 + 0.03f * nextJitter(),
             0.0f, 1.0f);
+
+        if (naturalPick_)
+        {
+            buildPick(length, combOffset, dynamicHardness, 0.0003 - 0.0002 * dynamicHardness, velocity);
+            residual_ = lastOut_;
+            for (int i = 0; i < length; ++i)
+                buffer_[(size_t) wrap(writeIndex_ - length + i)] = combed(i, combOffset, length);
+            lastFilterIn_ = allpassLastIn_ = allpassLastOut_ = 0.0f;
+            dispersionX_.fill(0.0f);
+            dispersionY_.fill(0.0f);
+            energy_ = velocity;
+            return;
+        }
 
         // A soft pluck excites fewer partials: lowpass the noise more.
         const float smoothing = 0.85f - 0.75f * dynamicHardness;
@@ -473,10 +538,76 @@ public:
         // The dispersed signal is the string's actual motion at the pickup —
         // returning the pre-dispersion value would leave the stiffness audible
         // only through the feedback path and not in the note itself.
-        return dispersed;
+        if (! naturalPick_)
+            return dispersed;
+
+        // What the string was doing when it was picked again, let go over a
+        // millisecond or two instead of cut off.
+        lastOut_ = dispersed + residual_;
+        residual_ = std::abs(residual_) > 1.0e-6f ? residual_ * residualCoeff_ : 0.0f;
+        return lastOut_;
     }
 
 private:
+    int combOffsetFor(int length) const noexcept
+    {
+        return std::max(1, (int) std::lround(pickPosition_ * (float) length));
+    }
+
+    int wrap(int index) const noexcept
+    {
+        const int size = (int) buffer_.size();
+        return index < 0 ? index + size : index;
+    }
+
+    /** The comb of commitExcitation, wrapping round the loop, so that what it
+        leaves has exactly no DC. */
+    float combed(int i, int combOffset, int length) const noexcept
+    {
+        const int earlier = i - combOffset;
+        return excitation_[(size_t) i] - excitation_[(size_t) (earlier < 0 ? earlier + length : earlier)];
+    }
+
+    /** Writes one stroke into excitation_, over @p riseSeconds: see setNaturalPick. */
+    void buildPick(int length, int combOffset, float hardness, double riseSeconds, float velocity) noexcept
+    {
+        // It falls with a corner from about 400Hz (a fingertip) to 2.5kHz (a
+        // hard pick), and never below the note itself.
+        const double corner = std::max(400.0 * std::pow(6.0, (double) hardness), 2.0 * frequency_);
+        const float  fall   = (float) std::exp(-2.0 * M_PI * corner / sampleRate_);
+        const float  rise   = (float) std::exp(-1.0 / (sampleRate_ * riseSeconds));
+
+        float falling = 1.0f, rising = 1.0f;
+        for (int i = 0; i < length; ++i)
+        {
+            excitation_[(size_t) i] = falling * (1.0f - rising);
+            falling *= fall;
+            rising *= rise;
+        }
+
+        double energy = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            const double value = combed(i, combOffset, length);
+            energy += value * value;
+        }
+
+        // What the noise burst had on average: a third per sample less what its
+        // smoothing takes out, doubled by the comb. A pulse holds more of it in
+        // the low harmonics, which last longer, so it is turned down to match.
+        const float  smoothing = 0.85f - 0.75f * hardness;
+        const double wanted    = 2.0 * length * (1.0 - smoothing) / (3.0 * (1.0 + smoothing));
+        const float  level     = velocity * (kPickLevel - kPickLevelFall * hardness);
+        const float  scale     = level * (float) std::sqrt(wanted / std::max(energy, 1.0e-9));
+
+        float scrape = 0.0f;
+        for (int i = 0; i < length; ++i)
+        {
+            scrape = smoothing * scrape + (1.0f - smoothing) * nextNoise();
+            excitation_[(size_t) i] = scale * excitation_[(size_t) i] + velocity * kPickTexture * scrape;
+        }
+    }
+
     /** The pitch it rings at now: the fretted one, bent. */
     double soundingHz() const noexcept { return std::min(frequency_ * bendRatio_, sampleRate_ * 0.25); }
 
@@ -727,6 +858,16 @@ private:
     float damping_      = 0.15f;
     float loopGain_     = 0.999f;
     float muteFactor_   = 1.0f;
+
+    static constexpr float  kPickTexture    = 0.12f;
+    static constexpr float  kPickLevel      = 0.75f;
+    static constexpr float  kPickLevelFall  = 0.18f;
+    static constexpr float  kFingerLevel    = 0.3f;
+    static constexpr double kRefretSeconds  = 0.002;
+    bool  naturalPick_   = false;
+    float lastOut_       = 0.0f;
+    float residual_      = 0.0f;
+    float residualCoeff_ = 0.98f;
     float pickPosition_ = 0.25f;
     /** The least the loop filter may pass at the fundamental. Chosen so the
         filter's contribution to the decay stays negligible next to the decay

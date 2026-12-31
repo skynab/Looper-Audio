@@ -140,6 +140,10 @@ public:
         setupSlider(palmBright_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
         palmBright_.setTooltip("How dark a palm-muted note is - the picking hand rolls off the top");
 
+        naturalPick_.setButtonText("Natural pick");
+        naturalPick_.setTooltip("Every note starts like a real pick stroke. Off is the original sound, where each note's tone is random");
+        naturalPick_.onClick = [this] { reportInstantEdit(); };
+
         setupLabel(decayLabel_, "Decay");
         setupLabel(brightnessLabel_, "Bright");
         setupLabel(pickPositionLabel_, "Pick pos");
@@ -190,6 +194,7 @@ public:
         brightness_.setValue(settings.brightness * 100.0, juce::dontSendNotification);
         pickPosition_.setValue(settings.pickPosition * 100.0, juce::dontSendNotification);
         pickHardness_.setValue(settings.pickHardness * 100.0, juce::dontSendNotification);
+        naturalPick_.setToggleState(settings.naturalPick, juce::dontSendNotification);
         velocitySense_.setValue(settings.velocitySensitivity * 100.0, juce::dontSendNotification);
         coupling_.setValue(settings.stringCoupling * 100.0, juce::dontSendNotification);
         stiffness_.setValue(settings.stiffness * 100.0, juce::dontSendNotification);
@@ -416,9 +421,13 @@ public:
                 toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1));
             }
         }
-        auto row  = [&tone](juce::Label& label, juce::Slider& slider)
+        // Two columns: one was taller than the space kept for it, and the
+        // sliders that didn't fit had no height at all.
+        auto right  = tone.removeFromRight(tone.getWidth() / 2);
+        auto* column = &tone;
+        auto row  = [&column](juce::Label& label, juce::Slider& slider)
         {
-            auto r = tone.removeFromTop(22);
+            auto r = column->removeFromTop(22);
             label.setBounds(r.removeFromLeft(64));
             slider.setBounds(r.reduced(2, 1));
         };
@@ -429,18 +438,20 @@ public:
         row(velocitySenseLabel_, velocitySense_);
         row(couplingLabel_, coupling_);
         row(stiffnessLabel_, stiffness_);
+        column = &right;
         row(widthLabel_, width_);
         row(muteOnReleaseLabel_, muteOnRelease_);
         row(pickupHzLabel_, pickupHz_);
         row(pickupQLabel_, pickupQ_);
         row(palmDecayLabel_, palmDecay_);
         row(palmBrightLabel_, palmBright_);
+        naturalPick_.setBounds(right.removeFromTop(22).reduced(2, 1));
     }
 
 private:
     static constexpr int kNumFrets      = 22; // 0 (open) through 22
     static constexpr int kTuningHeight  = 26;
-    static constexpr int kToneHeight    = 10 * 22; // the tone-template button row + 9 GuitarSettings sliders
+    static constexpr int kToneHeight    = 8 * 22; // the tone-template button row + 7 rows of settings, in two columns
     // A row of open-shape buttons, the strum controls, and the chord-mode row.
     static constexpr int kChordHeight   = 26 + 22 + 22;
     static constexpr int kLowestTuning  = 28; // E1, low enough for any drop tuning
@@ -543,6 +554,7 @@ private:
         settings_.brightness    = (float) (brightness_.getValue() / 100.0);
         settings_.pickPosition  = (float) (pickPosition_.getValue() / 100.0);
         settings_.pickHardness  = (float) (pickHardness_.getValue() / 100.0);
+        settings_.naturalPick         = naturalPick_.getToggleState();
         settings_.velocitySensitivity = (float) (velocitySense_.getValue() / 100.0);
         settings_.stringCoupling      = (float) (coupling_.getValue() / 100.0);
         settings_.stiffness           = (float) (stiffness_.getValue() / 100.0);
@@ -564,7 +576,7 @@ private:
         std::vector<juce::Component*> controls {
             &decayLabel_, &decay_, &brightnessLabel_, &brightness_,
             &pickPositionLabel_, &pickPosition_, &pickHardnessLabel_,
-            &pickHardness_, &velocitySenseLabel_, &velocitySense_,
+            &pickHardness_, &naturalPick_, &velocitySenseLabel_, &velocitySense_,
             &couplingLabel_, &coupling_, &stiffnessLabel_, &stiffness_,
             &widthLabel_, &width_,
             &muteOnReleaseLabel_, &muteOnRelease_,
@@ -622,7 +634,7 @@ private:
 
     juce::OwnedArray<juce::TextButton> chordButtons_;
     juce::ComboBox     chordMode_;
-    juce::ToggleButton writeToClip_;
+    juce::ToggleButton writeToClip_, naturalPick_;
     juce::ComboBox  strumDirection_;
     juce::Label     strumSpreadLabel_, strumHumaniseLabel_;
     juce::Slider    strumSpread_, strumHumanise_;

@@ -621,6 +621,7 @@ TEST_CASE("A v29 guitar track opens with a real pickup, not a 0Hz one", "[model]
     REQUIRE(guitar.muteOnNoteOff == 0.25f); // the last field the old line had
     REQUIRE(guitar.pickupResonanceHz == GuitarSettings {}.pickupResonanceHz);
     REQUIRE(guitar.pickupQ == GuitarSettings {}.pickupQ);
+    REQUIRE_FALSE(guitar.naturalPick); // it was made with the noise burst
 }
 
 TEST_CASE("Note articulation round-trips", "[model][io]")
@@ -1495,4 +1496,23 @@ TEST_CASE("The master and send delays and the mastering reverb round-trip, and o
     REQUIRE(restored.sendBus.reverbStyle == song.sendBus.reverbStyle);
     REQUIRE(restored.mastering.reverbStyle == ReverbStyle::Classic);
     REQUIRE(restored.mastering.outputGainDb == song.mastering.outputGainDb);
+}
+
+TEST_CASE("How a guitar's notes start round-trips, and older songs keep the burst", "[model][serialization]")
+{
+    Song song;
+    const int trackId = addTrack(song, TrackType::Guitar, "Guitar").id;
+    REQUIRE(findTrack(song, trackId)->guitarSettings.naturalPick);
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->guitarSettings == findTrack(song, trackId)->guitarSettings);
+
+    const auto end = text.find('\n', text.find("\nGUITAR ") + 1), space = text.rfind(' ', end);
+    text.erase(space, end - space);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE_FALSE(findTrack(restored, trackId)->guitarSettings.naturalPick);
+    REQUIRE(findTrack(restored, trackId)->guitarSettings.stiffness
+            == findTrack(song, trackId)->guitarSettings.stiffness);
 }

@@ -729,3 +729,42 @@ TEST_CASE("Every effect slider has a name on screen", "[gui][wiring]")
         REQUIRE_FALSE(names.empty());
     }
 }
+
+TEST_CASE("Every fretboard control has room, and the pick can be chosen", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    for (const auto& size : { juce::Rectangle<int>(0, 0, 900, 600), juce::Rectangle<int>(0, 0, 440, 480) })
+    {
+        FretboardPane pane;
+        pane.setVisible(true);
+        pane.setBounds(size);
+        pane.setSettings(model::GuitarSettings {});
+        paneaudit::requireUsable(pane, "FretboardPane at " + size.toString());
+
+        std::vector<juce::Component*> controls;
+        paneaudit::collectControls(pane, controls);
+        juce::ToggleButton* pick = nullptr;
+        for (auto* control : controls)
+        {
+            // Four sliders used to be laid out with no height at all.
+            INFO(control->getBounds().toString() << " in " << size.toString());
+            REQUIRE(control->getHeight() >= 16);
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*>(control);
+                toggle != nullptr && toggle->getButtonText() == "Natural pick")
+                pick = toggle;
+        }
+        REQUIRE(pick != nullptr);
+        REQUIRE(pick->getToggleState());
+
+        int  starts = 0, ends = 0;
+        auto reported = model::GuitarSettings {};
+        pane.onSettingsDragStart = [&] { ++starts; };
+        pane.onSettingsDragEnd   = [&] { ++ends; };
+        pane.onSettingsChanged   = [&](const model::GuitarSettings& s) { reported = s; };
+        pick->setToggleState(false, juce::dontSendNotification);
+        pick->onClick();
+        REQUIRE_FALSE(reported.naturalPick);
+        REQUIRE((starts == 1 && ends == 1));
+    }
+}

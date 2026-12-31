@@ -67,6 +67,12 @@ struct GuitarSettings
         Mono-compatible at any setting (see engine::GuitarNode::setWidth). */
     float stereoWidth = 0.3f;
 
+    /** Each note starts as a pick letting go of the string, instead of a burst
+        of noise that gave every note a random tone - see
+        engine::GuitarString::setNaturalPick. Projects older than v51 keep the
+        burst, because the two differ in character. */
+    bool naturalPick = true;
+
     float palmMuteDecaySeconds = 0.18f;
     float palmMuteBrightness   = 0.25f;
 

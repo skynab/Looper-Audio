@@ -112,6 +112,9 @@ public:
         signals, not delayed copies, so folding down cannot comb-filter. */
     void setWidth(float value) { widthAmount_.store(value, std::memory_order_relaxed); }
 
+    /** A pick's release rather than a noise burst - see GuitarString::setNaturalPick. */
+    void setNaturalPick(bool natural) { naturalPick_.store(natural, std::memory_order_relaxed); }
+
     /** The pickup's resonant peak - see engine::Pickup. */
     void setPickupResonanceHz(float hz) { pickupResonanceHz_.store(hz, std::memory_order_relaxed); }
     void setPickupQ(float q)            { pickupQ_.store(q, std::memory_order_relaxed); }
@@ -417,11 +420,11 @@ private:
 
         if (hammerOn >= 0)
         {
-            // Hand already on the string: re-fret without striking it again.
+            // Hand already on the string: re-fret without picking it again.
             // The picking hand decides palm muting, and it hasn't moved, so a
             // hammer-on inherits whatever the string was already doing.
             auto& string = strings_[(size_t) hammerOn];
-            string.setFrequency(midiNoteToHertz(midiNote));
+            string.refret(midiNoteToHertz(midiNote), velocity);
 
             sounding_[(size_t) hammerOn].store(midiNote, std::memory_order_relaxed);
             pluckedAt_[(size_t) hammerOn] = ++pluckCounter_;
@@ -475,10 +478,12 @@ private:
 
         const float velocitySensitivity = velocitySensitivity_.load(std::memory_order_relaxed);
         const float stiffness           = stiffness_.load(std::memory_order_relaxed);
+        const bool  naturalPick         = naturalPick_.load(std::memory_order_relaxed);
 
         for (int i = 0; i < kNumGuitarStrings; ++i)
         {
             strings_[(size_t) i].setVelocitySensitivity(velocitySensitivity);
+            strings_[(size_t) i].setNaturalPick(naturalPick);
 
             // Thickest string gets the full amount, thinnest a third of it.
             const float thickness = 1.0f - 0.67f * (float) i / (float) (kNumGuitarStrings - 1);
@@ -619,6 +624,7 @@ private:
     std::atomic<float> couplingAmount_       { 0.0f };
     std::atomic<float> stiffness_            { 0.0f };
     std::atomic<float> widthAmount_          { 0.0f };
+    std::atomic<bool>  naturalPick_          { false };
 
     // Resolved from the atomics above once per block; audio thread only.
     float coupling_ = 0.0f;

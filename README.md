@@ -381,6 +381,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **The guitar picks like a guitar — [§43](docs/PLAN.md).** Every note used to start with random noise, so
+> no two had the same tone. They now start like a pick stroke, repeated notes match, and hammer-ons can be
+> heard. Existing projects keep the old sound until you switch on **Natural pick**.
+>
 > **The master and send bus have the better delay too — [§42](docs/PLAN.md).** Both can follow the song's
 > tempo, bounce from side to side and wear down like tape, and the mastering rack can use the smoother
 > Hall and Room reverbs. Existing projects sound the same until you change them.

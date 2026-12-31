@@ -369,6 +369,7 @@ void AudioEngine::setTrackGuitarSettings(int index, const model::GuitarSettings&
     guitar.setBrightness(settings.brightness);
     guitar.setPickPosition(settings.pickPosition);
     guitar.setPickHardness(settings.pickHardness);
+    guitar.setNaturalPick(settings.naturalPick);
     guitar.setMuteOnNoteOff(settings.muteOnNoteOff);
     guitar.setVelocitySensitivity(settings.velocitySensitivity);
     guitar.setCoupling(settings.stringCoupling);
