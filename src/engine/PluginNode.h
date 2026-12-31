@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
+#include <string>
 
 #include "engine/PluginModule.h"
 
@@ -24,21 +26,33 @@ namespace looper::engine
     can prevent). Stating it is more useful than pretending the discipline
     extends into third-party code.
 */
-class PluginNode final : public EffectProcessor
+class PluginNode final : public EffectProcessor,
+                         private juce::AudioProcessorListener
 {
 public:
+    /** @p instance may be null, for a plugin this machine doesn't have: the node
+        then passes audio through, and keeps its place in the chain. */
     explicit PluginNode(std::unique_ptr<juce::AudioPluginInstance> instance)
         : instance_(std::move(instance))
     {
         // Pre-allocated so processBlock never has to grow it. Insert effects
         // get no MIDI, but processBlock requires a buffer regardless.
         midi_.ensureSize(256);
+
+        defaults_ = saveState();
+        baseline_ = defaults_;
+
+        if (instance_ != nullptr)
+            instance_->addListener(this);
     }
 
     ~PluginNode() override
     {
         if (instance_ != nullptr)
+        {
+            instance_->removeListener(this);
             instance_->releaseResources();
+        }
     }
 
     EffectNodeKind kind() const noexcept override { return EffectNodeKind::Plugin; }
@@ -118,9 +132,75 @@ public:
             instance_->setStateInformation(block.getData(), (int) block.getSize());
     }
 
+    /** Makes the plugin match the settings the document holds, if it doesn't
+        already. Empty means the document has none, so the plugin's defaults.
+        Does nothing when the document hasn't changed, so that syncing after an
+        unrelated edit can't undo a change that hasn't been captured yet. */
+    void loadSettings(const std::string& documentState)
+    {
+        if (documentState == documentState_)
+            return;
+
+        restoreState(documentState.empty() ? defaults_ : documentState);
+        documentState_ = documentState;
+        baseline_      = saveState();
+        changed_.store(false, std::memory_order_relaxed);
+    }
+
+    /** What the document should hold for this plugin, given that it now holds
+        @p documentState. Returns that unchanged unless the plugin really has
+        been changed: many write their state differently from how they read it,
+        and comparing the two would mark every project as edited on opening. */
+    std::string captureSettings(const std::string& documentState)
+    {
+        // Cleared first, so a change made during the read is seen next time.
+        changed_.store(false, std::memory_order_relaxed);
+
+        auto live = saveState();
+        if (live.empty() || (live == baseline_ && documentState == documentState_))
+            return documentState;
+
+        baseline_      = live;
+        documentState_ = live;
+        return live;
+    }
+
+    /** True once the plugin has reported a change. Not every plugin does, so
+        this is for deciding when to look, not whether to save. */
+    bool settingsMayHaveChanged() const noexcept { return changed_.load(std::memory_order_relaxed); }
+
+    /** Carries on from the node this one replaces, including any change that
+        hasn't been captured yet. */
+    void takeOverFrom(const PluginNode& previous)
+    {
+        if (instance_ == nullptr || previous.instance_ == nullptr)
+            return;
+
+        restoreState(previous.saveState());
+        documentState_ = previous.documentState_;
+        baseline_      = previous.baseline_;
+        changed_.store(true, std::memory_order_relaxed);
+    }
+
     juce::AudioPluginInstance* instance() const noexcept { return instance_.get(); }
 
 private:
+    // Either can arrive on any thread, the audio thread included.
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override
+    {
+        changed_.store(true, std::memory_order_relaxed);
+    }
+
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override
+    {
+        changed_.store(true, std::memory_order_relaxed);
+    }
+
+    std::string       defaults_;      // the plugin's state when it was created
+    std::string       documentState_; // what the document held when they last agreed
+    std::string       baseline_;      // what the plugin itself reported then
+    std::atomic<bool> changed_ { false };
+
     SwitchFade                                 fade_;
     std::unique_ptr<juce::AudioPluginInstance> instance_;
     juce::MidiBuffer                           midi_;

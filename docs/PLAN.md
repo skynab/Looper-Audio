@@ -62,6 +62,7 @@ This is a living document. As sections mature they should graduate into their ow
 46. [Takes that line up](#46-takes-that-line-up-implemented)
 47. [Choosing what you record from](#47-choosing-what-you-record-from-implemented)
 48. [Autosave and crash recovery](#48-autosave-and-crash-recovery-implemented)
+49. [Plugins that keep their settings](#49-plugins-that-keep-their-settings-implemented)
 
 ---
 
@@ -3789,5 +3790,33 @@ the first tempo.
 
 - **A recording in progress is not covered.** Finished takes are: they are files already, in
   `Looper-Audio Recordings`, and the snapshot points at them.
-- **Hosted plugins' own settings are not covered**, because projects do not save them either: nothing calls
-  `PluginNode::saveState`.
+- ~~Hosted plugins' own settings are not covered.~~ They are now, and projects save them (§49).
+
+## 49. Plugins that keep their settings (implemented)
+
+The project format always had a place for a hosted plugin's settings, and opening a project restored them, but
+nothing ever read them from the plugin. Every reopened project had its plugins back at their defaults.
+
+- **The document is what counts.** `PluginNode` remembers which settings it last had from the document, and
+  loads new ones only when the document's change. So opening another project with the same plugins, undoing, or
+  deleting a track whose neighbour has the same plugin all end with the right settings. The chain is not
+  rebuilt for any of them, and before this the plugin kept whatever it had.
+- **Changes are captured** before a save, a quit, an undo, and any edit that rebuilds or moves a chain. Every two
+  seconds, plugins that have reported a change are asked too, so the title shows unsaved work and autosave has it.
+- **A run of changes is one undo step** ("Change plugin settings").
+- **Opening a project doesn't mark it as edited**, though many plugins write their state differently from how
+  they read it. A plugin is compared with what it reported after loading, not with what was loaded.
+- **A plugin that isn't installed keeps its slot**, with an empty node. It used to be left out, which moved every
+  later effect up one: they got each other's parameters, and would now have saved each other's settings.
+- **Changing the audio device** rebuilds every chain, and plugins now keep their settings through it.
+
+### Verification
+
+`tests/gui/PluginNodeTests.cpp` runs the node with a pretend plugin, and `tests/app/PluginSettingsCaptureTests.cpp`
+covers the undo steps. **Not checked with a real plugin.**
+
+### Still open
+
+- **A plugin that doesn't report its changes** is only noticed at the next save, quit or edit to the chain, so
+  autosave can miss it.
+- **A plugin whose saved state differs every time it is read** asks to be saved on quitting.

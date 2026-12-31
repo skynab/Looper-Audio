@@ -459,9 +459,10 @@ public:
         with two filters is editable at all. */
     void setTrackEffectSlotParams(int index, int slotIndex, const EffectSlotParams& params);
 
-    /** A hosted plugin in a track's chain, for opening its editor. nullptr if
-        that slot isn't a plugin (or the chain is a rebuild behind). Message
-        thread. */
+    /** A hosted plugin in a track's chain, for opening its editor or reading its
+        settings. nullptr if that slot isn't a plugin (or the chain is a rebuild
+        behind). If the plugin isn't on this machine, the node has no instance.
+        Message thread. */
     PluginNode* trackPluginNode(int index, int slotIndex);
 
     // Master effects (thread-safe atomics; safe to call from the message thread).
@@ -772,7 +773,7 @@ private:
     /** Rebuilds and submits a track's chain from chainStructure_. Message
         thread. Also called when the device (re)starts, since a chain must be
         prepared for the sample rate it will actually run at. */
-    void rebuildTrackEffectChain(int index);
+    void rebuildTrackEffectChain(int index, bool keepPluginSettings);
 
     // Message-thread view of each track's chain: the structure it was built
     // from, and a pointer to the chain last submitted. The pointer is how

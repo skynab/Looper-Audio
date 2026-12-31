@@ -48,6 +48,7 @@
 #include "PianoPane.h"
 #include "PianoRoll.h"
 #include "PluginEditorWindow.h"
+#include "PluginSettingsCapture.h"
 #include "ChordStamp.h"
 #include "ClipLengthRepair.h"
 #include "DragCommit.h"
@@ -528,6 +529,9 @@ private:
 
     // Autosave: a copy of unsaved work for the next launch to offer if this
     // one never ends properly — see RecoverySnapshot.h.
+    void capturePluginSettings(bool onlyIfReported = false);
+    int  pluginCaptureTicks_ = 0;
+
     void updateRecoverySnapshot();
     void writeRecoverySnapshot();
     void offerRecovery(std::vector<RecoveryStore::Orphan> orphans);

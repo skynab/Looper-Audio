@@ -434,6 +434,9 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **Plugins keep their settings — [§49](docs/PLAN.md).** What you change in a plugin's own window is saved
+> with the project and in presets, can be undone, and is covered by autosave.
+>
 > **A crash no longer takes your work with it — [§48](docs/PLAN.md).** Unsaved changes are copied to
 > a recovery file about every ten seconds, never over your own project. If the app doesn't close
 > properly, the next launch offers to restore them.

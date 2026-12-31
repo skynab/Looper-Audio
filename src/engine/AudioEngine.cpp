@@ -698,7 +698,7 @@ void AudioEngine::setTrackSynthCharacter(int index, float unisonWidth, float ana
         tracks_[(size_t) index].synth.setCharacter(unisonWidth, analog, filterKeyTrack, filterSteep);
 }
 
-void AudioEngine::rebuildTrackEffectChain(int index)
+void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
 {
     if (index < 0 || index >= kMaxTracks)
         return;
@@ -726,8 +726,9 @@ void AudioEngine::rebuildTrackEffectChain(int index)
                 // Instantiated here, on the message thread: loading a binary
                 // and running third-party initialisation must never happen
                 // under the audio thread. A plugin this machine doesn't have
-                // simply leaves a gap in the chain rather than failing the
-                // load — the document still remembers which one it wanted.
+                // gets an empty node rather than failing the load — the
+                // document still remembers which one it wanted, and slots after
+                // it keep their positions.
                 std::string error;
                 auto instance = pluginHost_.createInstance(spec.pluginFormat, spec.pluginIdentifier,
                                                            rateForPlugins > 0.0 ? rateForPlugins : 48000.0,
@@ -735,11 +736,16 @@ void AudioEngine::rebuildTrackEffectChain(int index)
                 if (instance == nullptr)
                 {
                     DBG("plugin unavailable: " << spec.pluginIdentifier.c_str() << " (" << error.c_str() << ")");
-                    break;
                 }
 
                 auto node = std::make_unique<PluginNode>(std::move(instance));
-                node->restoreState(spec.pluginState);
+
+                auto* previous = keepPluginSettings ? trackPluginNode(index, (int) chain->size()) : nullptr;
+                if (previous != nullptr && previous->instance() != nullptr)
+                    node->takeOverFrom(*previous);
+                else
+                    node->loadSettings(spec.pluginState);
+
                 chain->add(std::move(node));
                 break;
             }
@@ -774,10 +780,19 @@ bool AudioEngine::setTrackEffectChain(int index, const std::vector<EffectSlotSpe
         sameShape = existing[i].sameShapeAs(slots[i]);
 
     if (sameShape)
+    {
+        // The same plugins needn't mean the same settings: this may be another
+        // project, an undo, or a neighbouring track moved up after a delete.
+        for (size_t i = 0; i < slots.size(); ++i)
+            if (auto* node = trackPluginNode(index, (int) i))
+                node->loadSettings(slots[i].pluginState);
+
+        chainStructure_[(size_t) index] = slots;
         return false;
+    }
 
     chainStructure_[(size_t) index] = slots;
-    rebuildTrackEffectChain(index);
+    rebuildTrackEffectChain(index, false);
     return true;
 }
 
@@ -1402,8 +1417,10 @@ void AudioEngine::prepareAll(double sampleRate, int blockSize)
     // submitted before the device started (or before a rate change) was
     // prepared for the wrong rate, or not at all. Rebuilding here guarantees
     // it; device starts are rare enough that the cost doesn't matter.
+    // Plugins carry over what they are set to now, which the document may not
+    // have caught up with.
     for (int i = 0; i < kMaxTracks; ++i)
-        rebuildTrackEffectChain(i);
+        rebuildTrackEffectChain(i, true);
 
     filePlayer_.prepare(sampleRate, blockSize);
     masterFilter_.prepare(sampleRate, blockSize);

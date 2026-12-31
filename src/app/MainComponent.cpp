@@ -1508,8 +1508,8 @@ void MainComponent::menuItemSelected(int menuItemID, int)
             break;
         case 8:  importMidiFileDialog(); break;
         case 9:  exportMidiFileDialog(); break;
-        case 10: history_.undo(); refreshFromModel(); break;
-        case 11: history_.redo(); refreshFromModel(); break;
+        case 10: capturePluginSettings(); history_.undo(); refreshFromModel(); break;
+        case 11: capturePluginSettings(); history_.redo(); refreshFromModel(); break;
         case 12: pianoRoll_.clear(); break;
         case 13: setProjectRootFolderDialog(); break;
         case 14: buildDefaultDockLayout(); saveDockLayout(); break;
@@ -2584,6 +2584,8 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
+    capturePluginSettings();
+
     const int index = selectedTrackIndex_;
     history_.edit("Add effect", [index, kind, &plugin](model::Song& s)
     {
@@ -2611,6 +2613,8 @@ void MainComponent::removeEffectSlot(int slotIndex)
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
+    capturePluginSettings();
+
     const int index = selectedTrackIndex_;
     history_.edit("Remove effect", [index, slotIndex](model::Song& s)
     {
@@ -2635,6 +2639,8 @@ void MainComponent::moveEffectSlot(int slotIndex, int delta)
 {
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
+
+    capturePluginSettings();
 
     const int index = selectedTrackIndex_;
     history_.edit("Reorder effects", [index, slotIndex, delta](model::Song& s)
@@ -2971,6 +2977,7 @@ void MainComponent::deleteTrackAt(int trackIndex)
     const auto name = track.name.empty() ? ("track " + juce::String(trackIndex + 1))
                                          : ("\"" + juce::String(track.name) + "\"");
 
+    capturePluginSettings();
     history_.edit("Delete track", [trackId](model::Song& s) { model::removeTrack(s, trackId); });
 
     selectTrackAndRefreshAll(selectionAfterTrackRemoved(selectedTrackIndex_, trackIndex,
@@ -3013,6 +3020,7 @@ void MainComponent::duplicateTrackAt(int trackIndex)
 
     const auto sourceName = juce::String(song.tracks[(size_t) trackIndex].name);
 
+    capturePluginSettings();
     history_.edit("Duplicate track", [trackIndex](model::Song& s)
     {
         model::duplicateTrack(s, trackIndex);
@@ -3238,6 +3246,7 @@ void MainComponent::applyGuitarTone(engine::GuitarTone tone)
 
     const int trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForGuitarTone(tone);
+    capturePluginSettings();
     history_.edit(std::string(engine::guitarToneName(tone)) + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -3266,6 +3275,7 @@ void MainComponent::applyPianoTone(engine::PianoTone tone)
 
     const int  trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForPianoTone(tone);
+    capturePluginSettings();
     history_.edit(std::string(engine::pianoToneName(tone)) + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -3296,6 +3306,7 @@ void MainComponent::applySynthTone(engine::SynthTone tone)
 
     const int  trackIndex = selectedTrackIndex_;
     const auto preset     = model::presetForSynthTone(tone);
+    capturePluginSettings();
     history_.edit(preset.name + " Tone", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -6125,6 +6136,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     // are handled apart from the commands that don't.
     if (key == keys::undo || key == keys::redo || key == keys::redoAlt)
     {
+        capturePluginSettings();
+
         const bool undoing = (key == keys::undo);
         const auto action  = undoing ? history_.undoLabel() : history_.redoLabel();
         const bool did     = undoing ? history_.canUndo() : history_.canRedo();
@@ -7217,6 +7230,8 @@ void MainComponent::savePresetDialog()
                 if (name.isEmpty())
                     return;
 
+                self->capturePluginSettings();
+
                 const auto& song = self->history_.current();
                 if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
                     return;
@@ -7263,6 +7278,7 @@ void MainComponent::applyPreset(int index)
     }
 
     const int trackIndex = selectedTrackIndex_;
+    capturePluginSettings();
     history_.edit("Load preset \"" + preset.name + "\"", [trackIndex, preset](model::Song& s)
     {
         auto& track = s.tracks[(size_t) trackIndex];
@@ -7728,6 +7744,8 @@ void MainComponent::updateWindowTitle()
     edit made while the file chooser was up still counts as unsaved. */
 bool MainComponent::writeProjectTo(const juce::File& file)
 {
+    capturePluginSettings();
+
     const auto stateWritten = history_.stateId();
     const std::string text  = model::serialize(history_.current());
 
@@ -7792,6 +7810,8 @@ void MainComponent::saveProjectAs(std::function<void(bool)> onDone)
     the destructive action doesn't happen. */
 void MainComponent::confirmDiscardChanges(std::function<void()> onProceed)
 {
+    capturePluginSettings(); // a change there is something to lose too
+
     if (! hasUnsavedChanges())
     {
         if (onProceed)
@@ -7869,6 +7889,43 @@ void MainComponent::showLoadedSong(const model::Song& song)
     post(Cmd::SetTempo, song.bpm);
     refreshFromModel();
     pushTempoMap();
+}
+
+/** Brings the document up to date with changes made in plugins' own windows.
+
+    Called before anything that writes the document out, and before any edit that
+    rebuilds a chain or moves one to another track, since both take plugins'
+    settings from the document. @p onlyIfReported asks only the plugins that have
+    said something changed, which is cheap enough for the timer. */
+void MainComponent::capturePluginSettings(bool onlyIfReported)
+{
+    // The render may be rebuilding chains on its own thread. The plugins keep
+    // their settings, so the next capture finds them.
+    if (offlineRenderInProgress_)
+        return;
+
+    std::vector<CapturedPluginSettings> captured;
+
+    const auto& tracks = history_.current().tracks;
+    for (size_t t = 0; t < tracks.size(); ++t)
+    {
+        const auto& chain = tracks[t].effectChain;
+        for (size_t s = 0; s < chain.size(); ++s)
+        {
+            if (chain[s].kind != model::EffectKind::Plugin)
+                continue;
+
+            auto* node = engine_.trackPluginNode((int) t, (int) s);
+            if (node == nullptr || (onlyIfReported && ! node->settingsMayHaveChanged()))
+                continue;
+
+            auto state = node->captureSettings(chain[s].plugin.state);
+            if (state != chain[s].plugin.state)
+                captured.push_back({ (int) t, (int) s, std::move(state) });
+        }
+    }
+
+    commitPluginSettings(history_, captured);
 }
 
 /** Keeps the recovery snapshot in step with the document. Called every timer
@@ -8575,6 +8632,15 @@ void MainComponent::timerCallback()
     {
         midiRescanTicks_ = 0;
         engine_.refreshMidiInputs();
+    }
+
+    // Every two seconds, as a plugin's state can be large. Not while the mouse
+    // is down: a knob is still moving, or a drag here is about to commit.
+    if (++pluginCaptureTicks_ >= 60
+        && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+    {
+        pluginCaptureTicks_ = 0;
+        capturePluginSettings(true);
     }
     updateWindowTitle();
     stopAtEndOfArrangement();
