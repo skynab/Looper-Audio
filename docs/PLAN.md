@@ -3410,7 +3410,7 @@ part can move within a note. The theremin, the synth and the guitar follow them.
 ### Editing
 
 The strip under the piano roll was velocity only. Its label now opens a menu: volume and bend on
-synth, guitar and theremin tracks, pedal on piano tracks. Dragging draws, right-dragging erases, and a
+synth, guitar and theremin tracks, pedal on piano and synth tracks. Dragging draws, right-dragging erases, and a
 click sets one step. Only the stretch drawn over changes. Bend catches at the centre, because
 nobody can put a note back exactly in tune by eye.
 
@@ -3428,4 +3428,21 @@ Project format v45.
 - **The piano and drums ignore bend and volume**, so those lanes are not offered there.
 - **One wheel moves every held guitar string alike.** Bending one note of a held pair against the
   other needs a bend per note, which a pattern cannot hold.
-- **MIDI file import and export still carry notes only.**
+- **MIDI files leave out drums, session clips, palm mutes and track names**, and import a drum part as
+  a synth.
+
+### MIDI files
+
+Import and export carry bend, volume and the pedal both ways (`MidiFileIO.h`).
+
+- **Export covers synth, guitar, piano and theremin tracks.** It was synth only, so there was no
+  pedalling to write. Each track gets a channel of its own, because bend and volume act on a whole
+  channel, and pianos and guitars are named as such.
+- **A clip is written as it plays**, its pattern looped for the clip's length. Only the first time
+  round used to be written.
+- **Import splits by channel.** The simplest files hold every part on one track, and read as a whole
+  one part's fade would turn down the rest. Parts the file calls a piano or a guitar become one.
+- **The file's own bend range is honoured**, and anything past two semitones is limited and reported.
+- **Channel volume and expression multiply.** One that never moves sets the track's fader instead of
+  drawing a flat line in every clip.
+- **The synth has a pedal lane too.** It always followed the pedal, so an imported one must be visible.

@@ -3818,7 +3818,7 @@ static std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
     using Lane = PianoRoll::Lane;
     switch (type)
     {
-        case model::TrackType::Instrument:
+        case model::TrackType::Instrument: return { Lane::Velocity, Lane::Volume, Lane::Bend, Lane::Pedal };
         case model::TrackType::Guitar:
         case model::TrackType::Theremin: return { Lane::Velocity, Lane::Volume, Lane::Bend };
         case model::TrackType::Piano:    return { Lane::Velocity, Lane::Pedal };
@@ -6165,6 +6165,11 @@ void MainComponent::importMidiFileDialog()
                  + juce::String(history_.current().bpm, 1) + " BPM";
         if (result.extraTempoEventsIgnored > 0)
             msg += " (" + juce::String(result.extraTempoEventsIgnored) + " further tempo change(s) not imported)";
+        if (result.tracksWithBendsLimited > 0)
+            msg += " (bends limited to 2 semitones on " + juce::String(result.tracksWithBendsLimited) + " track(s))";
+        if (result.tracksWithControlsDropped > 0)
+            msg += " (bend and volume moves left out on " + juce::String(result.tracksWithControlsDropped)
+                 + " piano track(s))";
         showStatus(msg);
     });
 }
@@ -6186,7 +6191,7 @@ void MainComponent::exportMidiFileDialog()
         if (ok)
             showStatus("Exported: " + file.getFileName());
         else
-            showError("MIDI export failed (no instrument track has any notes)");
+            showError("MIDI export failed (it needs notes on a synth, guitar, piano or theremin track)");
     });
 }
 

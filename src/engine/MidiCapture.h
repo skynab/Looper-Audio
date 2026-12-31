@@ -212,11 +212,15 @@ struct MidiCapture
         rather than that it drifted slowly to its next value: the old value is
         held right up to the next movement. It starts at @p neutral, because
         where a control sat before it first moved is not known.
+
+        Except when it moves by the least it can. That is a slow, steady fade,
+        and holding would turn it into a staircase.
     */
     static std::vector<ControlPoint> curveFromEvents(std::vector<TimedMidiEvent> events, CapturedControl control,
                                                      double clipLengthBeats, float neutral)
     {
-        constexpr double kStillBeats = 1.0 / 16.0;
+        constexpr double kStillBeats   = 1.0 / 16.0;
+        constexpr float  kSmallestStep = 0.01f; // a little over one in 127
 
         std::stable_sort(events.begin(), events.end(),
                          [](const TimedMidiEvent& a, const TimedMidiEvent& b)
@@ -230,7 +234,7 @@ struct MidiCapture
 
             const double beat = std::max(0.0, event.beats);
             const auto   last = points.back();
-            if (beat - last.beat > kStillBeats)
+            if (beat - last.beat > kStillBeats && std::abs(event.controlValue - last.value) > kSmallestStep)
                 points.push_back({ beat, last.value });
             points.push_back({ beat, event.controlValue });
         }

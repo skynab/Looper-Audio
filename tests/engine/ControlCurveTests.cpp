@@ -176,3 +176,15 @@ TEST_CASE("The theremin bends and swells within one note", "[engine][theremin]")
     pitchOf(voice, 9600, rate);
     REQUIRE(near(pitchOf(voice, 48000, rate), 440.0, 1.5));
 }
+
+TEST_CASE("A slow fade stays a slope, not a staircase", "[engine][midicapture]")
+{
+    // One step of 127 every quarter beat: too far apart to look like movement.
+    std::vector<TimedMidiEvent> events;
+    for (int i = 0; i <= 127; ++i)
+        events.push_back(moved(CapturedControl::Volume, i * 0.25, 1.0f - (float) i / 127.0f));
+
+    const auto fade = MidiCapture::curveFromEvents(events, CapturedControl::Volume, 32.0, 1.0f);
+    REQUIRE(fade.size() < 6);
+    REQUIRE(near(ControlCurve::valueAt(fade, 16.0, 1.0f), 1.0 - 64.0 / 127.0, 0.01));
+}

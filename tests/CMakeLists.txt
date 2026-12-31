@@ -95,6 +95,7 @@ if (LOOPER_BUILD_APP)
     gui/FretboardPaneTests.cpp
     gui/ArrangementViewTests.cpp
     gui/ArticulationTests.cpp
+    gui/MidiFileTests.cpp
     gui/AudioExportTests.cpp
   gui/AudioEditorPaneTests.cpp
   gui/AudioFileTypesTests.cpp
