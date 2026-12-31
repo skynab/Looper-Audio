@@ -1311,3 +1311,50 @@ TEST_CASE("A hand-added pad in an older file is read correctly", "[model][serial
     REQUIRE(pad.sound.empty());
     REQUIRE(pad.samplePath == "samples/Big Hit.wav");
 }
+
+TEST_CASE("Bend and volume curves round-trip", "[model][serialization]")
+{
+    Song song;
+    const int trackId = addTrack(song, TrackType::Theremin, "Theremin").id;
+
+    Clip clip;
+    clip.type = ClipType::Instrument;
+    clip.pattern.notes.push_back({ 0.0, 1.0, 60, 0.8f });
+    clip.pattern.bend   = { { 0.0, 0.0f }, { 1.5, -0.75f }, { 1.5, 0.25f } };
+    clip.pattern.volume = { { 0.25, 0.5f } };
+    addClip(song, trackId, clip);
+
+    Song        restored;
+    std::string error;
+    REQUIRE(deserialize(serialize(song), restored, &error));
+    const auto& pattern = findTrack(restored, trackId)->clips[0].pattern;
+    REQUIRE(pattern.bend == clip.pattern.bend); // the jump at 1.5 in the right order
+    REQUIRE(pattern.volume == clip.pattern.volume);
+    REQUIRE(pattern.notes.size() == 1);
+}
+
+TEST_CASE("A file from before the curves loads without them", "[model][serialization]")
+{
+    Song song;
+    const int trackId = addTrack(song, TrackType::Instrument, "Synth").id;
+    Clip clip;
+    clip.type = ClipType::Instrument;
+    clip.pattern.notes.push_back({ 0.0, 1.0, 60, 0.8f });
+    addClip(song, trackId, clip);
+
+    std::string text = serialize(song);
+    for (const std::string line : { "BENDS 0\n", "VOLUMES 0\n" })
+    {
+        const auto at = text.find(line);
+        REQUIRE(at != std::string::npos);
+        text.erase(at, line.size());
+    }
+
+    Song        restored;
+    std::string error;
+    REQUIRE(deserialize(text, restored, &error));
+    const auto& pattern = findTrack(restored, trackId)->clips[0].pattern;
+    REQUIRE(pattern.notes.size() == 1);
+    REQUIRE(pattern.bend.empty());
+    REQUIRE(pattern.volume.empty());
+}

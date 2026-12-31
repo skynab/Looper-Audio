@@ -74,6 +74,14 @@ struct SynthVoiceSettings
     float outputGain = 1.0f;
 };
 
+/** Where the pitch wheel and the volume are, shared by every voice of a synth.
+    Audio thread only. */
+struct SynthPerformance
+{
+    double bendRatio = 1.0; // multiplies every oscillator's frequency
+    float  gain      = 1.0f;
+};
+
 /**
     A single polyphonic voice: an oscillator (selectable waveform, optional
     unison stack and sub-oscillator) shaped by an ADSR envelope, optionally
@@ -98,6 +106,9 @@ class SynthVoice final : public juce::SynthesiserVoice
 {
 public:
     using Waveform = engine::Waveform; // keeps "SynthVoice::Waveform" spellings valid
+
+    /** @p performance must outlive the voice. */
+    void setPerformance(const SynthPerformance* performance) noexcept { performance_ = performance; }
 
     void setADSR(const juce::ADSR::Parameters& params) { adsr_.setParameters(params); }
 
@@ -144,6 +155,13 @@ public:
         subPhase_ = 0.0;
         for (auto& p : unisonPhases_)
             p = 0.0;
+
+        // A new note starts where the wheel already is, rather than sliding there.
+        if (performance_ != nullptr)
+        {
+            bendRatio_       = performance_->bendRatio;
+            performanceGain_ = performance_->gain;
+        }
     }
 
     void stopNote(float /*velocity*/, bool allowTailOff) override
@@ -182,7 +200,8 @@ public:
 
         // Held as a member so renderWaveform() can see it: PolyBLEP needs to
         // know how far one sample advances the phase to size its correction.
-        increment_ = juce::MathConstants<double>::twoPi * frequency_ / getSampleRate();
+        const double unbentIncrement = juce::MathConstants<double>::twoPi * frequency_ / getSampleRate();
+        performanceCoeff_ = 1.0 - std::exp(-1.0 / (kPerformanceSmoothSeconds * getSampleRate()));
 
         const bool useGeneralPath = unisonVoices_ > 1 || subOscEnabled_ || filterEnvAmount_ != 0.0f;
 
@@ -190,8 +209,13 @@ public:
         {
             for (int i = 0; i < numSamples; ++i)
             {
+                // Exactly 1 with the wheel and volume at rest, which leaves the
+                // output bit for bit what it was before they existed.
+                advancePerformance();
+                increment_ = unbentIncrement * bendRatio_;
+
                 const float env = adsr_.getNextSample();
-                float       sample = renderWaveform() * env * level_ * 0.3f * outputGain_;
+                float       sample = renderWaveform() * env * level_ * 0.3f * outputGain_ * performanceGain_;
                 if (filterEnabled_)
                     sample = filter_.processSample(sample);
 
@@ -215,18 +239,21 @@ public:
 
         for (int i = 0; i < numSamples; ++i)
         {
+            advancePerformance();
+
             const float env       = adsr_.getNextSample();
             const float filterEnv = filterEnv_.getNextSample();
 
             float oscSum = 0.0f;
             for (int u = 0; u < unisonVoices_; ++u)
-                oscSum += Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u], unisonIncrements_[u]);
+                oscSum += Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u],
+                                             unisonIncrements_[u] * bendRatio_);
             oscSum /= (float) unisonVoices_;
 
             if (subOscEnabled_)
-                oscSum += subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_);
+                oscSum += subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_ * bendRatio_);
 
-            float sample = oscSum * env * level_ * 0.3f * outputGain_;
+            float sample = oscSum * env * level_ * 0.3f * outputGain_ * performanceGain_;
 
             if (filterEnabled_)
             {
@@ -238,11 +265,11 @@ public:
 
             for (int u = 0; u < unisonVoices_; ++u)
             {
-                unisonPhases_[u] += unisonIncrements_[u];
+                unisonPhases_[u] += unisonIncrements_[u] * bendRatio_;
                 if (unisonPhases_[u] >= 1.0)
                     unisonPhases_[u] -= 1.0;
             }
-            subPhase_ += subIncrement_;
+            subPhase_ += subIncrement_ * bendRatio_;
             if (subPhase_ >= 1.0)
                 subPhase_ -= 1.0;
 
@@ -258,6 +285,23 @@ public:
     }
 
 private:
+    /** Eases towards the wheel and volume, which arrive in steps, and lands on
+        them exactly. */
+    void advancePerformance() noexcept
+    {
+        if (performance_ == nullptr
+            || (bendRatio_ == performance_->bendRatio && performanceGain_ == performance_->gain))
+            return;
+
+        bendRatio_ += (performance_->bendRatio - bendRatio_) * performanceCoeff_;
+        if (std::abs(performance_->bendRatio - bendRatio_) < 1.0e-7)
+            bendRatio_ = performance_->bendRatio;
+
+        performanceGain_ += (performance_->gain - performanceGain_) * (float) performanceCoeff_;
+        if (std::abs(performance_->gain - performanceGain_) < 1.0e-5f)
+            performanceGain_ = performance_->gain;
+    }
+
     /** Band-limited waveform generation (see engine::Oscillator, where the
         anti-aliasing lives and is measured). Used by the fast path only.
 
@@ -333,6 +377,12 @@ private:
     double     increment_ = 0.0; // radians per sample, refreshed each block (fast path only)
     double     frequency_ = 440.0;
     float      level_     = 0.0f;
+
+    static constexpr double kPerformanceSmoothSeconds = 0.004;
+    const SynthPerformance* performance_      = nullptr;
+    double                  bendRatio_        = 1.0;
+    float                   performanceGain_  = 1.0f;
+    double                  performanceCoeff_ = 1.0;
 
     Waveform             waveform_      = Waveform::Sine;
     bool                 filterEnabled_ = false;

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
+#include "engine/ControlCurve.h"
 #include "engine/Pattern.h"
 
 namespace looper::engine
@@ -21,6 +23,9 @@ namespace looper::engine
     pairing rules below are subtle enough that this matters.
 */
 
+/** What a captured event that is neither a note nor the pedal moved. */
+enum class CapturedControl { None, Bend, Volume };
+
 /** One captured note event, timed in samples on the transport's timeline —
     what the audio thread pushes across the ring buffer, so it is a POD and
     trivially copyable by requirement, not just by habit. */
@@ -35,6 +40,11 @@ struct RecordedMidiEvent
         and the note fields mean nothing. */
     bool    isPedal     = false;
     bool    pedalDown   = false;
+
+    /** A wheel or volume movement, to controlValue: -1..1 for bend, 0..1 for
+        volume. The note and pedal fields mean nothing. */
+    CapturedControl control      = CapturedControl::None;
+    float           controlValue = 0.0f;
 
     bool operator==(const RecordedMidiEvent&) const = default;
 };
@@ -51,6 +61,9 @@ struct TimedMidiEvent
     bool   noteOn     = false;
     bool   isPedal    = false;
     bool   pedalDown  = false;
+
+    CapturedControl control      = CapturedControl::None;
+    float           controlValue = 0.0f;
 
     bool operator==(const TimedMidiEvent&) const = default;
 };
@@ -110,8 +123,8 @@ struct MidiCapture
 
         for (const auto& event : events)
         {
-            if (event.isPedal)
-                continue; // see pedalsFromEvents
+            if (event.isPedal || event.control != CapturedControl::None)
+                continue; // see pedalsFromEvents and curveFromEvents
 
             const bool isNoteOn = event.noteOn && event.velocity > 0.0f;
 
@@ -178,7 +191,7 @@ struct MidiCapture
 
         for (const auto& event : events)
         {
-            if (! event.isPedal || event.pedalDown == down || event.beats >= clipLengthBeats)
+            if (! event.isPedal || event.control != CapturedControl::None || event.pedalDown == down || event.beats >= clipLengthBeats)
                 continue;
 
             down = event.pedalDown;
@@ -190,6 +203,38 @@ struct MidiCapture
                                false });
 
         return pedals;
+    }
+
+    /**
+        One control's movements in @p events as a curve, thinned.
+
+        A wheel says nothing while it is still, so a gap means it stayed put
+        rather than that it drifted slowly to its next value: the old value is
+        held right up to the next movement. It starts at @p neutral, because
+        where a control sat before it first moved is not known.
+    */
+    static std::vector<ControlPoint> curveFromEvents(std::vector<TimedMidiEvent> events, CapturedControl control,
+                                                     double clipLengthBeats, float neutral)
+    {
+        constexpr double kStillBeats = 1.0 / 16.0;
+
+        std::stable_sort(events.begin(), events.end(),
+                         [](const TimedMidiEvent& a, const TimedMidiEvent& b)
+                         { return a.beats < b.beats; });
+
+        std::vector<ControlPoint> points { { 0.0, neutral } };
+        for (const auto& event : events)
+        {
+            if (event.control != control || event.beats >= clipLengthBeats)
+                continue;
+
+            const double beat = std::max(0.0, event.beats);
+            const auto   last = points.back();
+            if (beat - last.beat > kStillBeats)
+                points.push_back({ beat, last.value });
+            points.push_back({ beat, event.controlValue });
+        }
+        return ControlCurve::tidy(std::move(points), neutral);
     }
 
     /** Rounds @p beats up to the next whole bar, given @p quartersPerBar.

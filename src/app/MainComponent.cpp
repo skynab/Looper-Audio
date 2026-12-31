@@ -3521,6 +3521,11 @@ void MainComponent::setPatternBars(int bars)
         notes.erase(std::remove_if(notes.begin(), notes.end(),
                                    [lengthBeats](const engine::Note& n) { return n.startBeats >= lengthBeats; }),
                     notes.end());
+
+        // The pedal too, and it must end up lifted or the loop never damps.
+        clip.pattern.pedals = engine::ControlCurve::tidyPedals(clip.pattern.pedals, lengthBeats);
+        clip.pattern.bend   = engine::ControlCurve::trimmed(clip.pattern.bend, lengthBeats, 0.0f);
+        clip.pattern.volume = engine::ControlCurve::trimmed(clip.pattern.volume, lengthBeats, 1.0f);
     });
 
     syncEngineTracks();
@@ -3807,6 +3812,19 @@ void MainComponent::syncEngineTracks()
     updateLoopRegion();
 }
 
+/** Which of the piano roll's lanes do anything on a track of @p type. */
+static std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
+{
+    using Lane = PianoRoll::Lane;
+    switch (type)
+    {
+        case model::TrackType::Instrument:
+        case model::TrackType::Theremin: return { Lane::Velocity, Lane::Volume, Lane::Bend };
+        case model::TrackType::Piano:    return { Lane::Velocity, Lane::Pedal };
+        default:                         return { Lane::Velocity };
+    }
+}
+
 void MainComponent::refreshPianoRollForSelected()
 {
     pianoRoll_.setPattern(currentPattern());
@@ -3825,6 +3843,7 @@ void MainComponent::refreshPianoRollForSelected()
     {
         const auto& track = song.tracks[(size_t) selectedTrackIndex_];
         pianoRoll_.setTrackInfo(track.name, track.colour);
+        pianoRoll_.setLanes(lanesForTrack(track.type));
     }
 
     const bool isDrum = selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount()
@@ -6885,6 +6904,8 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
         converted.noteOn     = event.noteOn;
         converted.isPedal    = event.isPedal;
         converted.pedalDown  = event.pedalDown;
+        converted.control      = event.control;
+        converted.controlValue = event.controlValue;
         timed.push_back(converted);
     }
 
@@ -6908,6 +6929,14 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
     const double lengthBeats = engine::MidiCapture::clipLengthForTake(
         contentEnd, juce::jmax(1.0, uiTempoMap_.quartersPerBar()));
 
+    // Only for instruments that respond to them: on any other they would sit in
+    // the clip unheard, and with no lane to show them.
+    const auto lanes  = lanesForTrack(history_.current().tracks[(size_t) targetTrack].type);
+    const bool curves = std::find(lanes.begin(), lanes.end(), PianoRoll::Lane::Bend) != lanes.end();
+    auto bend   = curves ? engine::MidiCapture::curveFromEvents(timed, engine::CapturedControl::Bend, lengthBeats, 0.0f)
+                         : std::vector<engine::ControlPoint> {};
+    auto volume = curves ? engine::MidiCapture::curveFromEvents(timed, engine::CapturedControl::Volume, lengthBeats, 1.0f)
+                         : std::vector<engine::ControlPoint> {};
     auto pedals = engine::MidiCapture::pedalsFromEvents(std::move(timed), lengthBeats);
 
     const int noteCount = (int) notes.size();
@@ -6927,6 +6956,8 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
         clip.pattern.lengthBeats = lengthBeats;
         clip.pattern.notes       = std::move(notes);
         clip.pattern.pedals      = std::move(pedals);
+        clip.pattern.bend        = std::move(bend);
+        clip.pattern.volume      = std::move(volume);
 
         track.clips.push_back(clip);
         newClipIndex = (int) track.clips.size() - 1;

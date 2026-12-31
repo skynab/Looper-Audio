@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -107,8 +108,10 @@ namespace looper::model
       44  DPAD gains the pad's built-in sound before its path ("-" for none,
           which is every older pad), and its label is now escaped. Before that
           a pad added by hand ("Pad 5") wrote its space unescaped, shifting
-          every field after it; those are recognised and read correctly. */
-inline constexpr int kFormatVersion = 44;
+          every field after it; those are recognised and read correctly.
+      45  + BENDS/BEND and VOLUMES/VOLUME after a clip's pedals: its pitch-bend
+          and volume curves. Absent in older files, which had neither. */
+inline constexpr int kFormatVersion = 45;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -147,6 +150,15 @@ namespace detail
         return buffer;
     }
 
+    /** A curve as "<tag>S <count>" and then one "<tag> <beat> <value>" each. */
+    inline void writeCurve(std::ostringstream& out, const std::string& tag,
+                           const std::vector<engine::ControlPoint>& curve)
+    {
+        out << tag << "S " << curve.size() << "\n";
+        for (const auto& point : curve)
+            out << tag << " " << num(point.beat) << " " << num((double) point.value) << "\n";
+    }
+
     /** One clip record: its header plus its note list. Shared by the
         arrangement's clips and the session grid's, so the two can't drift. */
     inline void writeClip(std::ostringstream& out, const Clip& clip)
@@ -165,6 +177,9 @@ namespace detail
         out << "PEDALS " << clip.pattern.pedals.size() << "\n";
         for (const auto& pedal : clip.pattern.pedals)
             out << "PEDAL " << num(pedal.beat) << " " << (pedal.down ? 1 : 0) << "\n";
+
+        writeCurve(out, "BEND", clip.pattern.bend);
+        writeCurve(out, "VOLUME", clip.pattern.volume);
 
         out << "NOTES " << clip.pattern.notes.size() << "\n";
 
@@ -529,6 +544,29 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 clip.pattern.pedals.push_back(pedal);
             }
         }
+
+        // Optional: absent before v45. Sorted because playback searches them.
+        const auto readCurve = [&](const std::string& tag, std::vector<engine::ControlPoint>& curve)
+        {
+            if (! readTagged((tag + "S").c_str(), rest))
+                return true;
+            const int count = std::atoi(rest.c_str());
+            for (int i = 0; i < count; ++i)
+            {
+                if (! readTagged(tag.c_str(), rest))
+                    return false;
+                std::istringstream cs(rest);
+                double beat = 0.0, value = 0.0;
+                cs >> beat >> value;
+                curve.push_back({ beat, (float) value });
+            }
+            std::stable_sort(curve.begin(), curve.end(),
+                             [](const engine::ControlPoint& a, const engine::ControlPoint& b)
+                             { return a.beat < b.beat; });
+            return true;
+        };
+        if (! readCurve("BEND", clip.pattern.bend) || ! readCurve("VOLUME", clip.pattern.volume))
+            return false;
 
         if (! readTagged("NOTES", rest))
             return false;

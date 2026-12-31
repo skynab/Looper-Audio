@@ -4,6 +4,9 @@
 
 #include <app/PianoRoll.h>
 
+#include <cmath>
+#include <vector>
+
 using namespace looper;
 
 namespace
@@ -515,4 +518,120 @@ TEST_CASE("A click just above the header hits nothing", "[gui][pianoroll]")
     // negative row, which cellAt() reports as "not on the grid" — same
     // as clicking above the grid always has, header or not.
     REQUIRE(roll.pattern().notes.empty());
+}
+
+namespace
+{
+    using Lane = PianoRoll::Lane;
+
+    juce::MouseEvent laneEvent(PianoRoll& roll, juce::Point<float> at, bool right = false)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return { juce::Desktop::getInstance().getMainMouseSource(), at,
+                 juce::ModifierKeys(right ? juce::ModifierKeys::rightButtonModifier
+                                          : juce::ModifierKeys::leftButtonModifier),
+                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &roll, &roll, now, at, now, 1, false };
+    }
+
+    /** Drags through @p points, given as fractions of the lane from top left. */
+    void dragLane(PianoRoll& roll, const std::vector<juce::Point<float>>& points, bool right = false)
+    {
+        const auto lane = roll.laneBoundsForTesting();
+        const auto at   = [&](juce::Point<float> p)
+        { return laneEvent(roll, { lane.getX() + p.x * lane.getWidth(), lane.getY() + p.y * lane.getHeight() }, right); };
+
+        roll.mouseDown(at(points.front()));
+        for (size_t i = 1; i < points.size(); ++i)
+            roll.mouseDrag(at(points[i]));
+        roll.mouseUp(at(points.back()));
+    }
+
+    void openLane(PianoRoll& roll, Lane lane)
+    {
+        roll.setSize(840, 400);
+        engine::Pattern pattern;
+        pattern.lengthBeats = 4.0;
+        roll.setPattern(pattern);
+        roll.setLanes({ Lane::Velocity, Lane::Volume, Lane::Bend, Lane::Pedal });
+        roll.setLane(lane);
+    }
+}
+
+TEST_CASE("Drawing in the volume lane makes a swell, as one edit", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Volume);
+
+    int             edits = 0;
+    engine::Pattern reported;
+    roll.onChange = [&](const engine::Pattern& p) { ++edits; reported = p; };
+
+    dragLane(roll, { { 0.0f, 1.0f }, { 0.25f, 0.5f }, { 0.5f, 0.0f } });
+    REQUIRE(edits == 1);
+    REQUIRE(engine::ControlCurve::valueAt(reported.volume, 0.0, 1.0f) < 0.05f);
+    REQUIRE(std::abs(engine::ControlCurve::valueAt(reported.volume, 1.0, 1.0f) - 0.5f) < 0.06f);
+    REQUIRE(engine::ControlCurve::valueAt(reported.volume, 3.0, 1.0f) == 1.0f);
+    REQUIRE(reported.notes.empty()); // it did not reach the grid
+    REQUIRE(reported.bend.empty());
+}
+
+TEST_CASE("Going back over a stroke corrects it", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Volume);
+    dragLane(roll, { { 0.25f, 0.9f }, { 0.75f, 0.9f }, { 0.25f, 0.1f } });
+    REQUIRE(engine::ControlCurve::valueAt(roll.pattern().volume, 1.5, 1.0f) > 0.2f);
+    REQUIRE(roll.pattern().volume.size() < 8);
+}
+
+TEST_CASE("A click in the bend lane bends one step and leaves the rest in tune", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Bend);
+    dragLane(roll, { { 0.51f, 0.02f } }); // the step from beat 2
+    const auto& bend = roll.pattern().bend;
+    REQUIRE(engine::ControlCurve::valueAt(bend, 1.9, 0.0f) == 0.0f);
+    REQUIRE(engine::ControlCurve::valueAt(bend, 2.1, 0.0f) > 0.9f);
+    REQUIRE(engine::ControlCurve::valueAt(bend, 2.3, 0.0f) == 0.0f);
+
+    dragLane(roll, { { 0.4f, 0.0f }, { 0.7f, 0.0f } }, true); // right-drag erases
+    REQUIRE(roll.pattern().bend.empty());
+}
+
+TEST_CASE("The pedal lane presses, and lifts where it was held", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Pedal);
+    dragLane(roll, { { 0.26f, 0.5f }, { 0.7f, 0.5f } });
+    REQUIRE(engine::ControlCurve::pedalDownAt(roll.pattern().pedals, 1.0));
+    REQUIRE(engine::ControlCurve::pedalDownAt(roll.pattern().pedals, 2.5));
+    REQUIRE_FALSE(engine::ControlCurve::pedalDownAt(roll.pattern().pedals, 3.5));
+
+    dragLane(roll, { { 0.51f, 0.5f } });
+    REQUIRE_FALSE(engine::ControlCurve::pedalDownAt(roll.pattern().pedals, 2.1));
+    REQUIRE(engine::ControlCurve::pedalDownAt(roll.pattern().pedals, 2.5));
+}
+
+TEST_CASE("The lane falls back to velocity on a track without the one showing", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Bend);
+    roll.setLanes({ Lane::Velocity, Lane::Pedal });
+    REQUIRE(roll.lane() == Lane::Velocity);
+}
+
+TEST_CASE("Clearing notes clears what the lanes hold too", "[gui][pianoroll]")
+{
+    JuceFixture fixture;
+    PianoRoll   roll;
+    openLane(roll, Lane::Bend);
+    dragLane(roll, { { 0.2f, 0.0f }, { 0.6f, 0.0f } });
+    REQUIRE_FALSE(roll.pattern().bend.empty());
+    roll.clear();
+    REQUIRE(roll.pattern().bend.empty());
 }

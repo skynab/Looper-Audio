@@ -953,12 +953,14 @@ void AudioEngine::captureMidi(const juce::MidiBuffer& midi, const ProcessContext
         {
             const auto message = metadata.getMessage();
 
-            // Notes and the sustain pedal: what a Pattern can hold. Pitch
-            // bend, aftertouch and other controllers are real performance data
-            // too, but it has nowhere to put them — capturing them now would
-            // mean silently discarding them later.
-            const bool isPedal = message.isControllerOfType(PatternPlayback::kSustainPedalCc);
-            if (! message.isNoteOnOrOff() && ! isPedal)
+            // Notes, the sustain pedal, pitch bend and volume: what a Pattern
+            // can hold. Aftertouch and other controllers are real performance
+            // data too, but it has nowhere to put them — capturing them now
+            // would mean silently discarding them later.
+            const bool isPedal  = message.isControllerOfType(PatternPlayback::kSustainPedalCc);
+            const bool isBend   = message.isPitchWheel();
+            const bool isVolume = PerformanceControls::isVolume(message);
+            if (! message.isNoteOnOrOff() && ! isPedal && ! isBend && ! isVolume)
                 continue;
 
             if (midiCaptureScratch_.size() >= kMaxCapturedEventsPerBlock)
@@ -971,6 +973,15 @@ void AudioEngine::captureMidi(const juce::MidiBuffer& midi, const ProcessContext
             {
                 event.isPedal   = true;
                 event.pedalDown = message.getControllerValue() >= 64; // the MIDI standard's threshold
+                midiCaptureScratch_.push_back(event);
+                continue;
+            }
+
+            if (isBend || isVolume)
+            {
+                event.control      = isBend ? CapturedControl::Bend : CapturedControl::Volume;
+                event.controlValue = isBend ? PerformanceControls::bendFromWheel(message.getPitchWheelValue())
+                                            : PerformanceControls::volumeFromCc(message.getControllerValue());
                 midiCaptureScratch_.push_back(event);
                 continue;
             }

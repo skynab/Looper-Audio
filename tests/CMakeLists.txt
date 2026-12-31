@@ -11,6 +11,7 @@ add_executable(looper_tests
   engine/DefaultContentTests.cpp
   engine/DrumSynthTests.cpp
   engine/DrumModelTests.cpp
+  engine/ControlCurveTests.cpp
   engine/DrumKitStyleTests.cpp
   engine/ScaleTests.cpp
   engine/GenerativeLoopTests.cpp

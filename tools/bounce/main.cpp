@@ -2177,6 +2177,142 @@ int main(int argc, char** argv)
                   << " realtimeAt6s=" << realtime << "x\n";
     }
 
+    // Bend and volume curves (docs/PLAN.md §37), through the sequencer into the
+    // two instruments that follow them; and that a clip leaves nothing behind.
+    bool synthBends = false, thereminBends = false, curvesSwell = false, curvesLetGo = false;
+    bool mutedTrackCatchesUp = false, sessionPedalHolds = false;
+    {
+        const int    total = (int) (sampleRate * 4.0);
+        const double beat  = bpm / 60.0; // beats per second
+
+        // One 440Hz note for four seconds, in two clips of two seconds each.
+        const auto play = [&](TrackInstrument instrument, const Pattern& first, bool muteTheJoin)
+        {
+            juce::AudioBuffer<float> mix(2, total), send(2, total);
+            mix.clear();
+            send.clear();
+            auto track = std::make_unique<InstrumentTrack>();
+            track->prepare(sampleRate, 512);
+            track->active.store(true);
+            track->instrument.store(instrument);
+            track->theremin.setReverbMix(0.0f);
+            track->theremin.setVibratoCents(0.0f);
+            track->theremin.setBrightness(0.0f);
+
+            ClipSlot a, b;
+            a.startBeats  = 0.0;
+            a.lengthBeats = b.startBeats = b.lengthBeats = 2.0 * beat;
+            a.pattern             = first;
+            a.pattern.lengthBeats = b.pattern.lengthBeats = 2.0 * beat;
+            a.pattern.notes.push_back({ 0.0, 2.0 * beat, 69, 1.0f });
+            b.pattern.notes = a.pattern.notes;
+            if (muteTheJoin) // starting once it can be heard again
+                b.pattern.notes[0] = { 0.4 * beat, 1.6 * beat, 69, 1.0f };
+            track->sequencer.submitClips(new std::vector<ClipSlot> { a, b });
+
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                const int      n = std::min(512, total - pos);
+                ProcessContext context;
+                context.sampleRate = sampleRate;
+                context.numSamples = n;
+                OfflineRenderer::fillTransport(context, pos, n, bpm, sampleRate);
+                context.transport.playing = true;
+                const double seconds = pos / sampleRate;
+                track->muted.store(muteTheJoin && seconds > 1.8 && seconds < 2.2);
+                juce::AudioBuffer<float> block(mix.getArrayOfWritePointers(), 2, pos, n);
+                juce::AudioBuffer<float> sendBlock(send.getArrayOfWritePointers(), 2, pos, n);
+                track->render(block, sendBlock, juce::MidiBuffer {}, context, false, false);
+            }
+            return mix;
+        };
+        const auto pitch = [&](const juce::AudioBuffer<float>& b, double from, double length)
+        {
+            const float* x = b.getReadPointer(0, (int) (from * sampleRate));
+            const int    n = (int) (length * sampleRate);
+            int crossings = 0;
+            for (int i = 1; i < n; ++i)
+                crossings += (x[i - 1] < 0.0f && x[i] >= 0.0f) ? 1 : 0;
+            return crossings / length;
+        };
+        const auto level = [&](const juce::AudioBuffer<float>& b, double from, double length)
+        { return b.getRMSLevel(0, (int) (from * sampleRate), (int) (length * sampleRate)); };
+
+        // In tune, then a full bend up from one second in.
+        Pattern bent;
+        bent.bend = { { 0.0, 0.0f }, { 1.0 * beat, 0.0f }, { 1.0 * beat, 1.0f } };
+        const auto inTune = [](double hz) { return std::abs(hz - 440.0) < 4.0; };
+        const auto toneUp = [](double hz) { return std::abs(hz - 493.88) < 4.0; };
+
+        const auto synth    = play(TrackInstrument::Synth, bent, false);
+        const auto theremin = play(TrackInstrument::Theremin, bent, false);
+        synthBends    = inTune(pitch(synth, 0.2, 0.7)) && toneUp(pitch(synth, 1.1, 0.7));
+        thereminBends = inTune(pitch(theremin, 0.2, 0.7)) && toneUp(pitch(theremin, 1.1, 0.7));
+
+        // Up from nothing over the first two seconds.
+        Pattern swell;
+        swell.volume = { { 0.0, 0.0f }, { 2.0 * beat, 1.0f } };
+        const auto rising  = play(TrackInstrument::Theremin, swell, false);
+        const auto risingS = play(TrackInstrument::Synth, swell, false);
+        curvesSwell = level(rising, 0.1, 0.2) < 0.2f * level(rising, 1.6, 0.2)
+                   && level(risingS, 0.1, 0.2) < 0.2f * level(risingS, 1.6, 0.2);
+
+        // The next clip has no curves, and must not inherit these.
+        Pattern faded = bent;
+        faded.volume  = { { 0.0, 0.1f } };
+        const auto after  = play(TrackInstrument::Synth, faded, false);
+        const auto plain  = play(TrackInstrument::Synth, Pattern {}, false);
+        curvesLetGo = inTune(pitch(after, 2.3, 1.0))
+                   && std::abs(level(after, 2.3, 1.0) / level(plain, 2.3, 1.0) - 1.0f) < 0.02f;
+
+        // Nor when the track was muted as one clip gave way to the other.
+        const auto muted = play(TrackInstrument::Theremin, faded, true);
+        const auto plainT = play(TrackInstrument::Theremin, Pattern {}, true);
+        mutedTrackCatchesUp = level(plainT, 2.5, 1.0) > 0.05f && inTune(pitch(muted, 2.5, 1.0))
+                           && std::abs(level(muted, 2.5, 1.0) / level(plainT, 2.5, 1.0) - 1.0f) < 0.02f;
+
+        // A clip launched from the session grid holds its own pedal.
+        const auto launched = [&](bool pedal)
+        {
+            juce::AudioBuffer<float> mix(2, total), send(2, total);
+            mix.clear();
+            send.clear();
+            auto track = std::make_unique<InstrumentTrack>();
+            track->prepare(sampleRate, 512);
+            track->active.store(true);
+            track->instrument.store(TrackInstrument::Piano);
+            auto*         slots = new std::vector<SessionSlotData>(1);
+            auto&         slot  = slots->front();
+            slot.hasClip             = true;
+            slot.pattern.lengthBeats = 64.0;
+            slot.pattern.notes.push_back({ 0.0, 0.25, 48, 0.9f });
+            if (pedal)
+                slot.pattern.pedals.push_back({ 0.0, true });
+            track->session.submitSlots(slots);
+            track->session.requestLaunch(0);
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                const int      n = std::min(512, total - pos);
+                ProcessContext context;
+                context.sampleRate = sampleRate;
+                context.numSamples = n;
+                OfflineRenderer::fillTransport(context, pos, n, bpm, sampleRate);
+                context.transport.playing = true;
+                juce::AudioBuffer<float> block(mix.getArrayOfWritePointers(), 2, pos, n);
+                juce::AudioBuffer<float> sendBlock(send.getArrayOfWritePointers(), 2, pos, n);
+                track->render(block, sendBlock, juce::MidiBuffer {}, context, false, false);
+            }
+            return level(mix, 1.5, 0.5);
+        };
+        const float held = launched(true), released = launched(false);
+        sessionPedalHolds = held > 0.001f && held > 10.0f * released;
+
+        std::cout << "curves: synth " << pitch(synth, 0.2, 0.7) << "->" << pitch(synth, 1.1, 0.7)
+                  << "Hz theremin " << pitch(theremin, 0.2, 0.7) << "->" << pitch(theremin, 1.1, 0.7)
+                  << "Hz afterwards " << pitch(after, 2.3, 1.0) << "Hz muted " << level(plainT, 2.5, 1.0) << " "
+                  << level(muted, 2.5, 1.0) << " session pedal " << held << " vs " << released << "\n";
+    }
+
     // Cascaded gain stages (docs/PLAN.md §33 phase 3).
     //
     // The first version of this check asserted the cascade *compresses* more,
@@ -3973,6 +4109,12 @@ int main(int argc, char** argv)
               << "  pianoTrackPedals=" << (pianoTrackPedals ? 1 : 0)
               << "  pianoIdleIsSilent=" << (pianoIdleIsSilent ? 1 : 0)
               << "  pianoSoundboardOk=" << (pianoSoundboardOk ? 1 : 0)
+              << "  synthBends=" << (synthBends ? 1 : 0)
+              << "  thereminBends=" << (thereminBends ? 1 : 0)
+              << "  curvesSwell=" << (curvesSwell ? 1 : 0)
+              << "  curvesLetGo=" << (curvesLetGo ? 1 : 0)
+              << "  mutedTrackCatchesUp=" << (mutedTrackCatchesUp ? 1 : 0)
+              << "  sessionPedalHolds=" << (sessionPedalHolds ? 1 : 0)
               << "  thereminPlays=" << (thereminPlays ? 1 : 0)
               << "  thereminRoomRings=" << (thereminRoomRings ? 1 : 0)
               << "  thereminAffordable=" << (thereminAffordable ? 1 : 0)
@@ -4025,6 +4167,8 @@ int main(int argc, char** argv)
                  && pianoSounds && pianoDamps && pianoTopRings && pianoAffordsPolyphony
                  && pianoPedalSustains && pianoPedalLifts && pianoResonates
                  && pianoPedalStaysStable
+                 && synthBends && thereminBends && curvesSwell && curvesLetGo
+                 && mutedTrackCatchesUp && sessionPedalHolds
                  && thereminPlays && thereminRoomRings && thereminAffordable
                  && pianoTrackPlays && pianoTrackPedals && pianoIdleIsSilent && pianoSoundboardOk
                  && pianoReplays && pianoBassResonates && pianoBassStaysStable

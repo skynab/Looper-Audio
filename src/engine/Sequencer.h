@@ -136,7 +136,14 @@ public:
         session clip — so arrangement notes can't hang behind it. */
     void reset(juce::MidiBuffer& midi)
     {
+        // Called every block for as long as something else has the track, but
+        // only the first has anything to release. Flushing each time also
+        // lifted the pedal the session clip was holding, once a block.
+        if (! wasPlaying_ && activeClipIndex_ < 0)
+            return;
+
         flushActiveNotes(midi);
+        wasPlaying_      = false;
         activeClipIndex_ = -1;
     }
 

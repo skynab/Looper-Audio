@@ -7,6 +7,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include "engine/Node.h"
+#include "engine/PerformanceControls.h"
 #include "engine/RoomReverb.h"
 #include "engine/ThereminVoice.h"
 #include "rt/SpscRingBuffer.h"
@@ -102,6 +103,11 @@ public:
                 voice_.noteOn(message.getNoteNumber(), message.getFloatVelocity());
             else if (message.isNoteOff())
                 voice_.noteOff(message.getNoteNumber());
+            else if (message.isPitchWheel())
+                voice_.setBend((double) (PerformanceControls::bendFromWheel(message.getPitchWheelValue())
+                                         * PerformanceControls::kBendSemitones));
+            else if (PerformanceControls::isVolume(message))
+                voice_.setVolume((double) PerformanceControls::volumeFromCc(message.getControllerValue()));
             else if (message.isAllNotesOff() || message.isAllSoundOff())
                 voice_.allNotesOff();
         }

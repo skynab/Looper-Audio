@@ -7,6 +7,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "engine/MidiNote.h"
+#include "engine/ControlCurve.h"
 #include "engine/Pattern.h"
 #include "model/DrumKit.h"
 
@@ -47,6 +48,43 @@ public:
         // goes straight past this pane to the app's, which deletes a track.
         setWantsKeyboardFocus(true);
         seedDemo();
+    }
+
+    /** What the strip under the grid shows and edits. */
+    enum class Lane { Velocity, Volume, Bend, Pedal };
+
+    /** Offers these lanes, from the label at the strip's left. The one showing
+        stays if it is still among them. */
+    void setLanes(std::vector<Lane> lanes)
+    {
+        lanes_ = std::move(lanes);
+        if (lanes_.empty())
+            lanes_.push_back(Lane::Velocity);
+        if (std::find(lanes_.begin(), lanes_.end(), lane_) == lanes_.end())
+            setLane(lanes_.front());
+        repaint();
+    }
+
+    void setLane(Lane lane)
+    {
+        lane_     = lane;
+        dragMode_ = DragMode::None;
+        repaint();
+    }
+
+    Lane                     lane() const noexcept  { return lane_; }
+    const std::vector<Lane>& lanes() const noexcept { return lanes_; }
+
+    /** Empties the lane showing. Velocity belongs to the notes, so not that. */
+    void clearLane()
+    {
+        const auto before = pattern_;
+        if (lane_ == Lane::Volume) pattern_.volume.clear();
+        if (lane_ == Lane::Bend)   pattern_.bend.clear();
+        if (lane_ == Lane::Pedal)  pattern_.pedals.clear();
+        repaint();
+        if (! (pattern_ == before) && onChange)
+            onChange(pattern_);
     }
 
     std::function<void(const engine::Pattern&)> onChange;
@@ -191,6 +229,7 @@ public:
         const int steps = (int) std::llround(pattern_.lengthBeats / geometry_.stepBeats);
         geometry_.numSteps = juce::jlimit(1, kMaxSteps, steps);
         selection_.clear(); // indices refer to the old pattern; they mean nothing now
+        dragMode_ = DragMode::None; // and so does a half-drawn curve
         repaint();
     }
 
@@ -316,7 +355,9 @@ public:
     void clear()
     {
         pattern_.notes.clear();
-        pattern_.pedals.clear(); // nothing here shows them, so leaving them would be a trap
+        pattern_.pedals.clear(); // these play on with no notes, unseen unless their lane is open
+        pattern_.bend.clear();
+        pattern_.volume.clear();
         repaint();
         if (onChange)
             onChange(pattern_);
@@ -334,7 +375,12 @@ public:
 
         if (isInVelocityLane(e.position.y))
         {
-            beginVelocityDrag(e);
+            if (e.position.x < geometry_.gutterWidth)
+                showLaneMenu();
+            else if (lane_ == Lane::Velocity)
+                beginVelocityDrag(e);
+            else
+                beginLaneDrag(e);
             return;
         }
 
@@ -413,6 +459,12 @@ public:
             return;
         }
 
+        if (dragMode_ == DragMode::Lane)
+        {
+            continueLaneDrag(e);
+            return;
+        }
+
         if (dragNoteIndex_ < 0 || dragNoteIndex_ >= (int) pattern_.notes.size())
             return;
 
@@ -456,7 +508,8 @@ public:
 
         // Drags report once, on release: resizing a note across ten pixels
         // should be one undo step, not ten.
-        if (dragMode_ != DragMode::None && onChange)
+        if (dragMode_ != DragMode::None && onChange
+            && (dragMode_ != DragMode::Lane || ! (pattern_ == patternBeforeLaneDrag_)))
             onChange(pattern_);
 
         dragMode_      = DragMode::None;
@@ -745,7 +798,14 @@ public:
             g.drawRect(band, 1.0f);
         }
 
-        paintVelocityLane(g, w, cw, gx);
+        paintLane(g, w, cw, gx);
+    }
+
+    // Test access: where the lane is, in this component's coordinates.
+    juce::Rectangle<float> laneBoundsForTesting() const
+    {
+        const float top = velocityLaneTop() + (float) kTrackHeaderHeight;
+        return { geometry_.gutterWidth, top, (float) getWidth() - geometry_.gutterWidth, (float) getHeight() - top };
     }
 
 private:
@@ -788,7 +848,7 @@ private:
         g.fillRect(playheadX(w), 0.0f, 2.0f, h);
     }
 
-    enum class DragMode { None, ResizeNote, Velocity };
+    enum class DragMode { None, ResizeNote, Velocity, Lane };
 
     // A ceiling on the grid, not a statement about bars. It used to be 64,
     // commented "4 bars of 16ths", which is only 4 bars in 4/4: four bars of
@@ -929,14 +989,187 @@ private:
     float velocityForY(float y) const
     {
         const float top  = velocityLaneTop();
-        const float span = juce::jmax(1.0f, (float) getHeight() - top);
+        const float span = juce::jmax(1.0f, laneHeight());
         return juce::jlimit(0.05f, 1.0f, 1.0f - (y - top) / span);
     }
 
-    void paintVelocityLane(juce::Graphics& g, float w, float colWidth, float gutter)
+    // ---- the lane: velocity, volume, bend or pedal ----
+
+    static const char* laneName(Lane lane)
+    {
+        switch (lane)
+        {
+            case Lane::Velocity: return "Velocity";
+            case Lane::Volume:   return "Volume";
+            case Lane::Bend:     return "Pitch bend";
+            case Lane::Pedal:    return "Pedal";
+        }
+        return "";
+    }
+
+    static const char* laneLabel(Lane lane)
+    {
+        switch (lane)
+        {
+            case Lane::Velocity: return "Vel";
+            case Lane::Volume:   return "Vol";
+            case Lane::Bend:     return "Bend";
+            case Lane::Pedal:    return "Ped";
+        }
+        return "";
+    }
+
+    /** Whether a lane holds anything, so the menu can say so: what is in a lane
+        that isn't showing still plays. */
+    bool laneHasContent(Lane lane) const
+    {
+        switch (lane)
+        {
+            case Lane::Velocity: return ! pattern_.notes.empty();
+            case Lane::Volume:   return ! pattern_.volume.empty();
+            case Lane::Bend:     return ! pattern_.bend.empty();
+            case Lane::Pedal:    return ! pattern_.pedals.empty();
+        }
+        return false;
+    }
+
+    void showLaneMenu()
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < lanes_.size(); ++i)
+        {
+            const bool drawn = lanes_[i] != Lane::Velocity && laneHasContent(lanes_[i]);
+            menu.addItem((int) i + 1, juce::String(laneName(lanes_[i])) + (drawn ? " (in use)" : ""),
+                         true, lanes_[i] == lane_);
+        }
+        if (lane_ != Lane::Velocity)
+        {
+            menu.addSeparator();
+            menu.addItem(100, "Clear " + juce::String(laneName(lane_)).toLowerCase(), laneHasContent(lane_));
+        }
+
+        juce::Component::SafePointer<PianoRoll> safeThis(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safeThis](int choice)
+        {
+            if (safeThis == nullptr || choice <= 0)
+                return;
+            if (choice == 100)
+                safeThis->clearLane();
+            else if (choice <= (int) safeThis->lanes_.size())
+                safeThis->setLane(safeThis->lanes_[(size_t) (choice - 1)]);
+        });
+    }
+
+    float laneHeight() const { return (float) getHeight() - (float) kTrackHeaderHeight - velocityLaneTop(); }
+
+    /** The beat under @p x, within the pattern. */
+    double beatForX(float x) const
+    {
+        const float  grid = juce::jmax(1.0f, geometry_.gridWidth((float) getWidth()));
+        const double beat = (double) ((x - geometry_.gutterWidth) / grid) * geometry_.numSteps * geometry_.stepBeats;
+        return juce::jlimit(0.0, patternLengthBeats(), beat);
+    }
+
+    float xForBeat(double beat) const
+    {
+        return geometry_.gutterWidth
+             + (float) (beat / (geometry_.numSteps * geometry_.stepBeats)) * geometry_.gridWidth((float) getWidth());
+    }
+
+    double stepStart(double beat) const { return std::floor(beat / geometry_.stepBeats + 1.0e-9) * geometry_.stepBeats; }
+
+    float laneNeutral() const { return lane_ == Lane::Volume ? 1.0f : 0.0f; }
+
+    /** Lane position -> value. Bend catches at the middle: by eye, nobody can
+        put a note back exactly in tune. */
+    float laneValueForY(float y) const
+    {
+        const float up = juce::jlimit(0.0f, 1.0f, 1.0f - (y - velocityLaneTop() - 2.0f)
+                                                             / juce::jmax(1.0f, laneHeight() - 4.0f));
+        if (lane_ != Lane::Bend)
+            return up;
+        const float bend = up * 2.0f - 1.0f;
+        return std::abs(bend) < 0.08f ? 0.0f : bend;
+    }
+
+    float yForLaneValue(float value) const
+    {
+        const float up = lane_ == Lane::Bend ? 0.5f * (value + 1.0f) : value;
+        return velocityLaneTop() + 2.0f + (1.0f - juce::jlimit(0.0f, 1.0f, up)) * juce::jmax(1.0f, laneHeight() - 4.0f);
+    }
+
+    /** Left-drag draws. Right-drag erases, back to what an empty lane does. For
+        the pedal, starting on a held stretch lifts it. */
+    void beginLaneDrag(const juce::MouseEvent& e)
+    {
+        dragMode_              = DragMode::Lane;
+        patternBeforeLaneDrag_ = pattern_;
+        laneErasing_           = e.mods.isRightButtonDown();
+        laneDragStart_         = beatForX(e.position.x);
+        laneStroke_.clear();
+
+        lanePedalDown_ = ! laneErasing_
+                      && ! engine::ControlCurve::pedalDownAt(pattern_.pedals, stepStart(laneDragStart_));
+        continueLaneDrag(e);
+    }
+
+    void continueLaneDrag(const juce::MouseEvent& e)
+    {
+        const double beat   = beatForX(e.position.x);
+        const double length = patternLengthBeats();
+        const double step   = geometry_.stepBeats;
+
+        if (lane_ == Lane::Pedal)
+        {
+            const double from = stepStart(juce::jmin(beat, laneDragStart_));
+            const double to   = stepStart(juce::jmax(beat, laneDragStart_)) + step;
+            pattern_.pedals   = engine::ControlCurve::withPedal(patternBeforeLaneDrag_.pedals, from, to,
+                                                                lanePedalDown_, length);
+            repaint();
+            return;
+        }
+
+        const float value = laneErasing_ ? laneNeutral() : laneValueForY(e.position.y);
+
+        // Whatever the pointer passed over since last time is redrawn, so going
+        // back over a stroke corrects it.
+        const double last = laneStroke_.empty() ? beat : lastLaneBeat_;
+        const double low = juce::jmin(last, beat), high = juce::jmax(last, beat);
+        const float  lastValue = laneStroke_.empty() ? value : lastLaneValue_;
+        laneStroke_.erase(std::remove_if(laneStroke_.begin(), laneStroke_.end(),
+                                         [low, high](const engine::ControlPoint& p)
+                                         { return p.beat >= low && p.beat <= high; }),
+                          laneStroke_.end());
+        const auto insert = [this](engine::ControlPoint point)
+        {
+            const auto at = std::upper_bound(laneStroke_.begin(), laneStroke_.end(), point.beat,
+                                             [](double b, const engine::ControlPoint& p) { return b < p.beat; });
+            laneStroke_.insert(at, point);
+        };
+        if (last != beat)
+            insert({ last, lastValue });
+        insert({ beat, value });
+        lastLaneBeat_  = beat;
+        lastLaneValue_ = value;
+
+        // A click, or a very short drag, sets the whole step it lands on.
+        auto stroke = laneStroke_;
+        if (stroke.back().beat - stroke.front().beat < 0.5 * step)
+        {
+            const double from = juce::jmin(stepStart(beat), juce::jmax(0.0, length - step));
+            stroke = { { from, value }, { juce::jmin(from + step, length), value } };
+        }
+
+        auto&       curve    = lane_ == Lane::Volume ? pattern_.volume : pattern_.bend;
+        const auto& original = lane_ == Lane::Volume ? patternBeforeLaneDrag_.volume : patternBeforeLaneDrag_.bend;
+        curve = engine::ControlCurve::withStroke(original, stroke, length, laneNeutral());
+        repaint();
+    }
+
+    void paintLane(juce::Graphics& g, float w, float colWidth, float gutter)
     {
         const float top    = velocityLaneTop();
-        const float height = (float) getHeight() - top;
+        const float height = laneHeight();
         if (height <= 0.0f)
             return;
 
@@ -945,10 +1178,109 @@ private:
         g.setColour(juce::Colours::white.withAlpha(0.16f));
         g.fillRect(0.0f, top, w, 1.0f);
 
-        g.setColour(juce::Colours::white.withAlpha(0.5f));
+        // The label is the control that switches lanes, so it looks like one.
+        if (lanes_.size() > 1)
+        {
+            const juce::Rectangle<float> button(2.0f, top + 3.0f, gutter - 5.0f, height - 6.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.09f));
+            g.fillRoundedRectangle(button, 3.0f);
+            juce::Path arrow;
+            const float cx = button.getCentreX(), ay = button.getBottom() - 10.0f;
+            arrow.addTriangle(cx - 4.0f, ay, cx + 4.0f, ay, cx, ay + 5.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.5f));
+            g.fillPath(arrow);
+        }
+        g.setColour(juce::Colours::white.withAlpha(0.7f));
         g.setFont(juce::FontOptions(10.0f));
-        g.drawText("Vel", 4, (int) top, (int) gutter - 6, (int) height, juce::Justification::centredLeft);
+        g.drawText(laneLabel(lane_), 2, (int) top, (int) gutter - 5, (int) height - (lanes_.size() > 1 ? 10 : 0),
+                   juce::Justification::centred);
 
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(juce::Rectangle<float>(gutter, top, w - gutter, height).toNearestInt());
+
+        switch (lane_)
+        {
+            case Lane::Velocity: paintVelocityBars(g, w, colWidth, top, height); break;
+            case Lane::Volume:   paintCurve(g, pattern_.volume); break;
+            case Lane::Bend:     paintCurve(g, pattern_.bend); break;
+            case Lane::Pedal:    paintPedal(g, top, height); break;
+        }
+    }
+
+    void paintCurve(juce::Graphics& g, const std::vector<engine::ControlPoint>& curve) const
+    {
+        const float neutralY = yForLaneValue(laneNeutral());
+        const float left = geometry_.gutterWidth, right = xForBeat(patternLengthBeats());
+
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        g.fillRect(left, neutralY - 0.5f, right - left, 1.0f);
+
+        if (curve.empty())
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.35f));
+            g.drawText(lane_ == Lane::Bend ? "Drag to bend, up to 2 semitones either way. Right-drag to erase."
+                                           : "Drag to draw the volume. Right-drag to erase.",
+                       (int) left + 6, (int) velocityLaneTop(), juce::jmin(420, getWidth() - (int) left - 8),
+                       (int) laneHeight(), juce::Justification::centredLeft);
+            return;
+        }
+
+        juce::Path line;
+        line.startNewSubPath(left, yForLaneValue(curve.front().value));
+        for (const auto& point : curve)
+            line.lineTo(xForBeat(point.beat), yForLaneValue(point.value));
+        line.lineTo(right, yForLaneValue(curve.back().value));
+
+        const float base = lane_ == Lane::Bend ? neutralY : velocityLaneTop() + laneHeight();
+        juce::Path  fill(line);
+        fill.lineTo(right, base);
+        fill.lineTo(left, base);
+        fill.closeSubPath();
+
+        const auto colour = lane_ == Lane::Bend ? juce::Colours::orange : juce::Colours::skyblue;
+        g.setColour(colour.withAlpha(0.18f));
+        g.fillPath(fill);
+        g.setColour(colour);
+        g.strokePath(line, juce::PathStrokeType(1.5f));
+    }
+
+    void paintPedal(juce::Graphics& g, float top, float height) const
+    {
+        if (pattern_.pedals.empty())
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.35f));
+            g.drawText("Drag to hold the pedal down. Drag over a held part to lift it.",
+                       (int) geometry_.gutterWidth + 6, (int) top,
+                       juce::jmin(420, getWidth() - (int) geometry_.gutterWidth - 8), (int) height,
+                       juce::Justification::centredLeft);
+            return;
+        }
+
+        bool   down = false;
+        double from = 0.0;
+        const auto bar = [&](double to)
+        {
+            const float x = xForBeat(from);
+            const juce::Rectangle<float> held(x, top + height * 0.3f, juce::jmax(2.0f, xForBeat(to) - x - 1.0f),
+                                              height * 0.4f);
+            g.setColour(juce::Colours::mediumpurple.withAlpha(0.75f));
+            g.fillRoundedRectangle(held, 3.0f);
+        };
+        for (const auto& event : pattern_.pedals)
+        {
+            if (event.down == down)
+                continue;
+            if (down)
+                bar(event.beat);
+            from = event.beat;
+            down = event.down;
+        }
+        if (down)
+            bar(patternLengthBeats());
+    }
+
+    void paintVelocityBars(juce::Graphics& g, float w, float colWidth, float top, float height)
+    {
         for (const auto& n : pattern_.notes)
         {
             const int step = stepOf(n);
@@ -1021,6 +1353,17 @@ private:
     std::vector<int>   selection_;     // indices into pattern_.notes
     bool               rubberBanding_ = false;
     juce::Point<float> rubberStart_, rubberCurrent_;
+
+    std::vector<Lane> lanes_ { Lane::Velocity };
+    Lane              lane_ = Lane::Velocity;
+
+    // A drag in the lane redraws from the pattern as it was, so moving back
+    // over a stroke leaves nothing of it behind.
+    engine::Pattern                   patternBeforeLaneDrag_;
+    std::vector<engine::ControlPoint> laneStroke_;
+    double                            laneDragStart_ = 0.0, lastLaneBeat_ = 0.0;
+    float                             lastLaneValue_ = 0.0f;
+    bool                              laneErasing_ = false, lanePedalDown_ = false;
 
     DragMode dragMode_      = DragMode::None;
     int      dragNoteIndex_ = -1;

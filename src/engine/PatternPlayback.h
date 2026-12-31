@@ -4,14 +4,21 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include "engine/ControlCurve.h"
 #include "engine/Pattern.h"
+#include "engine/PerformanceControls.h"
 #include "engine/SequencerMath.h"
 
 namespace looper::engine
 {
 /** The 128 note numbers a player currently has sounding, so they can be
-    released when it stops or switches to different material. */
-using ActiveNotes = std::array<bool, 128>;
+    released when it stops or switches to different material — and whether it
+    has moved the pitch wheel or the volume, so those can be put back. */
+struct ActiveNotes : std::array<bool, 128>
+{
+    bool bending  = false;
+    bool swelling = false;
+};
 
 /**
     Turning a looping Pattern into MIDI for one block.
@@ -50,6 +57,15 @@ struct PatternPlayback
         // "one sample" nudges below were, expressed in the units this now
         // works in.
         const double oneSample = blockLengthBeats / (double) numSamples;
+
+        // Before the notes: a note starting on this very sample has to start at
+        // the right pitch, not jump to it.
+        emitCurve(midi, pattern.bend, 0.0f, blockStart, length, oneSample, numSamples, activeNotes.bending,
+                  [](float v) { return PerformanceControls::bendMessage(v); },
+                  [](float v) { return PerformanceControls::wheelFromBend(v); });
+        emitCurve(midi, pattern.volume, 1.0f, blockStart, length, oneSample, numSamples, activeNotes.swelling,
+                  [](float v) { return PerformanceControls::volumeMessage(v); },
+                  [](float v) { return PerformanceControls::ccFromVolume(v); });
 
         for (const auto& note : pattern.notes)
         {
@@ -136,6 +152,14 @@ struct PatternPlayback
             }
         }
 
+        // Only if this player moved them: the position of a real wheel or fader
+        // is the player's, and stays where they left it.
+        if (activeNotes.bending)
+            midi.addEvent(PerformanceControls::bendMessage(0.0f), 0);
+        if (activeNotes.swelling)
+            midi.addEvent(PerformanceControls::volumeMessage(1.0f), 0);
+        activeNotes.bending = activeNotes.swelling = false;
+
         // And lift the pedal, unconditionally.
         //
         // Sent even when it was never pressed, because it costs one ignored
@@ -144,6 +168,39 @@ struct PatternPlayback
         // than a redundant message: every note played after it would ring
         // forever with no visible cause.
         midi.addEvent(juce::MidiMessage::controllerEvent(1, kSustainPedalCc, 0), 0);
+    }
+
+private:
+    /** How often a moving curve is sampled. Instruments smooth between. */
+    static constexpr int kCurveStepSamples = 64;
+
+    /** Sends @p curve's values through this block. The first is always sent, so
+        starting mid-clip, or looping, picks up where the curve is. */
+    template <typename MakeMessage, typename Quantise>
+    static void emitCurve(juce::MidiBuffer& midi, const std::vector<ControlPoint>& curve, float neutral,
+                          double blockStart, double length, double oneSample, int numSamples, bool& active,
+                          MakeMessage&& makeMessage, Quantise&& quantise)
+    {
+        if (curve.empty())
+        {
+            if (active) // the curve was cleared, or this is a new pattern without one
+                midi.addEvent(makeMessage(neutral), 0);
+            active = false;
+            return;
+        }
+
+        active   = true;
+        int last = -1;
+        for (int offset = 0; offset < numSamples; offset += kCurveStepSamples)
+        {
+            const double beat  = wrapPositive(blockStart + oneSample * (double) offset, length);
+            const float  value = ControlCurve::valueAt(curve, beat, neutral);
+            const int    sent  = quantise(value);
+            if (sent == last)
+                continue;
+            midi.addEvent(makeMessage(value), offset);
+            last = sent;
+        }
     }
 };
 

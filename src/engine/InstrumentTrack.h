@@ -10,6 +10,7 @@
 #include "engine/DrumKitNode.h"
 #include "engine/EffectChain.h"
 #include "engine/GuitarNode.h"
+#include "engine/PerformanceControls.h"
 #include "engine/PianoNode.h"
 #include "engine/ProcessContext.h"
 #include "engine/Sequencer.h"
@@ -84,6 +85,11 @@ struct InstrumentTrack
     std::atomic<float>       sendLevel   { 0.0f }; // 0..1, pre-fader
     juce::MidiBuffer         trackMidi;
     juce::AudioBuffer<float> scratch;
+
+    // The last wheel and volume messages a muted track let go by, so it can
+    // catch up when it is heard again. Audio thread.
+    bool  heardLiveMidi_ = false, missedBend_ = false, missedVolume_ = false;
+    float missedBendValue_ = 0.0f, missedVolumeValue_ = 1.0f;
 
     /** Whether `scratch` holds this block's audio. Audio thread only. */
     bool hasBlockOutput_ = false;
@@ -185,6 +191,45 @@ private:
         return 1.0f;
     }
 
+    /** Puts the wheel and volume where they should be, ahead of everything else
+        in the block. Two ways they can be left wrong: a muted track renders
+        nothing, so it misses their last movement; and a track that stops
+        receiving the keyboard stops hearing its fader. Either could leave it
+        bent, or silent, with nothing on screen to say why. */
+    void restoreControls(bool receivesLiveMidi)
+    {
+        if (heardLiveMidi_ && ! receivesLiveMidi)
+        {
+            trackMidi.addEvent(PerformanceControls::bendMessage(0.0f), 0);
+            trackMidi.addEvent(PerformanceControls::volumeMessage(1.0f), 0);
+        }
+        heardLiveMidi_ = receivesLiveMidi;
+
+        if (missedBend_)
+            trackMidi.addEvent(PerformanceControls::bendMessage(missedBendValue_), 0);
+        if (missedVolume_)
+            trackMidi.addEvent(PerformanceControls::volumeMessage(missedVolumeValue_), 0);
+        missedBend_ = missedVolume_ = false; // set again below if still muted
+    }
+
+    void rememberMissedControls()
+    {
+        for (const auto metadata : trackMidi)
+        {
+            const auto message = metadata.getMessage();
+            if (message.isPitchWheel())
+            {
+                missedBend_      = true;
+                missedBendValue_ = PerformanceControls::bendFromWheel(message.getPitchWheelValue());
+            }
+            else if (PerformanceControls::isVolume(message))
+            {
+                missedVolume_      = true;
+                missedVolumeValue_ = PerformanceControls::volumeFromCc(message.getControllerValue());
+            }
+        }
+    }
+
     static double beatsPerBlock(const ProcessContext& context) noexcept
     {
         if (context.sampleRate <= 0.0 || context.transport.bpm <= 0.0)
@@ -251,15 +296,20 @@ public:
         }
 
         trackMidi.clear();
+        restoreControls(receivesLiveMidi);
 
         // A launched session clip takes the track over completely: the
         // arrangement's clips are ignored while one is engaged, and its
         // sequencer is reset so nothing it left sounding hangs behind the
         // session clip. Stopping the session hands the track back. Summing
         // both would have no musical meaning.
-        if (session.renderBlock(trackMidi, context, launchQuantumSamples))
+        //
+        // Reset first: it lets go of the arrangement's notes, pedal, bend and
+        // volume, and doing that afterwards would undo what the session clip
+        // has just set on the same sample.
+        if (session.isEngaged())
             sequencer.reset(trackMidi);
-        else
+        if (! session.renderBlock(trackMidi, context, launchQuantumSamples))
             sequencer.renderBlock(trackMidi, context);
 
         if (receivesLiveMidi)
@@ -275,6 +325,7 @@ public:
 
         if (! audible)
         {
+            rememberMissedControls();
             channelPeak_[0].store(0.0f, std::memory_order_relaxed);
             channelPeak_[1].store(0.0f, std::memory_order_relaxed);
             return;

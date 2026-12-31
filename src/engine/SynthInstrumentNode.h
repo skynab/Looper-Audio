@@ -1,8 +1,10 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 
 #include "engine/Node.h"
+#include "engine/PerformanceControls.h"
 #include "engine/SynthVoice.h"
 
 namespace looper::engine
@@ -31,6 +33,7 @@ public:
         {
             auto* voice = new SynthVoice();
             voice->setADSR(params);
+            voice->setPerformance(&synth_.performance);
             synth_.addVoice(voice);
         }
     }
@@ -38,6 +41,7 @@ public:
     void prepare(double sampleRate, int /*maxBlockSize*/) override
     {
         synth_.setCurrentPlaybackSampleRate(sampleRate);
+        synth_.performance = {};
     }
 
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, const ProcessContext& /*context*/) override
@@ -102,8 +106,33 @@ private:
                 voice->applySettings(settings);
     }
 
+    /** Takes the wheel and volume for the whole instrument. JUCE would tell
+        only the voices already playing, on that message's own channel, and a
+        note started later would not know the volume at all. */
+    struct BendableSynthesiser final : juce::Synthesiser
+    {
+        SynthPerformance performance;
+
+        void handlePitchWheel(int, int wheelValue) override
+        {
+            const double semitones = (double) (PerformanceControls::bendFromWheel(wheelValue)
+                                               * PerformanceControls::kBendSemitones);
+            performance.bendRatio = std::exp2(semitones / 12.0);
+        }
+
+        void handleController(int midiChannel, int controllerNumber, int controllerValue) override
+        {
+            if (controllerNumber == PerformanceControls::kVolumeCc || controllerNumber == 7)
+            {
+                const float volume = PerformanceControls::volumeFromCc(controllerValue);
+                performance.gain   = volume * volume; // the MIDI standard's curve
+            }
+            juce::Synthesiser::handleController(midiChannel, controllerNumber, controllerValue);
+        }
+    };
+
     static constexpr int numVoices_ = 16;
-    juce::Synthesiser    synth_;
+    BendableSynthesiser  synth_;
 
     std::atomic<int>   waveform_ { 0 }; // engine::Waveform, stored as int for atomic use
     std::atomic<float> attackMs_ { 5.0f };

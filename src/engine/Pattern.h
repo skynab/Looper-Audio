@@ -58,6 +58,15 @@ struct PedalEvent
     bool operator==(const PedalEvent&) const = default;
 };
 
+/** One point on a bend or volume curve; see ControlCurve for how they join. */
+struct ControlPoint
+{
+    double beat  = 0.0;
+    float  value = 0.0f;
+
+    bool operator==(const ControlPoint&) const = default;
+};
+
 /** A looping bar of notes. JUCE-free so it can be copied and snapshotted freely. */
 struct Pattern
 {
@@ -67,6 +76,12 @@ struct Pattern
         every pattern that does not use one, which is all of them until a piano
         part is written — so nothing that existed before this pays for it. */
     std::vector<PedalEvent> pedals;
+
+    /** Pitch bend, -1..1 of the wheel's travel; 0 is no bend. Empty if unused. */
+    std::vector<ControlPoint> bend;
+
+    /** Volume within the part, 0..1; 1 is full. Empty if unused. */
+    std::vector<ControlPoint> volume;
 
     double            lengthBeats = 4.0; // one 4/4 bar
 

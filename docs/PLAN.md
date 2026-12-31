@@ -50,6 +50,7 @@ This is a living document. As sections mature they should graduate into their ow
 34. [A piano instrument](#34-a-piano-instrument-implemented)
 35. [A theremin](#35-a-theremin-implemented)
 36. [Better drums](#36-better-drums-implemented)
+37. [Bend, volume and pedal lanes](#37-bend-volume-and-pedal-lanes-implemented)
 
 ---
 
@@ -3280,8 +3281,7 @@ Three gaps turned up while wiring it in, and were closed:
 
 ### Still open
 
-- **Pedalling cannot be seen or edited.** It is recorded, saved and played, but the piano roll
-  has no lane for it.
+- ~~Pedalling cannot be seen or edited.~~ It has a lane in the piano roll now (§37).
 - **MIDI import and export still carry notes only**, and export covers Instrument tracks only,
   as it already did for guitar.
 - The list under "Deliberately not in v1" stands.
@@ -3327,8 +3327,8 @@ realtime with the longest (6s) room.
 
 ### Still open
 
-- **There is no continuous control.** Pitch bend and a volume controller would be the MIDI
-  equivalent of the two hands; neither is read or recorded yet.
+- ~~There is no continuous control.~~ Pitch bend and volume stand in for the two hands (§37),
+  though the bend is two semitones either way, where the original's hand had the whole range.
 
 ## 36. Better drums (implemented)
 
@@ -3380,3 +3380,45 @@ fault are recognised and read correctly.
   tuning was done from measurements, not by ear.
 - **Built-in sounds cannot be chosen pad by pad**, only a kit at a time.
 - **The starter song and the drum generator use only kick, snare, hat and clap.**
+
+## 37. Bend, volume and pedal lanes (implemented)
+
+A `Pattern` could hold notes and pedalling. It now also holds two curves, `bend` and `volume`, so a
+part can move within a note. The theremin and the synth follow them.
+
+### How it works
+
+- **They travel as ordinary MIDI**: pitch wheel, two semitones either way, and expression (CC11).
+  A real wheel or fader therefore works live with no setup. Channel volume (CC7) is taken as
+  volume too, since many faders send it. `PerformanceControls` holds the conversions once.
+- **`PatternPlayback` samples a curve every 64 samples** and the instruments smooth between. The
+  first value is sent at the top of every block, ahead of the notes, so starting mid-clip or
+  looping lands in the right place.
+- **A clip leaves nothing behind.** Stopping or changing clip puts back only what that clip moved.
+  A muted track renders nothing and would miss that, so it catches up when it is next heard. A
+  track that stops receiving the keyboard is put back too.
+- **At rest the synth is bit for bit what it was.**
+- **Recording** keeps both, thinned to the fewest points that hold the shape. A wheel that sends
+  nothing has not moved, so its value is held up to the next movement rather than joined to it.
+
+### Editing
+
+The strip under the piano roll was velocity only. Its label now opens a menu: volume and bend on
+synth and theremin tracks, pedal on piano tracks. Dragging draws, right-dragging erases, and a
+click sets one step. Only the stretch drawn over changes. Bend catches at the centre, because
+nobody can put a note back exactly in tune by eye.
+
+Project format v45.
+
+### Two bugs found on the way
+
+- **A piano clip launched from the session grid never held its pedal.** The arrangement's sequencer
+  was reset on every block the session had the track, and each reset lifted the pedal.
+- **The velocity bars ran off the bottom of the pane**, by the height of the track header, so quiet
+  notes showed no bar and dragging to the bottom did not reach the lowest velocity.
+
+### Still open
+
+- **The guitar, piano and drums ignore bend and volume**, so those lanes are not offered there. A
+  guitar bend is the one most worth adding.
+- **MIDI file import and export still carry notes only.**

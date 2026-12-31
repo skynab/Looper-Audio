@@ -49,6 +49,9 @@ public:
         brightness_    = targetBrightness_;
         phase_ = vibratoPhase_ = vibratoAmount_ = amp_ = targetAmp_ = 0.0;
         heldCount_ = 0;
+        bend_ = targetBend_ = 0.0;
+        volume_ = 1.0;
+        bendCoeff_ = easing(kBendSmoothMs);
     }
 
     void setGlideMs(double ms) noexcept
@@ -70,6 +73,17 @@ public:
         vibratoDepth_ = std::clamp(cents, 0.0, 100.0) / 1200.0 * kLog2;
     }
 
+    /** Bends the pitch without counting as a move to another note, so vibrato
+        carries on through it. */
+    void setBend(double semitones) noexcept { targetBend_ = semitones * kLog2 / 12.0; }
+
+    /** The volume hand: 0..1, on top of the note's velocity. */
+    void setVolume(double volume) noexcept
+    {
+        volume_ = std::clamp(volume, 0.0, 1.0);
+        aimAmplitude();
+    }
+
     void noteOn(int midiNote, float velocity) noexcept
     {
         remove(midiNote);
@@ -88,6 +102,7 @@ public:
         if (amp_ < kInaudible)
         {
             logFrequency_  = logFrequencyOf(midiNote);
+            bend_          = targetBend_;
             vibratoAmount_ = 0.0;
         }
 
@@ -109,7 +124,7 @@ public:
     bool isSounding() const noexcept { return targetAmp_ > 0.0 || amp_ > 0.0; }
 
     /** The pitch being sounded right now, without vibrato. */
-    double currentFrequency() const noexcept { return std::exp(logFrequency_); }
+    double currentFrequency() const noexcept { return std::exp(logFrequency_ + bend_); }
 
     float process() noexcept
     {
@@ -119,6 +134,7 @@ public:
         logFrequency_ = ease(logFrequency_, targetLogFrequency_, glideCoeff_);
         amp_          = ease(amp_, targetAmp_, ampCoeff_);
         brightness_   = ease(brightness_, targetBrightness_, ampCoeff_);
+        bend_         = ease(bend_, targetBend_, bendCoeff_);
 
         if (targetAmp_ <= 0.0 && amp_ < 1.0e-6)
         {
@@ -131,7 +147,7 @@ public:
         vibratoAmount_ = ease(vibratoAmount_, moving ? 0.0 : 1.0, vibratoCoeff_);
 
         const double wobble    = vibratoDepth_ * vibratoAmount_ * std::sin(vibratoPhase_);
-        const double frequency = std::exp(logFrequency_ + wobble);
+        const double frequency = std::exp(logFrequency_ + bend_ + wobble);
 
         double wave  = std::sin(phase_);
         double power = 1.0;
@@ -172,6 +188,7 @@ private:
 
     static constexpr double kVolumeExponent         = 1.66;
     static constexpr double kAmpSmoothMs            = 10.0;
+    static constexpr double kBendSmoothMs           = 4.0;
     static constexpr double kVibratoSettleMs        = 350.0;
     static constexpr double kVibratoMovingSemitones = 0.5;
     static constexpr double kInaudible              = 1.0e-3;
@@ -218,7 +235,14 @@ private:
 
         const auto& note    = held_[heldCount_ - 1];
         targetLogFrequency_ = logFrequencyOf(note.midiNote);
-        targetAmp_          = std::pow(std::clamp((double) note.velocity, 0.0, 1.0), kVolumeExponent);
+        aimAmplitude();
+    }
+
+    void aimAmplitude() noexcept
+    {
+        if (heldCount_ > 0)
+            targetAmp_ = std::pow(std::clamp((double) held_[heldCount_ - 1].velocity, 0.0, 1.0) * volume_,
+                                  kVolumeExponent);
     }
 
     std::array<HeldNote, 16> held_ {};
@@ -231,9 +255,12 @@ private:
     double logFrequency_ = 6.08677472691230765, targetLogFrequency_ = 6.08677472691230765; // 440Hz
     double brightness_ = 0.5, targetBrightness_ = 0.5;
 
+    double bend_ = 0.0, targetBend_ = 0.0; // in log frequency
+    double volume_ = 1.0;
+
     double glideMs_ = 40.0, vibratoHz_ = 5.5;
     double vibratoDepth_ = 15.0 / 1200.0 * kLog2;
-    double glideCoeff_ = 0.0, ampCoeff_ = 0.0, vibratoCoeff_ = 0.0, vibratoInc_ = 0.0;
+    double glideCoeff_ = 0.0, ampCoeff_ = 0.0, bendCoeff_ = 0.0, vibratoCoeff_ = 0.0, vibratoInc_ = 0.0;
 };
 
 } // namespace looper::engine
