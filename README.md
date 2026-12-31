@@ -382,7 +382,7 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
 > **Notes can bend and swell — [§37](docs/PLAN.md).** The strip under the piano roll edits volume and
-> pitch bend on synth and theremin tracks, and the sustain pedal on piano tracks: click its label to
+> pitch bend on synth, guitar and theremin tracks, and the sustain pedal on piano tracks: click its label to
 > switch. A pitch wheel and a volume fader work live and are recorded.
 >
 > **The drums are modelled — [§36](docs/PLAN.md).** New Drum tracks get the **Studio** kit: ten

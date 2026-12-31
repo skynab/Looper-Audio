@@ -9,6 +9,7 @@
 #include "engine/Pickup.h"
 #include "engine/MidiNote.h"
 #include "engine/Node.h"
+#include "engine/PerformanceControls.h"
 
 namespace looper::engine
 {
@@ -53,6 +54,12 @@ inline constexpr int kMaxFret = 24;
     make held chords behave like an organ. `setMuteOnNoteOff` exists for
     callers that want the other behaviour, and is what a palm-mute articulation
     will drive later.
+
+    The pitch wheel bends only strings that are holding a note. One left ringing
+    after its note ended can be let back to pitch but not bent further, so a
+    lead can bend over a chord that stays in tune. Volume acts on the guitar's
+    output, ahead of the track's effects: as on a real one, turning down also
+    cleans up a drive after it.
 */
 class GuitarNode final : public Node
 {
@@ -63,6 +70,12 @@ public:
             string.prepare(sampleRate);
         pickup_.prepare(sampleRate);
         pickupRight_.prepare(sampleRate);
+
+        sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+        wheel_      = 0.0;
+        stringBend_.fill(0.0);
+        volume_ = targetVolume_ = 1.0f;
+        volumeCoeff_ = (float) (1.0 - std::exp(-1.0 / (kVolumeSmoothSeconds * sampleRate_)));
         applySettings();
     }
 
@@ -159,6 +172,14 @@ public:
                           message.getChannel() == 2); // see PatternPlayback::channelFor
             else if (message.isNoteOff())
                 releaseNote(message.getNoteNumber());
+            else if (message.isPitchWheel())
+                wheel_ = (double) (PerformanceControls::bendFromWheel(message.getPitchWheelValue())
+                                   * PerformanceControls::kBendSemitones);
+            else if (PerformanceControls::isVolume(message))
+            {
+                const float value = PerformanceControls::volumeFromCc(message.getControllerValue());
+                targetVolume_     = value * value; // the MIDI standard's curve
+            }
         }
 
         renderSpan(buffer, position, numSamples - position);
@@ -175,10 +196,59 @@ public:
     }
 
 private:
+    /** Renders @p count samples, in short pieces while any string is bending. */
     void renderSpan(juce::AudioBuffer<float>& buffer, int start, int count)
     {
-        if (count <= 0)
-            return;
+        while (count > 0)
+        {
+            const int piece = std::min(count, kBendStepSamples);
+            const int n     = advanceBends(piece) ? piece : count;
+            renderPiece(buffer, start, n);
+            start += n;
+            count -= n;
+        }
+    }
+
+    /** Where the wheel lets string @p s go: all the way if a hand is on it,
+        otherwise only back towards its own pitch. */
+    double bendTargetFor(int s) const noexcept
+    {
+        if (sounding_[(size_t) s].load(std::memory_order_relaxed) >= 0)
+            return wheel_;
+        const double now = stringBend_[(size_t) s];
+        return now >= 0.0 ? std::clamp(wheel_, 0.0, now) : std::clamp(wheel_, now, 0.0);
+    }
+
+    /** Eases every string towards its bend over the next @p samples. False if
+        they were all there already. */
+    bool advanceBends(int samples) noexcept
+    {
+        bool moving = false;
+        for (int s = 0; s < kNumGuitarStrings; ++s)
+        {
+            double&      bend   = stringBend_[(size_t) s];
+            const double target = bendTargetFor(s);
+            if (bend == target)
+                continue;
+
+            bend += (target - bend) * (1.0 - std::exp(-samples / (kBendSmoothSeconds * sampleRate_)));
+            if (std::abs(target - bend) < 0.0005) // a twentieth of a cent
+                bend = target;
+            strings_[(size_t) s].setBend(std::exp2(bend / 12.0), samples);
+            moving = true;
+        }
+        return moving;
+    }
+
+    /** A picked note starts where the wheel already is: a pre-bend. */
+    void startAtWheel(int s) noexcept
+    {
+        stringBend_[(size_t) s] = wheel_;
+        strings_[(size_t) s].setBend(std::exp2(wheel_ / 12.0), 0);
+    }
+
+    void renderPiece(juce::AudioBuffer<float>& buffer, int start, int count)
+    {
 
         const int   channels = buffer.getNumChannels();
         const float coupling = coupling_;
@@ -232,6 +302,15 @@ private:
             // is working on a signal that already has a pickup's shape.
             left  = pickup_.processSample(left);
             right = pickupRight_.processSample(right);
+
+            if (volume_ != targetVolume_)
+            {
+                volume_ += (targetVolume_ - volume_) * volumeCoeff_;
+                if (std::abs(targetVolume_ - volume_) < 1.0e-5f)
+                    volume_ = targetVolume_;
+            }
+            left  *= volume_;
+            right *= volume_;
 
             if (channels <= 1 || width <= 0.0f)
             {
@@ -327,6 +406,7 @@ private:
             applyStringSettings(best);
 
             string.mute(0.0f); // a fresh pluck lifts any damping the last note left
+            startAtWheel(best);
             string.setFrequency(midiNoteToHertz(midiNote));
             string.pluck(velocity);
 
@@ -356,6 +436,7 @@ private:
         auto& string = strings_[(size_t) oldest];
         applyStringSettings(oldest);
         string.mute(0.0f);
+        startAtWheel(oldest);
         string.setFrequency(midiNoteToHertz(midiNote));
         string.pluck(velocity);
 
@@ -503,6 +584,19 @@ private:
     // only: written when a note is plucked, read when settings are applied,
     // both of which happen inside process().
     std::array<bool, kNumGuitarStrings> palmMuted_ {};
+
+    // The pitch wheel, in semitones, and how far each string has followed it.
+    // Slower than the synth's: a finger pushing a string takes a moment, and
+    // moving the loop's length faster than this smears the note's attack.
+    static constexpr int    kBendStepSamples     = 16;
+    static constexpr double kBendSmoothSeconds   = 0.012;
+    static constexpr double kVolumeSmoothSeconds = 0.004;
+    std::array<double, kNumGuitarStrings> stringBend_ {};
+    double sampleRate_   = 48000.0;
+    double wheel_        = 0.0;
+    float  volume_       = 1.0f;
+    float  targetVolume_ = 1.0f;
+    float  volumeCoeff_  = 1.0f;
 
     // Audio thread only: used to notice the transport stopping — see process().
     bool wasPlaying_ = false;

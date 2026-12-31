@@ -3819,6 +3819,7 @@ static std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
     switch (type)
     {
         case model::TrackType::Instrument:
+        case model::TrackType::Guitar:
         case model::TrackType::Theremin: return { Lane::Velocity, Lane::Volume, Lane::Bend };
         case model::TrackType::Piano:    return { Lane::Velocity, Lane::Pedal };
         default:                         return { Lane::Velocity };

@@ -50,6 +50,7 @@ public:
         // ever *indexes* into this — never resizes it.
         excitation_.assign(buffer_.size(), 0.0f);
         reset();
+        bendRatio_ = 1.0;
         setFrequency(frequency_);
     }
 
@@ -72,8 +73,24 @@ public:
         smoother than a struck note. See GuitarNode::pluckNote. */
     void setFrequency(double hz) noexcept
     {
-        frequency_ = std::clamp(hz, 20.0, sampleRate_ * 0.25);
+        frequency_      = std::clamp(hz, 20.0, sampleRate_ * 0.25);
+        glideRemaining_ = 0;
         updateDamping(); // the cap below depends on the pitch
+    }
+
+    /**
+        Bends the string to @p ratio times its fretted pitch, arriving over the
+        next @p samples calls to process().
+
+        The loop is shortened a little on every sample rather than in steps. A
+        step throws away or repeats whole samples of the wave going round it,
+        which clicks, and the click then goes round with the note.
+    */
+    void setBend(double ratio, int samples) noexcept
+    {
+        bendRatio_      = std::clamp(ratio, 0.5, 2.0);
+        glideRemaining_ = std::max(0, samples);
+        updateDamping();
     }
 
     /** How long the note takes to fall 60dB, in seconds, measured at the
@@ -384,6 +401,9 @@ public:
         if (size < 4)
             return 0.0f;
 
+        if (glideRemaining_ > 0)
+            advanceGlide();
+
         int readIndex = writeIndex_ - integerDelay_;
         while (readIndex < 0)
             readIndex += size;
@@ -435,9 +455,56 @@ public:
     }
 
 private:
-    int loopLengthSamples() const noexcept
+    /** The pitch it rings at now: the fretted one, bent. */
+    double soundingHz() const noexcept { return std::min(frequency_ * bendRatio_, sampleRate_ * 0.25); }
+
+    /** Moves the loop length one sample's worth towards where the bend wants it. */
+    void advanceGlide() noexcept
     {
-        return (int) std::lround(sampleRate_ / frequency_);
+        const double next = glideRemaining_ == 1
+                              ? targetLineDelay_
+                              : lineDelay_ + (targetLineDelay_ - lineDelay_) / glideRemaining_;
+        --glideRemaining_;
+
+        const int before = integerDelay_;
+        setLineDelay(next);
+
+        // The interpolator remembers the last sample it read. When the whole
+        // part of the delay moves, that has to become the sample the new
+        // position would have read, or it interpolates between two unrelated
+        // points of the wave.
+        if (integerDelay_ != before)
+        {
+            const int size  = (int) buffer_.size();
+            int       index = writeIndex_ - 1 - integerDelay_;
+            while (index < 0)
+                index += size;
+            allpassLastIn_ = buffer_[(size_t) index];
+        }
+    }
+
+    /** Splits the delay line's share of the loop into whole samples and the
+        fraction the allpass supplies. */
+    void setLineDelay(double lineDelay) noexcept
+    {
+        lineDelay_ = lineDelay;
+
+        // The allpass is well behaved for fractions around 0.5 and misbehaves
+        // near zero, so borrow a whole sample from the integer part. A bent
+        // string borrows sooner: its fraction is always moving, and the closer
+        // that gets to zero the longer the allpass rings at each change.
+        const double least = bendRatio_ == 1.0 && glideRemaining_ == 0 ? 0.1 : 0.5;
+
+        int    integerPart = (int) std::floor(lineDelay);
+        double fraction    = lineDelay - integerPart;
+        if (fraction < least)
+        {
+            integerPart -= 1;
+            fraction    += 1.0;
+        }
+
+        integerDelay_  = std::clamp(integerPart, 1, (int) buffer_.size() - 2);
+        allpassCoeff_  = (float) ((1.0 - fraction) / (1.0 + fraction));
     }
 
     /** Splits the required loop period across the integer delay, the allpass
@@ -449,13 +516,14 @@ private:
         if (buffer_.size() < 4)
             return;
 
-        const double totalPeriod = sampleRate_ / frequency_;
+        const double hz          = soundingHz();
+        const double totalPeriod = sampleRate_ / hz;
 
         // Phase delay of the one-zero loop filter at the fundamental, derived
         // rather than approximated as `damping_`: the approximation is fine low
         // down and drifts sharp as the pitch rises, which is exactly where
         // tuning errors are most audible.
-        const double omega = 2.0 * M_PI * frequency_ / sampleRate_;
+        const double omega = 2.0 * M_PI * hz / sampleRate_;
         const double b     = damping_;
         const double real  = (1.0 - b) + b * std::cos(omega);
         const double imag  = -b * std::sin(omega);
@@ -482,29 +550,23 @@ private:
         {
             const double perSection = allpassPhaseDelay((double) dispersionCoeff_, omega);
 
-            if (perSection > 1.0e-9)
+            // Counted at the fretted pitch, not the bent one: a section coming
+            // or going part way through a bend would be a jump in the sound.
+            const double unbent = allpassPhaseDelay((double) dispersionCoeff_,
+                                                    2.0 * M_PI * frequency_ / sampleRate_);
+
+            if (perSection > 1.0e-9 && unbent > 1.0e-9)
             {
-                const double budget = 0.25 * totalPeriod;
-                activeDispersionSections_ = std::clamp((int) std::floor(budget / perSection),
+                const double budget = 0.25 * sampleRate_ / frequency_;
+                activeDispersionSections_ = std::clamp((int) std::floor(budget / unbent),
                                                        0, kDispersionSections);
                 dispersionDelay = activeDispersionSections_ * perSection;
             }
         }
 
-        double lineDelay = totalPeriod - filterDelay - dispersionDelay;
-
-        // The allpass is well behaved for fractions around 0.5 and misbehaves
-        // near zero, so borrow a whole sample from the integer part.
-        int    integerPart = (int) std::floor(lineDelay);
-        double fraction    = lineDelay - integerPart;
-        if (fraction < 0.1)
-        {
-            integerPart -= 1;
-            fraction    += 1.0;
-        }
-
-        integerDelay_  = std::clamp(integerPart, 1, (int) buffer_.size() - 2);
-        allpassCoeff_  = (float) ((1.0 - fraction) / (1.0 + fraction));
+        targetLineDelay_ = totalPeriod - filterDelay - dispersionDelay;
+        if (glideRemaining_ == 0)
+            setLineDelay(targetLineDelay_);
     }
 
     /** Loop gain for the requested T60. A string goes round its loop f0 times a
@@ -534,7 +596,7 @@ private:
     {
         damping_ = requestedDamping_;
 
-        const double omega = 2.0 * M_PI * frequency_ / sampleRate_;
+        const double omega = 2.0 * M_PI * soundingHz() / sampleRate_;
         const double u     = 1.0 - std::cos(omega);
 
         if (u > 1.0e-12)
@@ -558,7 +620,7 @@ private:
 
     void updateLoopGain() noexcept
     {
-        const double passes = std::max(1.0, decaySeconds_ * frequency_);
+        const double passes = std::max(1.0, decaySeconds_ * soundingHz());
         double perPass = std::exp(std::log(0.001) / passes);
 
         // Divided by what the damping filter itself takes out at the
@@ -573,7 +635,7 @@ private:
         // asked for a three-second decay and got about a tenth of one. The
         // guitar never showed it because its top note is half that pitch;
         // building a piano, whose top C is 4186Hz, is what exposed it.
-        const double omega = 2.0 * M_PI * frequency_ / sampleRate_;
+        const double omega = 2.0 * M_PI * soundingHz() / sampleRate_;
         const double b     = damping_;
         const double real  = (1.0 - b) + b * std::cos(omega);
         const double imag  = -b * std::sin(omega);
@@ -624,6 +686,11 @@ private:
     double sampleRate_    = 48000.0;
     double frequency_     = 110.0;
     double decaySeconds_  = 2.0;
+
+    double bendRatio_       = 1.0;
+    double lineDelay_       = 100.0; // the delay line's share of the loop, now
+    double targetLineDelay_ = 100.0; // ...and where a bend is taking it
+    int    glideRemaining_  = 0;     // samples until it gets there
 
     std::vector<float> buffer_;
     std::vector<float> excitation_;

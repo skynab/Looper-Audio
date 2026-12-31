@@ -2,6 +2,7 @@
 
 #include <engine/GuitarString.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -665,4 +666,125 @@ TEST_CASE("A hammer does not sound like a pick", "[engine][piano]")
         difference += std::abs(struckSignal[i] - pluckedSignal[i]);
 
     REQUIRE(difference > 1.0);
+}
+
+namespace
+{
+    /** Bends @p string to @p semitones the way GuitarNode does: easing, in
+        pieces of sixteen samples. */
+    std::vector<float> bendTo(GuitarString& string, double& bend, double semitones, double seconds)
+    {
+        std::vector<float> out;
+        for (int done = 0; done < (int) (seconds * kSampleRate); done += 16)
+        {
+            bend += (semitones - bend) * (1.0 - std::exp(-16.0 / (0.012 * kSampleRate)));
+            string.setBend(std::exp2(bend / 12.0), 16);
+            for (int i = 0; i < 16; ++i)
+                out.push_back(string.process());
+        }
+        return out;
+    }
+
+    /** The largest corner in the wave: what a click is, and a dull string isn't. */
+    double sharpestCorner(const std::vector<float>& signal)
+    {
+        double worst = 0.0;
+        for (size_t i = 2; i < signal.size(); ++i)
+            worst = std::max(worst, std::abs((double) signal[i] - 2.0 * signal[i - 1] + signal[i - 2]));
+        return worst;
+    }
+}
+
+TEST_CASE("A bent string is in tune where it arrives, and when let back", "[engine][guitar]")
+{
+    for (double open : kOpenStrings)
+        for (float stiffness : { 0.0f, 1.0f })
+            for (double semitones : { 2.0, 1.0, -2.0 })
+            {
+                GuitarString string;
+                string.prepare(kSampleRate);
+                string.setDecaySeconds(8.0);
+                string.setStiffness(stiffness);
+                const double fret7 = fretted(open, 7);
+                string.setFrequency(fret7);
+                string.pluck(1.0f);
+                render(string, 0.2);
+
+                double bend = 0.0;
+                bendTo(string, bend, semitones, 0.2);
+                const double target = fret7 * std::exp2(semitones / 12.0);
+                INFO("open " << open << " stiffness " << stiffness << " bend " << semitones);
+                REQUIRE(std::abs(centsBetween(measurePitch(render(string, 1.2), target), target)) < 1.5);
+
+                bendTo(string, bend, 0.0, 0.2);
+                REQUIRE(std::abs(centsBetween(measurePitch(render(string, 1.2), fret7), fret7)) < 1.5);
+            }
+}
+
+TEST_CASE("A bend does not click", "[engine][guitar]")
+{
+    for (double open : kOpenStrings)
+        for (float stiffness : { 0.0f, 1.0f })
+        {
+            GuitarString string;
+            string.prepare(kSampleRate);
+            string.setDecaySeconds(8.0);
+            string.setBrightness(0.1f);
+            string.setStiffness(stiffness);
+            string.setFrequency(open);
+            string.pluck(1.0f);
+            render(string, 1.0); // long enough for a dull string to go smooth
+
+            const double still = sharpestCorner(render(string, 0.2));
+            double       bend  = 0.0;
+            const double up    = sharpestCorner(bendTo(string, bend, 2.0, 0.2));
+            const double down  = sharpestCorner(bendTo(string, bend, -2.0, 0.2));
+            INFO("open " << open << " stiffness " << stiffness << " still " << still << " up " << up
+                         << " down " << down);
+            REQUIRE(up < 1.6 * still);
+            REQUIRE(down < 1.6 * still);
+        }
+}
+
+TEST_CASE("Bending back and forth never adds energy", "[engine][guitar]")
+{
+    GuitarString string;
+    string.prepare(kSampleRate);
+    string.setDecaySeconds(30.0);
+    string.setBrightness(1.0f);
+    string.setStiffness(1.0f);
+    string.setFrequency(kOpenStrings[2]);
+    string.pluck(1.0f);
+
+    const auto peakOf = [](const std::vector<float>& signal)
+    {
+        float peak = 0.0f;
+        for (float x : signal)
+            peak = std::max(peak, std::abs(x));
+        return peak;
+    };
+
+    const float start = peakOf(render(string, 0.2));
+    double      bend  = 0.0;
+    for (int i = 0; i < 100; ++i)
+    {
+        const float now = peakOf(bendTo(string, bend, i % 2 == 0 ? 2.0 : -2.0, 0.05));
+        REQUIRE(std::isfinite(now));
+        REQUIRE(now < 1.3f * start);
+    }
+}
+
+TEST_CASE("A string that is never bent sounds exactly as it did", "[engine][guitar]")
+{
+    GuitarString plain, touched;
+    for (auto* string : { &plain, &touched })
+    {
+        string->prepare(kSampleRate);
+        string->setStiffness(0.4f);
+        string->setFrequency(146.832);
+    }
+    touched.setBend(1.0, 0);
+    plain.pluck(0.8f);
+    touched.pluck(0.8f);
+    REQUIRE(render(plain, 0.5) == render(touched, 0.5));
 }

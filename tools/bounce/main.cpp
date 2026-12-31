@@ -2179,6 +2179,7 @@ int main(int argc, char** argv)
 
     // Bend and volume curves (docs/PLAN.md §37), through the sequencer into the
     // two instruments that follow them; and that a clip leaves nothing behind.
+    bool guitarBends = false, guitarChordStays = false, guitarSwells = false;
     bool synthBends = false, thereminBends = false, curvesSwell = false, curvesLetGo = false;
     bool mutedTrackCatchesUp = false, sessionPedalHolds = false;
     {
@@ -2249,6 +2250,34 @@ int main(int argc, char** argv)
         synthBends    = inTune(pitch(synth, 0.2, 0.7)) && toneUp(pitch(synth, 1.1, 0.7));
         thereminBends = inTune(pitch(theremin, 0.2, 0.7)) && toneUp(pitch(theremin, 1.1, 0.7));
 
+        // The guitar, by how much of each pitch is there. A low E rings on
+        // under the bent note after its own has ended, and has to stay put.
+        const auto amountOf = [&](const juce::AudioBuffer<float>& b, double hz, double from, double length)
+        {
+            const float* x = b.getReadPointer(0, (int) (from * sampleRate));
+            const int    n = (int) (length * sampleRate);
+            double real = 0.0, imaginary = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double angle  = 2.0 * juce::MathConstants<double>::pi * hz * i / sampleRate;
+                const double window = 0.5 - 0.5 * std::cos(2.0 * juce::MathConstants<double>::pi * i / n);
+                real      += x[i] * window * std::cos(angle);
+                imaginary += x[i] * window * std::sin(angle);
+            }
+            return std::hypot(real, imaginary) / n;
+        };
+        const auto guitar = play(TrackInstrument::Guitar, bent, false);
+        guitarBends = amountOf(guitar, 440.0, 0.2, 0.7) > 10.0 * amountOf(guitar, 493.88, 0.2, 0.7)
+                   && amountOf(guitar, 493.88, 1.2, 0.7) > 10.0 * amountOf(guitar, 440.0, 1.2, 0.7)
+                   && amountOf(guitar, 440.0, 2.2, 0.7) > 10.0 * amountOf(guitar, 493.88, 2.2, 0.7);
+
+        Pattern overChord = bent;
+        overChord.notes.push_back({ 0.0, 0.5 * beat, 40, 1.0f });
+        const auto chord = play(TrackInstrument::Guitar, overChord, false);
+        const double lowE = amountOf(chord, 82.407, 1.2, 0.7), lowBent = amountOf(chord, 92.499, 1.2, 0.7);
+        guitarChordStays = lowE > 10.0 * lowBent
+                        && amountOf(chord, 493.88, 1.2, 0.7) > 10.0 * amountOf(chord, 440.0, 1.2, 0.7);
+
         // Up from nothing over the first two seconds.
         Pattern swell;
         swell.volume = { { 0.0, 0.0f }, { 2.0 * beat, 1.0f } };
@@ -2256,6 +2285,11 @@ int main(int argc, char** argv)
         const auto risingS = play(TrackInstrument::Synth, swell, false);
         curvesSwell = level(rising, 0.1, 0.2) < 0.2f * level(rising, 1.6, 0.2)
                    && level(risingS, 0.1, 0.2) < 0.2f * level(risingS, 1.6, 0.2);
+
+        const auto risingG = play(TrackInstrument::Guitar, swell, false);
+        const auto plainG  = play(TrackInstrument::Guitar, Pattern {}, false);
+        guitarSwells = level(risingG, 0.1, 0.1) < 0.05f * level(plainG, 0.1, 0.1)
+                    && level(risingG, 1.8, 0.1) > 0.7f * level(plainG, 1.8, 0.1);
 
         // The next clip has no curves, and must not inherit these.
         Pattern faded = bent;
@@ -2307,6 +2341,9 @@ int main(int argc, char** argv)
         const float held = launched(true), released = launched(false);
         sessionPedalHolds = held > 0.001f && held > 10.0f * released;
 
+        std::cout << "curves: guitar low E " << lowE << " vs bent " << lowBent << " swell "
+                  << level(risingG, 0.1, 0.1) / level(plainG, 0.1, 0.1) << "->"
+                  << level(risingG, 1.8, 0.1) / level(plainG, 1.8, 0.1) << "\n";
         std::cout << "curves: synth " << pitch(synth, 0.2, 0.7) << "->" << pitch(synth, 1.1, 0.7)
                   << "Hz theremin " << pitch(theremin, 0.2, 0.7) << "->" << pitch(theremin, 1.1, 0.7)
                   << "Hz afterwards " << pitch(after, 2.3, 1.0) << "Hz muted " << level(plainT, 2.5, 1.0) << " "
@@ -4109,6 +4146,9 @@ int main(int argc, char** argv)
               << "  pianoTrackPedals=" << (pianoTrackPedals ? 1 : 0)
               << "  pianoIdleIsSilent=" << (pianoIdleIsSilent ? 1 : 0)
               << "  pianoSoundboardOk=" << (pianoSoundboardOk ? 1 : 0)
+              << "  guitarBends=" << (guitarBends ? 1 : 0)
+              << "  guitarChordStays=" << (guitarChordStays ? 1 : 0)
+              << "  guitarSwells=" << (guitarSwells ? 1 : 0)
               << "  synthBends=" << (synthBends ? 1 : 0)
               << "  thereminBends=" << (thereminBends ? 1 : 0)
               << "  curvesSwell=" << (curvesSwell ? 1 : 0)
@@ -4167,6 +4207,7 @@ int main(int argc, char** argv)
                  && pianoSounds && pianoDamps && pianoTopRings && pianoAffordsPolyphony
                  && pianoPedalSustains && pianoPedalLifts && pianoResonates
                  && pianoPedalStaysStable
+                 && guitarBends && guitarChordStays && guitarSwells
                  && synthBends && thereminBends && curvesSwell && curvesLetGo
                  && mutedTrackCatchesUp && sessionPedalHolds
                  && thereminPlays && thereminRoomRings && thereminAffordable

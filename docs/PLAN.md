@@ -3384,7 +3384,7 @@ fault are recognised and read correctly.
 ## 37. Bend, volume and pedal lanes (implemented)
 
 A `Pattern` could hold notes and pedalling. It now also holds two curves, `bend` and `volume`, so a
-part can move within a note. The theremin and the synth follow them.
+part can move within a note. The theremin, the synth and the guitar follow them.
 
 ### How it works
 
@@ -3397,14 +3397,20 @@ part can move within a note. The theremin and the synth follow them.
 - **A clip leaves nothing behind.** Stopping or changing clip puts back only what that clip moved.
   A muted track renders nothing and would miss that, so it catches up when it is next heard. A
   track that stops receiving the keyboard is put back too.
-- **At rest the synth is bit for bit what it was.**
+- **At rest the synth and the guitar's strings are bit for bit what they were.**
+- **A guitar string bends by shortening its loop**, a little on every sample. Moving it in steps
+  clicks, and the click then goes round with the note.
+- **Only strings holding a note bend.** One left ringing after its note ended can be let back to
+  pitch but not bent further, so a lead bends over a chord that stays in tune. A note picked with
+  the wheel already up starts there, which is a pre-bend.
+- **Guitar volume acts before the track's effects**, so turning down also cleans up a drive.
 - **Recording** keeps both, thinned to the fewest points that hold the shape. A wheel that sends
   nothing has not moved, so its value is held up to the next movement rather than joined to it.
 
 ### Editing
 
 The strip under the piano roll was velocity only. Its label now opens a menu: volume and bend on
-synth and theremin tracks, pedal on piano tracks. Dragging draws, right-dragging erases, and a
+synth, guitar and theremin tracks, pedal on piano tracks. Dragging draws, right-dragging erases, and a
 click sets one step. Only the stretch drawn over changes. Bend catches at the centre, because
 nobody can put a note back exactly in tune by eye.
 
@@ -3419,6 +3425,7 @@ Project format v45.
 
 ### Still open
 
-- **The guitar, piano and drums ignore bend and volume**, so those lanes are not offered there. A
-  guitar bend is the one most worth adding.
+- **The piano and drums ignore bend and volume**, so those lanes are not offered there.
+- **One wheel moves every held guitar string alike.** Bending one note of a held pair against the
+  other needs a bend per note, which a pattern cannot hold.
 - **MIDI file import and export still carry notes only.**
