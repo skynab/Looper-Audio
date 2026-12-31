@@ -39,7 +39,7 @@ TEST_CASE("Every piano tone is a playable, distinct sound", "[model][pianotone]"
         INFO("tone " << engine::pianoToneName(tone));
 
         for (float zeroToOne : { p.brightness, p.hammerHardness, p.coupling, p.stiffness,
-                                 p.soundboard, p.stereoWidth, p.damperStrength })
+                                 p.soundboard, p.stereoWidth, p.damperStrength, p.resonance })
         {
             REQUIRE(zeroToOne >= 0.0f);
             REQUIRE(zeroToOne <= 1.0f);

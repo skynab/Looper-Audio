@@ -78,6 +78,22 @@ inline float pianoStiffness(int midiNote)
     return std::clamp(0.12f + 0.88f * distance * distance, 0.0f, 1.0f);
 }
 
+/** How long a note rings before its damper falls, given @p lowestSeconds for the
+    bottom key. Bass strings carry far more energy and ring far longer than
+    treble ones - a low A sustains for the best part of a minute, a top C for a
+    second or two - and a single decay time across the keyboard is one of the more
+    obvious ways a modelled piano gives itself away. */
+inline double pianoDecaySeconds(int midiNote, double lowestSeconds)
+{
+    return lowestSeconds * std::pow(0.12, std::clamp((midiNote - 21) / 87.0, 0.0, 1.0));
+}
+
+/** Where a key sits across the stereo field, low notes left: -1..1. */
+inline float pianoPan(int midiNote, float width)
+{
+    return std::clamp((float) (midiNote - 60) / 40.0f, -1.0f, 1.0f) * width;
+}
+
 class PianoNote
 {
 public:

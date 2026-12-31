@@ -516,7 +516,7 @@ TEST_CASE("Each piano slider changes one setting, inside one undo bracket", "[gu
             REQUIRE_FALSE(latest == other);
         results.push_back(latest);
     }
-    REQUIRE(results.size() == 10);
+    REQUIRE(results.size() == 11);
 }
 
 TEST_CASE("Every piano tone button asks for its own tone", "[gui][wiring]")

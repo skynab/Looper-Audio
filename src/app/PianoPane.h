@@ -158,7 +158,7 @@ private:
         const char* suffix;
     };
 
-    static constexpr std::array<Row, 10> kRows {{
+    static constexpr std::array<Row, 11> kRows {{
         { "Sustain", "How long the lowest strings ring - higher notes are always shorter",
           &model::PianoSettings::decaySeconds, 2.0, 40.0, 0.5, 1.0, " s" },
         { "Brightness", "How much of each string's top end survives as it rings",
@@ -175,6 +175,8 @@ private:
           &model::PianoSettings::stiffness, 0.0, 100.0, 1.0, 100.0, " %" },
         { "Soundboard", "How much of the wooden soundboard is heard over the bare strings",
           &model::PianoSettings::soundboard, 0.0, 100.0, 1.0, 100.0, " %" },
+        { "Resonance", "With the pedal down, how much the strings you didn't play ring along",
+          &model::PianoSettings::resonance, 0.0, 100.0, 1.0, 100.0, " %" },
         { "Width", "Spreads the keyboard across the speakers, low notes left and high notes right",
           &model::PianoSettings::stereoWidth, 0.0, 100.0, 1.0, 100.0, " %" },
         { "Damper", "How firmly a released key stops its strings",

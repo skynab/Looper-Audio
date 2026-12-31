@@ -1358,3 +1358,22 @@ TEST_CASE("A file from before the curves loads without them", "[model][serializa
     REQUIRE(pattern.bend.empty());
     REQUIRE(pattern.volume.empty());
 }
+
+TEST_CASE("A piano saved before it had resonance still has none", "[model][serialization]")
+{
+    Song song;
+    const int trackId = addTrack(song, TrackType::Piano, "Piano").id;
+    findTrack(song, trackId)->pianoSettings.brightness = 0.31f;
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->pianoSettings == findTrack(song, trackId)->pianoSettings);
+
+    const auto line = text.find("PIANO ");
+    const auto end  = text.find('\n', line);
+    text.erase(text.rfind(' ', end), end - text.rfind(' ', end)); // the last value
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->pianoSettings.resonance == 0.0f);
+    REQUIRE(findTrack(restored, trackId)->pianoSettings.brightness == 0.31f);
+}

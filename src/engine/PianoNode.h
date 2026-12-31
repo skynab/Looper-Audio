@@ -9,6 +9,7 @@
 #include "engine/Node.h"
 #include "engine/PianoNote.h"
 #include "engine/Soundboard.h"
+#include "engine/SympatheticStrings.h"
 
 namespace looper::engine
 {
@@ -65,6 +66,7 @@ public:
         }
 
         soundboard_.prepare(sampleRate);
+        unstruck_.prepare(sampleRate);
         applySettings();
     }
 
@@ -90,6 +92,10 @@ public:
     /** How much of the soundboard is heard over the bare strings, 0..1 — see
         engine::Soundboard. */
     void setSoundboard(float value)     { soundboardAmount_.store(value, std::memory_order_relaxed); }
+
+    /** How much the strings nobody struck are heard with the pedal down, 0..1 -
+        see engine::SympatheticStrings. */
+    void setResonance(float value)      { resonance_.store(value, std::memory_order_relaxed); }
 
     /** How long a damper takes to stop a string, in effect. 1 is a hard stop;
         real felt takes a moment, and a hard stop clicks. */
@@ -176,13 +182,13 @@ private:
         voice.note.setStiffness(pianoStiffness(midiNote) * stiffnessScale_);
         voice.note.setDetuneCents(detuneCentsValue_);
         voice.note.setCoupling(couplingValue_);
-        voice.note.setDecaySeconds(decayForNote(midiNote));
+        voice.note.setDecaySeconds(pianoDecaySeconds(midiNote, baseDecaySeconds_));
         voice.note.setBrightness(brightnessValue_);
         voice.note.setHammerHardness(hammerHardnessValue_);
         voice.note.setStrikePosition(strikePositionValue_);
 
         // Low notes left, high notes right.
-        const float position = std::clamp((float) (midiNote - 60) / 40.0f, -1.0f, 1.0f) * widthValue_;
+        const float position = pianoPan(midiNote, widthValue_);
         voice.gainLeft  = position <= 0.0f ? 1.0f : 1.0f - position;
         voice.gainRight = position >= 0.0f ? 1.0f : 1.0f + position;
 
@@ -264,25 +270,20 @@ private:
         return *oldest;
     }
 
-    /** How long a note rings before its damper falls. Bass strings carry far
-        more energy and ring far longer than treble ones — a low A sustains for
-        the best part of a minute, a top C for a second or two — and a single
-        decay time across the keyboard is one of the more obvious ways a
-        modelled piano gives itself away. */
-    double decayForNote(int midiNote) const
-    {
-        const double normalised = std::clamp((midiNote - 21) / 87.0, 0.0, 1.0);
-        return baseDecaySeconds_ * std::pow(0.12, normalised);
-    }
-
     void renderSpan(juce::AudioBuffer<float>& buffer, int start, int count)
     {
         if (count <= 0)
             return;
 
+        SympatheticStrings::Keys struckKeys;
+        for (const auto& voice : voices_)
+            if (voice.midiNote >= 0 && voice.midiNote < 128 && voice.note.isRinging())
+                struckKeys.set((size_t) voice.midiNote);
+        unstruck_.update(sustain_, struckKeys);
+
         // Nothing can start ringing mid-span, so an idle piano costs one check
         // per block rather than one per voice per sample.
-        if (soundingVoices() == 0 && ! soundboard_.isRinging())
+        if (soundingVoices() == 0 && ! soundboard_.isRinging() && ! unstruck_.isRinging())
             return;
 
         const int channels = buffer.getNumChannels();
@@ -296,6 +297,7 @@ private:
             float left  = 0.0f;
             float right = 0.0f;
             float board = 0.0f;
+            float struck = 0.0f;
             int   ringing = 0;
 
             for (auto& voice : voices_)
@@ -307,6 +309,7 @@ private:
 
                 left  += value * voice.gainLeft;
                 right += value * voice.gainRight;
+                struck += value;
                 board += voice.note.bridgeMotion();
                 ++ringing;
             }
@@ -323,9 +326,10 @@ private:
             if (ringing > 1)
                 board /= (float) ringing;
 
-            // Sympathetic resonance: with the dampers up, every string is free
-            // to be driven by what the soundboard is doing, so a struck chord
-            // makes the whole instrument answer. This is the single most
+            // Sympathetic resonance among the notes already sounding: with the
+            // dampers up, each is driven by what the soundboard is doing, so a
+            // chord's notes lean on each other. (The strings nobody struck are
+            // unstruck_, below.) This is the single most
             // convincing thing a modelled piano can do, and it falls out of
             // the model rather than being faked with reverb — but only with
             // the pedal down, because a damped string cannot resonate.
@@ -342,6 +346,9 @@ private:
                     if (voice.note.isRinging())
                         voice.note.exciteSympathetically(drive);
             }
+
+            // And everything else the pedal has let go of.
+            unstruck_.process(struck, left, right);
 
             // Last, because it is what the listener hears: the strings only
             // ever reach the air through it. Kept running after the strings
@@ -372,6 +379,10 @@ private:
         widthValue_           = std::clamp(width_.load(std::memory_order_relaxed), 0.0f, 1.0f);
         damperStrengthValue_  = damperStrength_.load(std::memory_order_relaxed);
 
+        unstruck_.setAmount(resonance_.load(std::memory_order_relaxed));
+        unstruck_.setStrings(stiffnessScale_, baseDecaySeconds_);
+        unstruck_.setWidth(widthValue_);
+
         soundboard_.setAmount(soundboardAmount_.load(std::memory_order_relaxed));
         soundboard_.setWidth(std::min(1.0f, 2.0f * widthValue_));
     }
@@ -392,6 +403,7 @@ private:
 
     std::array<Voice, kMaxVoices> voices_;
     Soundboard                    soundboard_;
+    SympatheticStrings            unstruck_;
     uint64_t                      strikeCounter_ = 0;
     bool                          wasPlaying_    = false;
     bool                          sustain_       = false;
@@ -406,6 +418,7 @@ private:
     std::atomic<float> width_          { 0.35f };
     std::atomic<float> damperStrength_ { 0.85f };
     std::atomic<float> soundboardAmount_ { 0.6f };
+    std::atomic<float> resonance_        { 0.4f };
 
     double baseDecaySeconds_    = 20.0;
     float  brightnessValue_     = 0.72f;

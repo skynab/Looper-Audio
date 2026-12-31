@@ -1835,9 +1835,12 @@ int main(int argc, char** argv)
     bool pianoPedalStaysStable = false;
     bool pianoBassResonates    = false;
     bool pianoBassStaysStable  = false;
+    bool pianoUnstruckAnswer   = false;
+    bool pianoUnstruckNeedPedal = false;
+    bool pianoUnstruckBounded  = false;
     {
         auto renderPedalled = [&](bool pedal, double liftAt, const std::vector<int>& notes,
-                                  double lengthSeconds, bool holdKeys = false)
+                                  double lengthSeconds, bool holdKeys = false, float resonance = 0.0f)
         {
             const int totalSamples = (int) (sampleRate * lengthSeconds);
             juce::AudioBuffer<float> mix(2, totalSamples);
@@ -1845,6 +1848,7 @@ int main(int argc, char** argv)
 
             PianoNode piano;
             piano.prepare(sampleRate, 512);
+            piano.setResonance(resonance); // off unless it is what is being checked
 
             const int releaseSample = holdKeys ? -1 : (int) (0.3 * sampleRate);
             const int liftSample    = liftAt > 0.0 ? (int) (liftAt * sampleRate) : -1;
@@ -1982,6 +1986,43 @@ int main(int argc, char** argv)
         pianoBassStaysStable = std::isfinite(bassLate) && bassEarly > 0.001f
                             && bassEarly < 2.0f && bassLate < bassEarly;
 
+        // The strings nobody struck, by what turning them on adds.
+        {
+            const auto addedBy = [&](bool pedal, double liftAt, const std::vector<int>& notes, double seconds)
+            {
+                auto       with    = renderPedalled(pedal, liftAt, notes, seconds, false, 0.4f);
+                const auto without = renderPedalled(pedal, liftAt, notes, seconds, false, 0.0f);
+                for (int ch = 0; ch < 2; ++ch)
+                    with.addFrom(ch, 0, without, ch, 0, with.getNumSamples(), -1.0f);
+                return with;
+            };
+            const auto level = [&](const juce::AudioBuffer<float>& b, double from, double length)
+            { return b.getRMSLevel(0, (int) (from * sampleRate), (int) (length * sampleRate)); };
+
+            const auto  plain = renderPedalled(true, 0.0, { 60 }, 2.5);
+            const auto  halo  = addedBy(true, 0.0, { 60 }, 2.5);
+            const float early = level(halo, 0.1, 0.3) / level(plain, 0.1, 0.3);
+            const float late  = level(halo, 2.0, 0.4) / level(plain, 2.0, 0.4);
+            pianoUnstruckAnswer = early > 0.02f && early < 0.3f && late > early;
+
+            // Nothing at all without the pedal, and gone soon after it lifts.
+            const auto up     = addedBy(false, 0.0, { 60 }, 1.0);
+            const auto lifted = addedBy(true, 1.0, { 60 }, 2.5);
+            pianoUnstruckNeedPedal = up.getMagnitude(0, up.getNumSamples()) <= 0.0f
+                                  && level(lifted, 0.6, 0.3) > 1.0e-4f
+                                  && level(lifted, 2.0, 0.4) < 0.01f * level(lifted, 0.6, 0.3);
+
+            const auto  big     = renderPedalled(true, 0.0, bigChord, 6.0, true, 1.0f);
+            const float bigPeak = big.getMagnitude(0, big.getNumSamples());
+            const auto  bigDry  = renderPedalled(true, 0.0, bigChord, 6.0, true, 0.0f);
+            const float dryPeak = bigDry.getMagnitude(0, bigDry.getNumSamples());
+            pianoUnstruckBounded = std::isfinite(bigPeak) && bigPeak < 1.25f * dryPeak
+                                && level(big, 5.0, 0.5) < level(big, 0.5, 0.5);
+
+            std::cout << "piano unstruck: early=" << early << " late=" << late << " afterLift="
+                      << level(lifted, 2.0, 0.4) << " fullPeak=" << bigPeak << " withoutPeak=" << dryPeak << "\n";
+        }
+
         std::cout << "piano bass: resonanceDelta=" << bassDifference
                   << " resonanceRef=" << bassReference
                   << " earlyPeak=" << bassEarly << " latePeak=" << bassLate << "\n";
@@ -2025,6 +2066,7 @@ int main(int argc, char** argv)
             piano.setSoundboard(settings.soundboard);
             piano.setWidth(settings.stereoWidth);
             piano.setDamperStrength(settings.damperStrength);
+            piano.setResonance(settings.resonance);
 
             ClipSlot slot;
             slot.pattern     = pattern;
@@ -4159,6 +4201,9 @@ int main(int argc, char** argv)
               << "  thereminRoomRings=" << (thereminRoomRings ? 1 : 0)
               << "  thereminAffordable=" << (thereminAffordable ? 1 : 0)
               << "  pianoBassResonates=" << (pianoBassResonates ? 1 : 0)
+              << "  pianoUnstruckAnswer=" << (pianoUnstruckAnswer ? 1 : 0)
+              << "  pianoUnstruckNeedPedal=" << (pianoUnstruckNeedPedal ? 1 : 0)
+              << "  pianoUnstruckBounded=" << (pianoUnstruckBounded ? 1 : 0)
               << "  pianoBassStaysStable=" << (pianoBassStaysStable ? 1 : 0)
               << "  tremoloModulates=" << (tremoloModulates ? 1 : 0)
               << "  gateClosesQuiet=" << (gateClosesQuiet ? 1 : 0)
@@ -4212,7 +4257,8 @@ int main(int argc, char** argv)
                  && mutedTrackCatchesUp && sessionPedalHolds
                  && thereminPlays && thereminRoomRings && thereminAffordable
                  && pianoTrackPlays && pianoTrackPedals && pianoIdleIsSilent && pianoSoundboardOk
-                 && pianoReplays && pianoBassResonates && pianoBassStaysStable
+                 && pianoReplays && pianoBassResonates && pianoBassStaysStable && pianoUnstruckAnswer
+                 && pianoUnstruckNeedPedal && pianoUnstruckBounded
                  && generativeLoopWorks
                  && drumPadMixWorks && drumPadPitchWorks
                  && drumHitsVary && drumVelocityTone && drumHatsChoke && drumKitAffordable

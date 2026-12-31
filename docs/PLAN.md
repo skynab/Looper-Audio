@@ -3228,9 +3228,8 @@ renders, and on this instrument something else usually does.
 
 The sympathetic path only drives strings that are **already ringing**, because silent
 voices are skipped for cost. A real pedal-down piano also resonates strings that were
-never struck, and doing that would mean keeping every undamped voice running. That is a
-real difference, it is deferred rather than overlooked, and the test above measures what
-was actually built rather than what the feature is named after.
+never struck, and keeping every undamped voice running for that is not affordable. The
+unstruck ones are now modelled separately: see "The strings nobody struck" below.
 
 ### Verification
 
@@ -3262,6 +3261,24 @@ measures 7.1x realtime (7.7x before).
 - **Every mode keeps the same sign in both ears**, so its stereo width cannot cancel in mono.
 - **At zero it is bypassed exactly**, sample for sample.
 
+### The strings nobody struck
+
+With the pedal down every string on the instrument is free, so even one short note sets the others
+ringing. `engine::SympatheticStrings` is those others. A string only ever driven gently is just its
+partials, so each is one resonator per partial: up to eight for each of the 72 keys with a damper,
+469 in all.
+
+- **Tuned from the string model itself** (`GuitarString::partialHz`), stiffness included. A string
+  that rings for seconds only answers within a fraction of a hertz, so a textbook piano's tuning
+  would not line up with this one's notes.
+- **It cannot run away**, unlike the path between sounding notes above: it listens to the struck
+  notes and nothing goes back.
+- **A key that is sounding is left out**, because its string is already a voice.
+- **Nothing happens without the pedal**, and at zero the piano is what it was.
+
+A Resonance slider sets the amount (format v46). Pianos saved before it load with none, so they
+sound as they did.
+
 ### Step 5 as built: the piano as a track
 
 `TrackType::Piano` (appended after `Bus`, since the numbers are saved in projects),
@@ -3282,8 +3299,7 @@ Three gaps turned up while wiring it in, and were closed:
 ### Still open
 
 - ~~Pedalling cannot be seen or edited.~~ It has a lane in the piano roll now (§37).
-- **MIDI import and export still carry notes only**, and export covers Instrument tracks only,
-  as it already did for guitar.
+- ~~MIDI import and export still carry notes only.~~ They carry pedalling, and piano tracks (§37).
 - The list under "Deliberately not in v1" stands.
 
 ## 35. A theremin (implemented)

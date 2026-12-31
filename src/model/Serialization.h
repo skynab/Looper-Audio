@@ -110,8 +110,9 @@ namespace looper::model
           a pad added by hand ("Pad 5") wrote its space unescaped, shifting
           every field after it; those are recognised and read correctly.
       45  + BENDS/BEND and VOLUMES/VOLUME after a clip's pedals: its pitch-bend
-          and volume curves. Absent in older files, which had neither. */
-inline constexpr int kFormatVersion = 45;
+          and volume curves. Absent in older files, which had neither.
+      46  + a piano's resonance, at the end of PIANO. */
+inline constexpr int kFormatVersion = 46;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -348,7 +349,8 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) piano.stiffness)
             << " " << detail::num((double) piano.soundboard)
             << " " << detail::num((double) piano.stereoWidth)
-            << " " << detail::num((double) piano.damperStrength) << "\n";
+            << " " << detail::num((double) piano.damperStrength)
+            << " " << detail::num((double) piano.resonance) << "\n";
 
         const auto& theremin = track.thereminSettings;
         out << "THEREMIN " << detail::num((double) theremin.glideMs)
@@ -1012,11 +1014,13 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             auto& piano = track.pianoSettings;
 
             // Each field keeps its default if the line stops short of it, so
-            // settings can be appended here later.
+            // settings can be appended here later. Resonance is the exception:
+            // a piano saved before v46 had none, and should sound as it did.
+            piano.resonance = 0.0f;
             for (float* field : { &piano.decaySeconds, &piano.brightness, &piano.hammerHardness,
                                   &piano.strikePosition, &piano.detuneCents, &piano.coupling,
                                   &piano.stiffness, &piano.soundboard, &piano.stereoWidth,
-                                  &piano.damperStrength })
+                                  &piano.damperStrength, &piano.resonance })
             {
                 double value = 0.0;
                 if (! (ps >> value))

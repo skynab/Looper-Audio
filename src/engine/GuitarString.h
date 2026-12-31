@@ -394,6 +394,28 @@ public:
         silent strings rather than running six loops for one note. */
     bool isRinging() const noexcept { return energy_ > 1.0e-5f; }
 
+    /**
+        Where partial @p n of this string actually sounds, in Hz.
+
+        A partial is a frequency whose trip round the loop takes exactly n of its
+        own cycles, and every filter in the loop delays each frequency
+        differently. So the delay depends on the answer: guess, and correct.
+    */
+    double partialHz(int n) const noexcept
+    {
+        double hz = soundingHz() * n;
+        for (int i = 0; i < 12; ++i)
+        {
+            const double omega = 2.0 * M_PI * std::min(hz, 0.45 * sampleRate_) / sampleRate_;
+            const double b     = damping_;
+            const double loop  = integerDelay_ + allpassPhaseDelay((double) allpassCoeff_, omega)
+                               + activeDispersionSections_ * allpassPhaseDelay((double) dispersionCoeff_, omega)
+                               + std::atan2(b * std::sin(omega), (1.0 - b) + b * std::cos(omega)) / omega;
+            hz = n * sampleRate_ / loop;
+        }
+        return hz;
+    }
+
     /** One sample. */
     float process() noexcept
     {

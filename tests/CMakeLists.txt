@@ -36,6 +36,7 @@ add_executable(looper_tests
   engine/CabinetIrTests.cpp
   engine/PianoNoteTests.cpp
   engine/SoundboardTests.cpp
+  engine/SympatheticStringsTests.cpp
   engine/ThereminTests.cpp
   engine/DelayLineTests.cpp
   engine/DitherTests.cpp

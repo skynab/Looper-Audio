@@ -405,6 +405,7 @@ void AudioEngine::setTrackPianoSettings(int index, const model::PianoSettings& s
     piano.setSoundboard(settings.soundboard);
     piano.setWidth(settings.stereoWidth);
     piano.setDamperStrength(settings.damperStrength);
+    piano.setResonance(settings.resonance);
 }
 
 void AudioEngine::setTrackThereminSettings(int index, const model::ThereminSettings& settings)

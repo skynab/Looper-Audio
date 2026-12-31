@@ -22,6 +22,7 @@ struct PianoSettings
     float soundboard     = 0.6f;   // see engine::Soundboard
     float stereoWidth    = 0.35f;  // low notes left, high notes right
     float damperStrength = 0.85f;  // how firmly a released key stops its strings
+    float resonance      = 0.4f;   // the other strings, with the pedal down: see engine::SympatheticStrings
 
     bool operator==(const PianoSettings&) const = default;
 };

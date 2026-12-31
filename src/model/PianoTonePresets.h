@@ -55,6 +55,7 @@ inline PianoTonePreset presetForPianoTone(engine::PianoTone tone)
             p.piano.hammerHardness = 0.75f;
             p.piano.decaySeconds   = 14.0f;
             p.piano.soundboard     = 0.45f;
+            p.piano.resonance      = 0.25f;
             p.piano.stereoWidth    = 0.5f;
             addReverb(0.35f, 0.5f, 0.1f);
             break;
@@ -68,6 +69,7 @@ inline PianoTonePreset presetForPianoTone(engine::PianoTone tone)
             p.piano.hammerHardness = 0.08f;
             p.piano.decaySeconds   = 12.0f;
             p.piano.soundboard     = 0.85f;
+            p.piano.resonance      = 0.55f;
             p.piano.stereoWidth    = 0.25f;
             p.piano.damperStrength = 0.7f;
             addReverb(0.45f, 0.65f, 0.18f);
