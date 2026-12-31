@@ -20,6 +20,7 @@ add_executable(looper_tests
   engine/MidiCaptureTests.cpp
   engine/MidiRecorderTests.cpp
   engine/NoteOpsTests.cpp
+  engine/RecordingLatencyTests.cpp
   engine/OscillatorTests.cpp
   engine/AutomationCurveTests.cpp
   engine/SessionMathTests.cpp
@@ -105,6 +106,7 @@ if (LOOPER_BUILD_APP)
   gui/AudioFileTypesTests.cpp
     gui/IconsTests.cpp
     gui/PianoRollTests.cpp
+    gui/RecordingAlignmentTests.cpp
     gui/AutomationPaneTests.cpp
     gui/ShortcutsTests.cpp
     gui/WaveformCacheTests.cpp

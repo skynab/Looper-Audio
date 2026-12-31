@@ -8,6 +8,7 @@
 #include "engine/ClipSlot.h"
 #include "engine/DefaultContent.h"
 #include "engine/DrumSynth.h"
+#include "app/AudioSettingsPanel.h"
 #include "app/ExportAudioDialog.h"
 #include "app/RowWrapLayout.h"
 #include "app/OfflineRenderJob.h"
@@ -334,6 +335,8 @@ MainComponent::MainComponent()
                               juce::dontSendNotification);
     engine_.setCountInBars(juce::jmax(0, countInBox_.getSelectedId() - 1));
     leftPane_.addAndMakeVisible(countInBox_);
+
+    engine_.setRecordingOffsetMs(settings_.getDoubleValue("recordingOffsetMs", 0.0));
 
     leftPane_.onResized = [this] { layoutLeftPane(); };
     applyTransportCollapse(); // apply whatever state was restored above
@@ -1570,12 +1573,19 @@ void MainComponent::createEmptyProject()
 
 void MainComponent::showAudioSettings()
 {
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent>(
-        engine_.deviceManager(), 0, 0, 0, 2, false, false, false, false);
-    selector->setSize(500, 420);
+    auto panel = std::make_unique<AudioSettingsPanel>(
+        engine_.deviceManager(), engine_.recordingOffsetMs(),
+        [safeThis = juce::Component::SafePointer<MainComponent>(this)](double ms)
+        {
+            if (safeThis == nullptr)
+                return;
+            safeThis->engine_.setRecordingOffsetMs(ms);
+            safeThis->settings_.setValue("recordingOffsetMs", safeThis->engine_.recordingOffsetMs());
+            safeThis->settings_.saveIfNeeded();
+        });
 
     juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(selector.release());
+    options.content.setOwned(panel.release());
     options.dialogTitle                  = "Audio Settings";
     options.dialogBackgroundColour       = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
     options.escapeKeyTriggersCloseButton = true;
@@ -6782,8 +6792,20 @@ void MainComponent::toggleRecording()
     {
         const auto file = recordingsDirectory().getNonexistentChildFile("Recording", ".wav");
 
+        // The transport runs free for the length of a take. Looping would wrap
+        // it at the end of what is already arranged, which is precisely where
+        // a recording needs to keep going — you are recording the part that
+        // isn't there yet. The button's own state is left alone and restored
+        // when the take ends, so the user's setting survives.
+        //
+        // Before arming: with the transport already rolling, capture can begin
+        // on the very next block, and must not begin just as the loop wraps.
+        post(Cmd::SetLooping, 0.0);
+
         if (! engine_.beginRecording(file))
         {
+            post(Cmd::SetLooping, loopButton.getToggleState() ? 1.0 : 0.0);
+
             // Names microphone permission first when that is what actually
             // happened, rather than making the user guess between three
             // possible causes. No longer says "then restart": the input is
@@ -6813,12 +6835,6 @@ void MainComponent::toggleRecording()
         recordButton.setToggleState(true, juce::dontSendNotification); // swaps to the stop square
         recordButton.setTooltip(withShortcut("Stop recording", keys::record));
 
-        // The transport runs free for the length of a take. Looping would wrap
-        // it at the end of what is already arranged, which is precisely where
-        // a recording needs to keep going — you are recording the part that
-        // isn't there yet. The button's own state is left alone and restored
-        // when the take ends, so the user's setting survives.
-        post(Cmd::SetLooping, 0.0);
         post(Cmd::SetPlaying, 1.0);
     }
     else
@@ -6856,8 +6872,9 @@ void MainComponent::finishRecordingIfReady()
     }
 
     // Where the take goes on the timeline: where the transport actually was
-    // when capture began, which is after any count-in. Falls back to the start
-    // only if the engine never reported a position.
+    // when capture began, which is after any count-in. The recorder has already
+    // lined the file up for latency (see engine::RecordingLatency). Falls back
+    // to the start only if the engine never reported a position.
     const double startBeats = startedAt >= 0
                                 ? juce::jmax(0.0, uiTempoMap_.ppqFromSamples(startedAt))
                                 : 0.0;

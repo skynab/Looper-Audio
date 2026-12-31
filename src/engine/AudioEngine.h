@@ -19,6 +19,7 @@
 #include "engine/DrumSoundBank.h"
 #include "engine/AudioRecorder.h"
 #include "engine/MidiRecorder.h"
+#include "engine/RecordingLatency.h"
 #include "engine/TempoDetect.h"
 #include "engine/TimeStretch.h"
 #include "engine/ClipSlot.h"
@@ -210,6 +211,12 @@ public:
     void setCountInBars(int bars) { countInBars_ = juce::jmax(0, bars); }
     int  countInBars() const noexcept { return countInBars_; }
 
+    /** A correction, in milliseconds, to the latency the audio device reports,
+        because drivers get it wrong. Positive moves audio takes earlier.
+        Applies from the next take. See RecordingLatency. */
+    void   setRecordingOffsetMs(double ms) { recordingOffsetMs_ = RecordingLatency::clampOffsetMs(ms); }
+    double recordingOffsetMs() const noexcept { return recordingOffsetMs_; }
+
     // ---- recording (message thread) ----
     /** Arms the recorder. Returns false (and arms nothing) if the current
         audio device has no active input channels. Capturing only actually
@@ -275,7 +282,8 @@ public:
         take has a gap in it — see AudioRecorder::droppedSampleCount. */
     int64_t recordedDroppedSamples() const noexcept { return recorder_.droppedSampleCount(); }
 
-    /** Where the transport was when capture began, in samples, or -1. */
+    /** Where the take belongs on the timeline, in samples, or -1. Already
+        lined up for the device's latency and the recording offset. */
     int64_t recordedTakeStartSample() const noexcept { return recorder_.startPlayheadSamples(); }
 
     /** Closes the take's file and returns it; empty if nothing was captured.
@@ -739,6 +747,7 @@ private:
     float              monitorGainRamp_  = 0.0f; // audio thread only; see the callback
     Metronome     metronome_;
     int           countInBars_ = 0; // message thread only; read when arming
+    double        recordingOffsetMs_ = 0.0; // likewise
     std::atomic<double> launchQuantumBeats_ { 4.0 }; // one bar of 4/4
 
     /** Most note events one block will hand to the MIDI recorder. Well past

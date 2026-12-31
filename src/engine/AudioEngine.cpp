@@ -484,7 +484,14 @@ bool AudioEngine::beginRecording(const juce::File& destination)
 
     // Opening the file is part of arming: a take that was never going to be
     // written should fail before the user plays it, not after.
-    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples());
+    //
+    // The latency is read now, not when the device opened: it changes with the
+    // buffer size, and some drivers only settle on a figure once running.
+    const auto roundTrip = RecordingLatency::roundTripSamples(device->getInputLatencyInSamples(),
+                                                              device->getOutputLatencyInSamples(),
+                                                              recordingOffsetMs_,
+                                                              device->getCurrentSampleRate());
+    return recorder_.arm(destination, recordWriterThread_, countInLeadInSamples(), roundTrip);
 }
 
 void AudioEngine::beginMidiRecording()
@@ -492,6 +499,12 @@ void AudioEngine::beginMidiRecording()
     // Grown on the message thread, before the audio thread can need it: the
     // capture translation in the callback must never allocate.
     midiCaptureScratch_.reserve(kMaxCapturedEventsPerBlock);
+
+    // No latency correction, unlike an audio take, and on purpose. The notes
+    // are heard through this engine, delayed by the same output latency as the
+    // backing, so a player lining the two up by ear has already lined up the
+    // positions captured here. Moving them would play back a different
+    // performance from the one that was heard.
     midiRecorder_.arm(countInLeadInSamples());
 }
 

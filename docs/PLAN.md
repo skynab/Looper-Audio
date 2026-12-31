@@ -59,6 +59,7 @@ This is a living document. As sections mature they should graduate into their ow
 43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
 44. [The amp, in reach](#44-the-amp-in-reach-implemented)
 45. [Strings that bloom](#45-strings-that-bloom-implemented)
+46. [Takes that line up](#46-takes-that-line-up-implemented)
 
 ---
 
@@ -3658,3 +3659,46 @@ is loud and soon spent; across it, it hardly moves the bridge, so that half is q
 - **Bloom** on the fretboard is how much of the second there is: 60% on new tracks and the tone buttons, none
   in existing projects (format v52), where nothing extra is run and the sound is exactly what it was.
 - **A palm mute stops both alike**, so chugs stay tight.
+
+## 46. Takes that line up (implemented)
+
+An audio take was placed where the playhead was when its first block arrived. But the player hears the
+backing one output latency after it is rendered, and what they play arrives one input latency after that, so
+every overdub landed late by the round trip. Nothing in the code read the device's latency.
+
+- **`RecordingLatency`** works out the round trip: the input and output latency the device reports, plus a
+  manual offset. `AudioRecorder` throws away that much input before it keeps any, and the take starts
+  exactly where capture did.
+- **Discarding, rather than starting the clip earlier**, is what makes the edges work. A take at the start of
+  the timeline needs no room before it, one after a count-in starts on the bar line and so survives being
+  dragged with snap on, and one begun just after the loop wrapped does not reach back across it.
+- **The count-in now ends on its exact sample.** The recorder used to drop the whole block it ended inside,
+  up to a block of the downbeat, as `MidiRecorder` once did (§27). Being late used to hide it.
+- **Looping is switched off before the recorder is armed**, not after, so a take started while playing does not
+  begin just as the loop wraps.
+- **Recording offset**, in File > Audio Settings, corrects drivers that report the wrong figure. Positive
+  moves takes earlier, up to 500ms either way. It is in milliseconds, so it holds at any sample rate, and it
+  is saved with the app's settings, not the project. The latency the device reports is shown beside it.
+
+**MIDI takes are not corrected, on purpose.** The notes are heard through this engine, with the same output
+latency as the backing. A player lining the two up by ear has already lined up the positions captured, and
+moving them would play back something other than what was heard.
+
+### Verification
+
+`tests/engine/RecordingLatencyTests.cpp` covers the maths. `tests/gui/RecordingAlignmentTests.cpp` runs the
+real recorder against a simulated loopback and checks that each hit in the written file lands on the sample
+it was played to: several block sizes, the start of the timeline, count-ins ending mid-block, a loop that has
+just wrapped, and a negative offset.
+
+**This has not been checked on real hardware with a loopback cable.** That a driver's figures are right, and
+so that a real take lines up without the offset, is untested.
+
+### Still open
+
+- **Measure it on hardware**: play a click, record it back through a cable, and see how far off it lands.
+- **The offset is one number for every device.** Changing interface may mean changing it.
+- **The last round trip before Stop is not captured**, as before: it is still on its way in when the
+  transport stops.
+- **A MIDI instrument heard directly**, not through the app, would need the output latency taken off.
+- **Plugin delay compensation** is a separate job.

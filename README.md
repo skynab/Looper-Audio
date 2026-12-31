@@ -381,6 +381,12 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Recorded audio lines up with what you played to — [§46](docs/PLAN.md).** Takes used to land late by the
+> time sound spends getting out of the computer and back in. They are now corrected by what the audio device
+> reports, and **Recording offset** in **File > Audio Settings** fixes devices that report it wrong. Tested
+> with a simulated loopback; **not yet checked on real hardware with a loopback cable.** MIDI takes are left as
+> they were, on purpose.
+>
 > **Guitar notes bloom — [§45](docs/PLAN.md).** They settle quickly and then hang on with a slow drift, as
 > real strings do, instead of fading in a straight line. Existing projects are unchanged until you turn up
 > **Bloom**.
