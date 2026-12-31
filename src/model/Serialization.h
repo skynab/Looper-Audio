@@ -127,8 +127,11 @@ namespace looper::model
           its own. Absent in older files, which loop everything and have none.
           And FXPLUGINST after a hosted plugin that is the track's instrument, and
           FXAUTO after an effect with automated settings. And MIDIMAPS, what a
-          MIDI controller's knobs move. */
-inline constexpr int kFormatVersion = 53;
+          MIDI controller's knobs move.
+      54  A file beneath the project's own folder is written relative to it.
+          No record changes, but an older build would look for it in the wrong
+          place. Older files hold full paths, which are still read. */
+inline constexpr int kFormatVersion = 54;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */

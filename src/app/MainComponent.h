@@ -47,6 +47,7 @@
 #include "MixerStrip.h"
 #include "PianoPane.h"
 #include "PianoRoll.h"
+#include "MissingFilesPanel.h"
 #include "PluginEditorWindow.h"
 #include "PluginSettingsCapture.h"
 #include "ChordStamp.h"
@@ -527,6 +528,17 @@ private:
                         std::vector<model::ClipTake> takes, int active);
     engine::Pattern patternFromEvents(model::TrackType type, std::vector<engine::TimedMidiEvent> events,
                                       double takeEndBeats, double lengthBeats) const;
+
+    // The files the project uses — see ProjectFiles.h.
+    void updateMissingFiles();
+    void showMissingFiles();
+    void searchForMissingFiles();
+    void locateMissingFile(const std::string& path);
+    void relinkFiles(const projectfiles::Moves& moves);
+    void collectAllAndSave();
+    std::vector<projectfiles::MissingFile>           missingFiles_;
+    juce::Component::SafePointer<MissingFilesPanel>  missingFilesPanel_;
+    std::unique_ptr<app::OfflineRenderJob>           fileJob_; // a search or a copy
 
     // What the next knob moved on a MIDI controller will be given to.
     std::optional<model::MidiMapping> midiLearnTarget_;

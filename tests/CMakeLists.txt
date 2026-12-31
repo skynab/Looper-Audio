@@ -53,6 +53,7 @@ add_executable(looper_tests
   model/HistoryTests.cpp
   model/SongTests.cpp
   model/SerializationTests.cpp
+  model/SongFilesTests.cpp
   model/PresetSerializationTests.cpp
   model/GenrePresetsTests.cpp
   model/SynthTonePresetsTests.cpp
@@ -124,6 +125,7 @@ if (LOOPER_BUILD_APP)
     gui/TrackPoolTests.cpp
     gui/LoopSectionTests.cpp
     gui/AudioEngineTests.cpp
+    gui/ProjectFilesTests.cpp
     gui/EffectAutomationTests.cpp
     gui/PluginInstrumentTests.cpp
     gui/PaneWiringTests.cpp

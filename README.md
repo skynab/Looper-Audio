@@ -434,6 +434,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **Projects keep hold of their files — [§55](docs/PLAN.md).** Keep a project's audio in its folder and
+> the folder can be moved, or opened on another machine. **File > Collect All and Save** puts it
+> there for you. If something is missing, the project says what, and helps you find it.
+>
 > **Bigger songs, and more ways to play them — [§50–54](docs/PLAN.md).** A song can have 64 tracks.
 > Shift-drag the timeline's ruler to **loop a section**; record while it loops and every pass is a
 > **take** to choose from. A plugin can be a track's **instrument** (**Add effect > Plugin

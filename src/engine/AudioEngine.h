@@ -129,6 +129,10 @@ public:
         (used by the File > Import Audio quick-preview). Message thread. */
     bool loadAudioFile(const juce::File& file);
 
+    /** Says that what was at @p from is now at @p to as well, so that audio
+        already in memory isn't read again. Message thread. */
+    void fileCopied(const juce::File& from, const juce::File& to);
+
     /** Estimates @p file's tempo (see engine::detectTempo), decoding it
         through the same cache setTrackAudioClips uses so a file already
         loaded isn't read twice. Message thread — analysis is not instant on a

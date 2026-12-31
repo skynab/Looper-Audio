@@ -68,6 +68,7 @@ This is a living document. As sections mature they should graduate into their ow
 52. [Plugins as instruments](#52-plugins-as-instruments-implemented)
 53. [Automating effects and plugins](#53-automating-effects-and-plugins-implemented)
 54. [MIDI learn](#54-midi-learn-implemented)
+55. [Projects that keep hold of their files](#55-projects-that-keep-hold-of-their-files-implemented)
 
 ---
 
@@ -3932,3 +3933,29 @@ Right-click a mixer fader, or press **MIDI Learn** in the automation pane, then 
 - **Moves made from a controller aren't undo steps.**
 - **Buttons, for mute, solo or the transport, can't be learned.**
 - **Not tried with a real controller.**
+
+## 55. Projects that keep hold of their files (implemented)
+
+A project held the full path of every file it used. Moving its folder, or opening it on another machine, broke
+them all, and nothing said so: the engine left the clip out and the timeline drew it empty.
+
+- **Files beneath the project's folder are saved relative to it** (`app/ProjectFiles.h`), so the folder can be
+  moved or copied whole. In memory every path is still a full one, and nothing else has to know.
+- **Opening a project with files missing says so**, and lists them with the tracks that use them. Their clips are
+  red on the timeline. **File > Missing Files...** brings the list back, and exporting warns too.
+- **Search a Folder** looks for all of them in a folder and everything beneath. Where several have the right name,
+  the one whose folders agree furthest up is taken, and none if that is a draw: "Recording.wav" turns up
+  everywhere, and the wrong sound is worse than none.
+- **Locate Selected** takes one file, and finds the others that were beside it.
+- **File > Collect All and Save** copies what is elsewhere into "<project> Files" beside the project and saves it
+  using the copies. Originals stay where they are, and nothing is overwritten. If a copy fails or is cancelled,
+  those already made are deleted and the project is as it was.
+- **Clips, their takes, session clips and drum pads** are all covered, through one function
+  (`model::forEachFile`).
+
+### Still open
+
+- **Audio replaced by a different file of the same name** isn't noticed.
+- **Plugins' own samples** aren't collected: only the plugin knows about them.
+- **New recordings still go to the shared recordings folder**, until they are collected.
+- **A missing drum sample** is in the list, but its pad doesn't show it.

@@ -1334,6 +1334,12 @@ MainComponent::~MainComponent()
 {
     // Before anything else: a render thread is inside the engine, and the
     // engine is about to go away.
+    if (fileJob_ != nullptr)
+    {
+        fileJob_->signalThreadShouldExit();
+        fileJob_->stopThread(5000);
+        fileJob_.reset();
+    }
     if (renderJob_ != nullptr)
     {
         renderJob_->signalThreadShouldExit();
@@ -1368,6 +1374,10 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
         addItem(menu, 3, "Save Project", keys::save,
                 hasUnsavedChanges() || projectFile_ == juce::File{});
         addItem(menu, 24, "Save Project As...", keys::saveAs);
+        menu.addItem(68, "Collect All and Save...");
+        menu.addItem(67, missingFiles_.empty() ? juce::String("Missing Files...")
+                                               : "Missing Files (" + juce::String((int) missingFiles_.size()) + ")...",
+                     ! missingFiles_.empty());
         menu.addSeparator();
         menu.addItem(4, "Preview Audio File...");
         menu.addItem(7, "Import Audio to Track...   (or drag files in)");
@@ -1544,6 +1554,8 @@ void MainComponent::menuItemSelected(int menuItemID, int)
             break;
         case 65: setLoopSection(0.0, 0.0); break;
         case 66: showMidiMappings(); break;
+        case 67: showMissingFiles(); break;
+        case 68: collectAllAndSave(); break;
 
         case 33:
         {
@@ -6607,6 +6619,7 @@ void MainComponent::refreshFromModel()
     post(Cmd::SetTimeSignature, (double) song.timeSigNumerator, (double) song.timeSigDenominator);
     updateTimeSignatureControls();
     pianoRoll_.setBeatsPerBar(beatsPerBar());
+    updateMissingFiles();
 
     if (selectedTrackIndex_ >= trackCount())
         selectedTrackIndex_ = juce::jmax(0, trackCount() - 1);
@@ -8600,7 +8613,9 @@ bool MainComponent::writeProjectTo(const juce::File& file)
     capturePluginSettings();
 
     const auto stateWritten = history_.stateId();
-    const std::string text  = model::serialize(history_.current());
+    auto portable = history_.current();
+    projectfiles::makePortable(portable, file.getParentDirectory());
+    const std::string text = model::serialize(portable);
 
     if (! file.replaceWithText(juce::String::fromUTF8(text.c_str())))
     {
@@ -8724,6 +8739,7 @@ void MainComponent::chooseProjectToOpen()
             return;
         }
 
+        projectfiles::makeAbsolute(song, file.getParentDirectory());
         showLoadedSong(song);
 
         projectFile_  = file;
@@ -8746,6 +8762,11 @@ void MainComponent::showLoadedSong(const model::Song& song)
     if (trackCount() > engine_.maxTracks())
         showError("Only the first " + juce::String(engine_.maxTracks()) + " of this project's "
                   + juce::String(trackCount()) + " tracks will play");
+
+    // Asked at once: a clip that has gone silent is otherwise first noticed in
+    // the finished mix.
+    if (! missingFiles_.empty())
+        showMissingFiles();
 }
 
 /** Brings the document up to date with changes made in plugins' own windows.
@@ -8937,8 +8958,197 @@ void MainComponent::restoreRecovered(const RecoveryStore::Orphan& orphan)
 
     This replaced a WAV-only "Bounce" that hardcoded both the extension and
     24-bit depth. */
+/** Brings the list up to date with the document and the disk. */
+void MainComponent::updateMissingFiles()
+{
+    missingFiles_ = projectfiles::missingFiles(history_.current());
+
+    std::set<std::string> paths;
+    for (const auto& file : missingFiles_)
+        paths.insert(file.path);
+    arrangementView_.setMissingFiles(std::move(paths));
+
+    if (missingFilesPanel_ != nullptr)
+        missingFilesPanel_->setFiles(missingFiles_);
+}
+
+void MainComponent::showMissingFiles()
+{
+    if (missingFilesPanel_ != nullptr)
+    {
+        missingFilesPanel_->getTopLevelComponent()->toFront(true);
+        return;
+    }
+
+    auto panel = std::make_unique<MissingFilesPanel>();
+    panel->setFiles(missingFiles_);
+    panel->onFindInFolder = [this] { searchForMissingFiles(); };
+    panel->onLocate       = [this](const std::string& path) { locateMissingFile(path); };
+    missingFilesPanel_    = panel.get();
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned(panel.release());
+    options.dialogTitle                  = "Missing Files";
+    options.dialogBackgroundColour       = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
+    options.componentToCentreAround      = this;
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar            = true;
+    options.resizable                    = true;
+    options.launchAsync();
+}
+
+void MainComponent::searchForMissingFiles()
+{
+    chooser_ = std::make_unique<juce::FileChooser>("Search which folder?", projectFile_ != juce::File{}
+                                                       ? projectFile_.getParentDirectory()
+                                                       : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this](const juce::FileChooser& fc)
+    {
+        const auto folder = fc.getResult();
+        if (folder == juce::File{} || fileJob_ != nullptr)
+            return;
+
+        std::vector<std::string> wanted;
+        for (const auto& file : missingFiles_)
+            wanted.push_back(file.path);
+
+        // On a thread of its own: the folder may be a whole disk.
+        auto found = std::make_shared<projectfiles::Moves>();
+        fileJob_   = app::OfflineRenderJob::launch("Searching " + folder.getFileName(),
+            [folder, wanted, found](app::OfflineRenderJob& job)
+            {
+                job.report(0.0, "Looking for " + juce::String((int) wanted.size()) + " file(s)...");
+                *found = projectfiles::findIn(folder, wanted, [&job] { return job.shouldAbort(); });
+            },
+            [self = juce::Component::SafePointer<MainComponent>(this), found](bool cancelled)
+            {
+                if (self == nullptr)
+                    return;
+                self->fileJob_.reset();
+                if (! cancelled && found->empty())
+                    self->showError("None of them are in that folder, or there is more than one of the same name - "
+                                    "locate those one at a time");
+                else if (! cancelled)
+                    self->relinkFiles(*found);
+            });
+    });
+}
+
+void MainComponent::locateMissingFile(const std::string& path)
+{
+    const auto name = juce::String::fromUTF8(model::fileNameOf(path).c_str());
+    chooser_ = std::make_unique<juce::FileChooser>("Where is " + name + "?",
+                                                   (projectFile_ != juce::File{} ? projectFile_.getParentDirectory()
+                                                                                 : recordingsDirectory()).getChildFile(name));
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, path](const juce::FileChooser& fc)
+    {
+        const auto file = fc.getResult();
+        if (file == juce::File{})
+            return;
+        if (engine_.probeDurationSeconds(file) <= 0.0)
+        {
+            showError(file.getFileName() + " isn't an audio file this app can read");
+            return;
+        }
+
+        std::vector<std::string> missing;
+        for (const auto& other : missingFiles_)
+            missing.push_back(other.path);
+        relinkFiles(projectfiles::alongside(path, file, missing));
+    });
+}
+
+void MainComponent::relinkFiles(const projectfiles::Moves& moves)
+{
+    if (moves.empty())
+        return;
+
+    history_.edit("Relink files", [&moves](model::Song& s) { projectfiles::applyMoves(s, moves); });
+    refreshFromModel(); // which looks again at what is missing
+
+    const int left = (int) missingFiles_.size();
+    showStatus("Found " + juce::String((int) moves.size()) + " file(s)"
+               + (left > 0 ? ", " + juce::String(left) + " still missing" : juce::String()));
+}
+
+/** Copies every file the project uses from elsewhere into a folder beside it,
+    and saves it using those: the project's folder is then all there is to move,
+    back up or send. The originals are left where they are. */
+void MainComponent::collectAllAndSave()
+{
+    if (fileJob_ != nullptr)
+        return;
+
+    if (projectFile_ == juce::File{}) // there is nowhere to collect them to yet
+    {
+        saveProjectAs([self = juce::Component::SafePointer<MainComponent>(this)](bool saved)
+        {
+            if (self != nullptr && saved)
+                self->collectAllAndSave();
+        });
+        return;
+    }
+
+    updateMissingFiles();
+    const auto folder = projectFile_.getParentDirectory();
+    const auto into   = folder.getChildFile(projectFile_.getFileNameWithoutExtension() + " Files");
+    const auto moves  = projectfiles::planCollection(history_.current(), folder, into);
+
+    const auto stillMissing = [this]
+    {
+        return missingFiles_.empty() ? juce::String()
+                                     : " - " + juce::String((int) missingFiles_.size()) + " missing file(s) left out";
+    };
+
+    if (moves.empty())
+    {
+        if (writeProjectTo(projectFile_))
+            showStatus("Saved: every file is already in the project's folder" + stillMissing());
+        return;
+    }
+
+    auto problem = std::make_shared<juce::String>();
+    fileJob_     = app::OfflineRenderJob::launch("Collecting files",
+        [moves, problem](app::OfflineRenderJob& job)
+        {
+            *problem = projectfiles::copyAll(moves, [&](int done, const juce::String& name)
+            {
+                job.report((double) done / (double) moves.size(), "Copying " + name);
+                return ! job.shouldAbort();
+            });
+        },
+        [self = juce::Component::SafePointer<MainComponent>(this), moves, problem, into, stillMissing](bool)
+        {
+            if (self == nullptr)
+                return;
+            self->fileJob_.reset();
+            if (problem->isNotEmpty())
+            {
+                self->showError(*problem + " - nothing was collected, and the project is as it was");
+                return;
+            }
+
+            for (const auto& [from, to] : moves)
+                self->engine_.fileCopied(projectfiles::fileAt(from), projectfiles::fileAt(to));
+            self->history_.edit("Collect files", [&moves](model::Song& s) { projectfiles::applyMoves(s, moves); });
+            self->refreshFromModel();
+
+            if (self->writeProjectTo(self->projectFile_))
+                self->showStatus("Saved, with " + juce::String((int) moves.size()) + " file(s) copied to \""
+                                 + into.getFileName() + "\"" + stillMissing());
+        });
+}
+
 void MainComponent::exportAudioDialog()
 {
+    // Checked now, not when the project was opened: a drive can be unplugged.
+    updateMissingFiles();
+    if (! missingFiles_.empty())
+        showError(juce::String((int) missingFiles_.size())
+                  + " file(s) are missing, and will be silent in the export - see File > Missing Files");
+
     const double deviceRate = engine_.sampleRate() > 0.0 ? engine_.sampleRate() : 48000.0;
 
     app::ExportAudioDialog::show(this, deviceRate,

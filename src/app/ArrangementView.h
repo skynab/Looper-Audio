@@ -1,5 +1,8 @@
 #pragma once
 
+#include <set>
+#include <string>
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -7,6 +10,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "model/Song.h"
+#include "model/SongFiles.h"
 
 #include "AudioFileTypes.h"
 #include "ClipPreview.h"
@@ -124,6 +128,14 @@ public:
                     waveforms_.ensure(juce::File(clip.audioFile));
 
         updateContentSize();
+        repaint();
+    }
+
+    /** The files that can't be found, so that their clips say so rather than
+        just looking empty. */
+    void setMissingFiles(std::set<std::string> paths)
+    {
+        missingFiles_ = std::move(paths);
         repaint();
     }
 
@@ -617,6 +629,17 @@ private:
     {
         if (clip.audioFile.empty() || bounds.getWidth() < 8.0f || bounds.getHeight() < 8.0f)
             return;
+
+        if (missingFiles_.count(clip.audioFile) != 0)
+        {
+            g.setColour(juce::Colour(0xff8c2f2f).withAlpha(0.85f));
+            g.fillRoundedRectangle(bounds.reduced(1.0f), 3.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawText("Missing: " + juce::String::fromUTF8(model::fileNameOf(clip.audioFile).c_str()),
+                       bounds.reduced(6.0f, 0.0f), juce::Justification::centredLeft);
+            return;
+        }
 
         auto* thumbnail = waveforms_.find(juce::File(clip.audioFile));
         if (thumbnail == nullptr || thumbnail->getTotalLength() <= 0.0)
@@ -1284,6 +1307,7 @@ private:
     TimelineGeometry geometry_;
     model::Song      song_;
     double           playheadBeats_ = 0.0;
+    std::set<std::string> missingFiles_;
 
     static constexpr double kMinClipBeats     = 1.0;  // a clip shorter than a beat isn't useful
     static constexpr float  kResizeEdgePixels = 6.0f;

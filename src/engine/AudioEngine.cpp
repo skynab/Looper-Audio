@@ -168,6 +168,14 @@ std::shared_ptr<ClipData> AudioEngine::decodeOrGetCached(const juce::File& file)
     return shared;
 }
 
+void AudioEngine::fileCopied(const juce::File& from, const juce::File& to)
+{
+    if (const auto it = audioDecodeCache_.find(from.getFullPathName()); it != audioDecodeCache_.end())
+        audioDecodeCache_[to.getFullPathName()] = it->second;
+    if (const auto it = audioWarpCache_.find(from.getFullPathName()); it != audioWarpCache_.end())
+        audioWarpCache_[to.getFullPathName()] = it->second;
+}
+
 TempoEstimate AudioEngine::detectFileTempo(const juce::File& file)
 {
     auto decoded = decodeOrGetCached(file);
