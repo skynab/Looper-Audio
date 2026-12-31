@@ -124,3 +124,22 @@ TEST_CASE("A preset from a newer build is refused, not part-parsed", "[model][pr
     const std::string fromTheFuture = "LOOPERPRESET " + std::to_string(kPresetFormatVersion + 1) + "\nNAME x\n";
     REQUIRE_FALSE(deserializePreset(fromTheFuture, out));
 }
+
+TEST_CASE("A preset keeps its reverb type, gain stages and cabinet", "[model][preset]")
+{
+    SynthPreset preset;
+    preset.name = "Everything";
+    EffectSlot drive, reverb;
+    drive.kind            = EffectKind::Drive;
+    drive.drive.stages    = 3;
+    drive.drive.cabinetIr = true;
+    reverb.kind           = EffectKind::Reverb;
+    reverb.reverb.style   = ReverbStyle::Room;
+    preset.effectChain    = { drive, reverb };
+
+    SynthPreset restored;
+    REQUIRE(deserializePreset(serializePreset(preset), restored));
+    REQUIRE(restored.effectChain[0].drive.stages == 3);
+    REQUIRE(restored.effectChain[0].drive.cabinetIr);
+    REQUIRE(restored.effectChain[1].reverb.style == ReverbStyle::Room);
+}

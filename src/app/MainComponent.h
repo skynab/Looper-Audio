@@ -610,11 +610,13 @@ private:
     juce::ToggleButton delayButton { "Delay" };
     juce::Slider       delayTimeSlider, delayFbSlider, delayMixSlider;
     juce::ToggleButton reverbButton { "Reverb" };
+    juce::ComboBox     reverbStyleBox_;
     juce::Slider       reverbRoomSlider, reverbDampSlider, reverbMixSlider;
     juce::ToggleButton eqButton { "EQ" };
     juce::Slider       eqBassSlider, eqMidSlider, eqTrebleSlider;
     EqCurveView        eqCurveView_;
     juce::ToggleButton sendBusButton { "Send FX" };
+    static constexpr int kSendDelayId = 100; // clear of the reverb styles
     juce::ComboBox     sendEffectTypeBox_;
     juce::Slider       sendRoomSlider, sendDampSlider; // shown when the send bus effect is Reverb
     juce::Slider       sendDelayTimeSlider, sendDelayFbSlider; // shown when it's Delay

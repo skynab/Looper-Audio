@@ -28,6 +28,15 @@ struct FilterSettings
     bool operator==(const FilterSettings&) const = default;
 };
 
+/** Which kind of space a reverb is. Classic is the only one there was before
+    v48, and what every older project keeps. Saved as a number: append only. */
+enum class ReverbStyle { Classic = 0, Room = 1, Hall = 2 };
+
+inline ReverbStyle reverbStyleFromFile(int value) noexcept
+{
+    return value == 1 ? ReverbStyle::Room : value == 2 ? ReverbStyle::Hall : ReverbStyle::Classic;
+}
+
 /** Master reverb settings. */
 struct ReverbSettings
 {
@@ -35,6 +44,8 @@ struct ReverbSettings
     float roomSize = 0.5f; // 0..1
     float damping  = 0.5f; // 0..1
     float mix      = 0.3f; // 0..1
+
+    ReverbStyle style = ReverbStyle::Hall;
 
     bool operator==(const ReverbSettings&) const = default;
 };
@@ -85,6 +96,7 @@ struct SendBusSettings
 
     float roomSize = 0.5f; // 0..1, reverb only
     float damping  = 0.5f; // 0..1, reverb only
+    ReverbStyle reverbStyle = ReverbStyle::Hall;
 
     float delayTimeMs   = 300.0f; // delay only
     float delayFeedback = 0.35f;  // 0..0.95, delay only

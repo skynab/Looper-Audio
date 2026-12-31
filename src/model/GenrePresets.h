@@ -93,7 +93,8 @@ inline SynthPreset presetForGenre(engine::Genre genre)
             reverb.kind           = EffectKind::Reverb;
             reverb.enabled        = true;
             reverb.reverb.enabled = true;
-            reverb.reverb.roomSize = 0.3f;
+            reverb.reverb.style    = ReverbStyle::Room;
+            reverb.reverb.roomSize = 0.6f;
             reverb.reverb.damping  = 0.6f;
             reverb.reverb.mix      = 0.2f;
             p.effectChain = { reverb };

@@ -381,6 +381,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **There are smoother reverbs — [§39](docs/PLAN.md).** **Hall** and **Room** join the original, now
+> called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
+> keep left and right apart. Existing projects keep Classic until you change them.
+>
 > **The synth sounds fuller, and all of it can be edited — [§38](docs/PLAN.md).** Stacked voices can
 > spread across the speakers, drift like analog oscillators, and go through a steeper filter that
 > follows the notes up the keyboard. The **Synth** pane now has a named slider for everything,

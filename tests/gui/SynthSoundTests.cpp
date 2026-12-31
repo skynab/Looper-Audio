@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <engine/ReverbEffect.h>
 #include <engine/SynthInstrumentNode.h>
 
 #include <algorithm>
@@ -262,4 +263,31 @@ TEST_CASE("Notes cut off to make room for new ones do not click", "[engine][synt
     }
     INFO("corner " << sharpestCorner(out));
     REQUIRE(sharpestCorner(out) < 0.02f);
+}
+
+TEST_CASE("Changing the reverb type while it rings does not click", "[engine][reverb]")
+{
+    engine::ReverbEffect reverb;
+    reverb.prepare(kRate, 512);
+    reverb.setEnabled(true);
+    reverb.setRoomSize(0.8f);
+    reverb.setMix(1.0f);
+    reverb.setStyle(2);
+
+    juce::AudioBuffer<float> out(2, 512 * 200);
+    for (int i = 0; i < out.getNumSamples(); ++i)
+        for (int ch = 0; ch < 2; ++ch)
+            out.setSample(ch, i, (float) std::sin(juce::MathConstants<double>::twoPi * 220.0 * i / kRate));
+    for (int block = 0; block < 200; ++block)
+    {
+        if (block >= 60)
+            reverb.setStyle((block / 40) % 3); // through all three
+        juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), 2, block * 512, 512);
+        reverb.process(view);
+    }
+
+    // The tone starts abruptly, so only what follows is judged.
+    juce::AudioBuffer<float> later(out.getArrayOfWritePointers(), 2, 512 * 50, 512 * 150);
+    INFO("corner " << sharpestCorner(later) << " peak " << later.getMagnitude(0, later.getNumSamples()));
+    REQUIRE(sharpestCorner(later) < 0.03f);
 }

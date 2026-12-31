@@ -113,8 +113,10 @@ namespace looper::model
           and volume curves. Absent in older files, which had neither.
       46  + a piano's resonance, at the end of PIANO.
       47  + a synth's unison width, analog, filter key tracking and steep
-          filter, at the end of SYNTH. */
-inline constexpr int kFormatVersion = 47;
+          filter, at the end of SYNTH.
+      48  + which reverb, at the end of REVERB, SENDBUS and FXSLOT. Older files
+          keep the Classic one they were made with. */
+inline constexpr int kFormatVersion = 48;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -225,14 +227,14 @@ inline std::string serialize(const Song& song)
     out << "REVERB " << (song.reverb.enabled ? 1 : 0) << " "
         << detail::num((double) song.reverb.roomSize) << " "
         << detail::num((double) song.reverb.damping) << " "
-        << detail::num((double) song.reverb.mix) << "\n";
+        << detail::num((double) song.reverb.mix) << " " << (int) song.reverb.style << "\n";
     out << "SENDBUS " << (song.sendBus.enabled ? 1 : 0) << " "
         << (int) song.sendBus.effectType << " "
         << detail::num((double) song.sendBus.roomSize) << " "
         << detail::num((double) song.sendBus.damping) << " "
         << detail::num((double) song.sendBus.delayTimeMs) << " "
         << detail::num((double) song.sendBus.delayFeedback) << " "
-        << detail::num((double) song.sendBus.returnLevel) << "\n";
+        << detail::num((double) song.sendBus.returnLevel) << " " << (int) song.sendBus.reverbStyle << "\n";
     out << "EQ " << (song.eq.enabled ? 1 : 0) << " "
         << detail::num((double) song.eq.bassDb) << " "
         << detail::num((double) song.eq.midDb) << " "
@@ -423,7 +425,8 @@ inline std::string serialize(const Song& song)
                 // older file read its values into the wrong slots.
                 << slot.compressor.sidechainTrackId
                 << " " << slot.drive.stages
-                << " " << (slot.drive.cabinetIr ? 1 : 0) << "\n";
+                << " " << (slot.drive.cabinetIr ? 1 : 0)
+                << " " << (int) slot.reverb.style << "\n";
 
             if (slot.kind == EffectKind::Plugin)
             {
@@ -680,12 +683,17 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         song.delay.mix      = (float) mix;
     }
 
+    // Not the default: a file that doesn't say was made with the only one there was.
+    song.reverb.style        = ReverbStyle::Classic;
+    song.sendBus.reverbStyle = ReverbStyle::Classic;
+
     if (readTagged("REVERB", rest))
     {
         std::istringstream rs(rest);
-        int    enabled = 0;
+        int    enabled = 0, style = 0;
         double roomSize = 0.0, damping = 0.0, mix = 0.0;
-        rs >> enabled >> roomSize >> damping >> mix;
+        rs >> enabled >> roomSize >> damping >> mix >> style;
+        song.reverb.style    = reverbStyleFromFile(style);
         song.reverb.enabled  = enabled != 0;
         song.reverb.roomSize = (float) roomSize;
         song.reverb.damping  = (float) damping;
@@ -695,9 +703,10 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
     if (readTagged("SENDBUS", rest))
     {
         std::istringstream sb(rest);
-        int    enabled = 0, effectType = 0;
+        int    enabled = 0, effectType = 0, style = 0;
         double roomSize = 0.0, damping = 0.0, delayTimeMs = 0.0, delayFeedback = 0.0, returnLevel = 0.0;
-        sb >> enabled >> effectType >> roomSize >> damping >> delayTimeMs >> delayFeedback >> returnLevel;
+        sb >> enabled >> effectType >> roomSize >> damping >> delayTimeMs >> delayFeedback >> returnLevel >> style;
+        song.sendBus.reverbStyle   = reverbStyleFromFile(style);
         song.sendBus.enabled       = enabled != 0;
         song.sendBus.effectType    = (SendBusEffectType) effectType;
         song.sendBus.roomSize      = (float) roomSize;
@@ -1094,6 +1103,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             reverbSlot.reverb.roomSize = (float) room;
             reverbSlot.reverb.damping  = (float) damping;
             reverbSlot.reverb.mix      = (float) reverbMix;
+            reverbSlot.reverb.style    = ReverbStyle::Classic;
 
             track.effectChain.push_back(filterSlot);
             track.effectChain.push_back(delaySlot);
@@ -1133,6 +1143,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 int    compSidechainTrackId = -1; // absent before v35: no sidechain
                 int    driveStages          = 1;  // absent before v39: one clipper
                 int    driveCabinetIr       = 0;  // absent before v40: filtered cabinet
+                int    reverbStyle          = 0;  // absent before v48: Classic
 
                 ss >> kind >> enabled >> filterMode >> cutoff >> resonance
                    >> delayTime >> delayFeedback >> delayMix >> room >> damping >> reverbMix
@@ -1144,7 +1155,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                    >> gateThreshold >> gateRange >> gateAttack >> gateHold >> gateRelease
                    >> driveAsymmetry >> driveOversample
                    >> eqLowHz >> eqLowDb >> eqMidHz >> eqMidDb >> eqMidQ >> eqHighHz >> eqHighDb
-                   >> compSidechainTrackId >> driveStages >> driveCabinetIr;
+                   >> compSidechainTrackId >> driveStages >> driveCabinetIr >> reverbStyle;
 
                 EffectSlot slot;
                 slot.kind              = (EffectKind) kind;
@@ -1161,6 +1172,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 slot.reverb.roomSize   = (float) room;
                 slot.reverb.damping    = (float) damping;
                 slot.reverb.mix        = (float) reverbMix;
+                slot.reverb.style      = reverbStyleFromFile(reverbStyle);
                 slot.drive.enabled     = slot.enabled && slot.kind == EffectKind::Drive;
                 slot.drive.drive       = (float) driveAmount;
                 slot.drive.tone        = (float) driveTone;

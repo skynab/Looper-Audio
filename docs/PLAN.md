@@ -52,6 +52,7 @@ This is a living document. As sections mature they should graduate into their ow
 36. [Better drums](#36-better-drums-implemented)
 37. [Bend, volume and pedal lanes](#37-bend-volume-and-pedal-lanes-implemented)
 38. [A richer synth](#38-a-richer-synth-implemented)
+39. [Room and hall reverbs](#39-room-and-hall-reverbs-implemented)
 
 ---
 
@@ -3507,3 +3508,32 @@ Three faults, all heard as clicks or as a release that ignored its setting:
 
 This does change existing projects, where a note is let go before it reaches its sustain level: it now
 takes the release time shown.
+
+## 39. Room and hall reverbs (implemented)
+
+Every instrument runs through the reverb, and it was the weakest thing in the chain: eight echoes side by
+side, each repeating at its own fixed pitch, so a held note picked out the nearest and rang. It also summed
+its input to mono and answered instantly.
+
+`engine::SpaceReverb` replaces it for new work, as **Hall** and **Room**. Sixteen delay lines feed one
+another through a Hadamard matrix, so echoes multiply instead of repeating, and their lengths drift by a
+fraction of a millisecond. The input keeps its left and right, waits 18ms (5ms in a room), and leaves out
+the deepest bass. Highs die faster than the middle, by **Damping**. **Size** sets the time to fall 60dB: 0.8
+to 6 seconds for a hall, 0.25 to 1.5 for a room.
+
+| | Classic | Hall |
+|---|---|---|
+| Lumpiness of the tail's spectrum (2 is ideal) | 3.3 to 3.8 | 2.4 |
+| Speed | about 540x realtime | about 135x |
+
+It is on tracks, the master and the send bus. New songs and new effects start with Hall. **Older projects
+and presets keep Classic** (format v48, preset format v6), and Classic itself is unchanged. The built-in
+tones moved to the new ones, at the same mix, since the two are about equally loud.
+
+Along the way: a saved synth preset was losing its drive's extra gain stages and measured cabinet. It keeps
+them now.
+
+### Still open
+
+- **The mastering rack's reverb is still the classic one.**
+- **There is no pre-delay control**, and no plate or spring.

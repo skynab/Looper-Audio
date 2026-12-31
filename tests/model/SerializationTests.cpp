@@ -1072,7 +1072,7 @@ TEST_CASE("A file written before sidechains reads as unrouted", "[model][io]")
     // moment v39 and v40 appended two more — it then stripped the cabinet-IR
     // flag and asserted a sidechain that was still present. Any future
     // appended field has to be counted here too.
-    constexpr int kFieldsAfterV34 = 3; // sidechain id, drive stages, cabinet IR
+    constexpr int kFieldsAfterV34 = 4; // sidechain id, drive stages, cabinet IR, reverb style
 
     std::string text  = serialize(s);
     const auto  start = text.find("FXSLOT");
@@ -1401,4 +1401,33 @@ TEST_CASE("A synth's character round-trips, and older synths have none", "[model
     }
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE(findTrack(restored, trackId)->synthSettings == SynthSettings {});
+}
+
+TEST_CASE("The kind of reverb round-trips, and older songs keep the classic one", "[model][serialization]")
+{
+    Song song;
+    auto& track = addTrack(song, TrackType::Instrument, "Synth");
+    EffectSlot slot;
+    slot.kind         = EffectKind::Reverb;
+    slot.reverb.style = ReverbStyle::Room;
+    track.effectChain = { slot };
+    song.sendBus.reverbStyle = ReverbStyle::Room;
+    REQUIRE(song.reverb.style == ReverbStyle::Hall); // what a new song gets
+
+    Song        restored;
+    std::string error, text = serialize(song);
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.reverb.style == ReverbStyle::Hall);
+    REQUIRE(restored.sendBus.reverbStyle == ReverbStyle::Room);
+    REQUIRE(restored.tracks[0].effectChain[0].reverb.style == ReverbStyle::Room);
+
+    for (const std::string tag : { "\nREVERB ", "\nSENDBUS ", "\nFXSLOT " })
+    {
+        const auto end = text.find('\n', text.find(tag) + 1), space = text.rfind(' ', end);
+        text.erase(space, end - space);
+    }
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(restored.reverb.style == ReverbStyle::Classic);
+    REQUIRE(restored.sendBus.reverbStyle == ReverbStyle::Classic);
+    REQUIRE(restored.tracks[0].effectChain[0].reverb.style == ReverbStyle::Classic);
 }

@@ -460,6 +460,7 @@ public:
     void setMasterReverbRoomSize(float v)      { masterReverb_.setRoomSize(v); }
     void setMasterReverbDamping(float v)       { masterReverb_.setDamping(v); }
     void setMasterReverbMix(float v)           { masterReverb_.setMix(v); }
+    void setMasterReverbStyle(int style)       { masterReverb_.setStyle(style); } // as model::ReverbStyle
 
     void setMasterEqEnabled(bool enabled)      { masterEq_.setEnabled(enabled); }
     void setMasterEqBassDb(float db)           { masterEq_.setBassDb(db); }
@@ -475,6 +476,7 @@ public:
     void setSendBusEffectType(int type)   { sendBusEffectType_.store(type, std::memory_order_relaxed); }
     void setSendBusRoomSize(float v)      { sendBusReverb_.setRoomSize(v); }
     void setSendBusDamping(float v)       { sendBusReverb_.setDamping(v); }
+    void setSendBusReverbStyle(int style) { sendBusReverb_.setStyle(style); } // as model::ReverbStyle
     void setSendBusDelayTimeMs(float ms)  { sendBusDelay_.setTimeMs(ms); }
     void setSendBusDelayFeedback(float v) { sendBusDelay_.setFeedback(v); }
     void setSendBusReturnLevel(float v)   { sendReturnGain_.store(v, std::memory_order_relaxed); }

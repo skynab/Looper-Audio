@@ -155,6 +155,14 @@ public:
         filterMode_.onChange = [this] { reportInstantEdit(); };
         addAndMakeVisible(filterMode_);
 
+        reverbStyle_.addItem("Hall", 3);
+        reverbStyle_.addItem("Room", 2);
+        reverbStyle_.addItem("Classic", 1);
+        reverbStyle_.setSelectedId(3, juce::dontSendNotification);
+        reverbStyle_.setTooltip("Hall and Room are smooth; Classic is the original, with more of a metallic ring");
+        reverbStyle_.onChange = [this] { reportInstantEdit(); };
+        addAndMakeVisible(reverbStyle_);
+
         compSidechain_.onChange = [this] { reportInstantEdit(); };
         addAndMakeVisible(compSidechain_);
 
@@ -335,7 +343,7 @@ public:
         };
         if (kind == model::EffectKind::Filter) { row(filterMode_); row(cutoff_); row(resonance_); }
         else if (kind == model::EffectKind::Delay) { row(timeMs_); row(feedback_); row(mix_); }
-        else if (kind == model::EffectKind::Reverb) { row(roomSize_); row(damping_); row(mix_); }
+        else if (kind == model::EffectKind::Reverb) { row(reverbStyle_); row(roomSize_); row(damping_); row(mix_); }
         else if (kind == model::EffectKind::Drive)
         {
             row(driveAmount_); row(driveTone_); row(driveLevel_); row(driveAsymmetry_);
@@ -493,7 +501,7 @@ private:
         merely unlikely. */
     std::vector<juce::Component*> paramControls()
     {
-        return { &filterMode_, &compSidechain_, &cutoff_, &resonance_, &timeMs_,
+        return { &filterMode_, &reverbStyle_, &compSidechain_, &cutoff_, &resonance_, &timeMs_,
                  &feedback_, &mix_, &roomSize_, &damping_, &editorButton_,
                  &driveAmount_, &driveTone_, &driveLevel_,
                  &driveAsymmetry_, &driveHardClip_, &driveCabinet_, &driveOversample_,
@@ -562,7 +570,8 @@ private:
                 roomSize_.setValue(slot.reverb.roomSize * 100.0, juce::dontSendNotification);
                 damping_.setValue(slot.reverb.damping * 100.0, juce::dontSendNotification);
                 mix_.setValue(slot.reverb.mix * 100.0, juce::dontSendNotification);
-                roomSize_.setVisible(true); damping_.setVisible(true); mix_.setVisible(true);
+                reverbStyle_.setSelectedId((int) slot.reverb.style + 1, juce::dontSendNotification);
+                reverbStyle_.setVisible(true); roomSize_.setVisible(true); damping_.setVisible(true); mix_.setVisible(true);
                 break;
 
             case model::EffectKind::Drive:
@@ -673,6 +682,7 @@ private:
                 slot.delay.mix      = (float) (mix_.getValue() / 100.0);
                 break;
             case model::EffectKind::Reverb:
+                slot.reverb.style    = model::reverbStyleFromFile(reverbStyle_.getSelectedId() - 1);
                 slot.reverb.roomSize = (float) (roomSize_.getValue() / 100.0);
                 slot.reverb.damping  = (float) (damping_.getValue() / 100.0);
                 slot.reverb.mix      = (float) (mix_.getValue() / 100.0);
@@ -761,7 +771,7 @@ private:
 
     juce::Label      placeholder_;
     juce::TextButton addButton_, removeButton_, upButton_, downButton_, editorButton_;
-    juce::ComboBox   filterMode_;
+    juce::ComboBox   filterMode_, reverbStyle_;
 
     /** Which track's signal drives a compressor's detector. Item id 1 is
         "this track" (an ordinary compressor); every other id is a track id + 2,

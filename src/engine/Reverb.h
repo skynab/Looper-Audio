@@ -33,6 +33,20 @@ public:
         update();
     }
 
+    /** Silences the tail. */
+    void reset() noexcept
+    {
+        for (auto* combs : { combL_, combR_ })
+            for (int i = 0; i < numCombs; ++i)
+            {
+                std::fill(combs[i].buffer.begin(), combs[i].buffer.end(), 0.0f);
+                combs[i].store = 0.0f;
+            }
+        for (auto* allpasses : { allpassL_, allpassR_ })
+            for (int i = 0; i < numAllpasses; ++i)
+                std::fill(allpasses[i].buffer.begin(), allpasses[i].buffer.end(), 0.0f);
+    }
+
     void setRoomSize(float v) { roomSize_ = v; update(); }
     void setDamping(float v)  { damping_  = v; update(); }
     void setWet(float v)      { wet_      = v; }

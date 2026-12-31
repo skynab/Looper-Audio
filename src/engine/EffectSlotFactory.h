@@ -57,6 +57,7 @@ inline EffectSlotParams toSlotParams(const model::EffectSlot& slot)
     params.reverbRoomSize  = slot.reverb.roomSize;
     params.reverbDamping   = slot.reverb.damping;
     params.reverbMix       = slot.reverb.mix;
+    params.reverbStyle     = (int) slot.reverb.style;
     params.driveAmount     = slot.drive.drive;
     params.driveTone       = slot.drive.tone;
     params.driveLevel      = slot.drive.level;

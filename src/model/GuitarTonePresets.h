@@ -194,7 +194,8 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             reverb.kind            = EffectKind::Reverb;
             reverb.enabled         = true;
             reverb.reverb.enabled  = true;
-            reverb.reverb.roomSize = 0.3f;
+            reverb.reverb.style    = ReverbStyle::Room;
+            reverb.reverb.roomSize = 0.6f;
             reverb.reverb.damping  = 0.6f;
             reverb.reverb.mix      = 0.18f;
 

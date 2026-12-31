@@ -529,6 +529,18 @@ MainComponent::MainComponent()
     };
     masterPanel_.addAndMakeVisible(reverbButton);
 
+    reverbStyleBox_.addItem("Hall", 3);
+    reverbStyleBox_.addItem("Room", 2);
+    reverbStyleBox_.addItem("Classic", 1);
+    reverbStyleBox_.setSelectedId(3, juce::dontSendNotification);
+    reverbStyleBox_.onChange = [this]
+    {
+        const auto style = model::reverbStyleFromFile(reverbStyleBox_.getSelectedId() - 1);
+        history_.edit("Set master reverb type", [style](model::Song& s) { s.reverb.style = style; });
+        engine_.setMasterReverbStyle((int) style);
+    };
+    masterPanel_.addAndMakeVisible(reverbStyleBox_);
+
     reverbRoomSlider.setRange(0.0, 100.0, 1.0);
     reverbRoomSlider.setValue(50.0, juce::dontSendNotification);
     reverbRoomSlider.setTextValueSuffix(" room");
@@ -639,15 +651,25 @@ MainComponent::MainComponent()
     };
     masterPanel_.addAndMakeVisible(sendBusButton);
 
-    sendEffectTypeBox_.addItem("Reverb", 1);
-    sendEffectTypeBox_.addItem("Delay", 2);
-    sendEffectTypeBox_.setSelectedId(1, juce::dontSendNotification);
+    // Each reverb is a choice of its own here: ids 1 to 3 are a ReverbStyle + 1.
+    sendEffectTypeBox_.addItem("Hall", 3);
+    sendEffectTypeBox_.addItem("Room", 2);
+    sendEffectTypeBox_.addItem("Classic", 1);
+    sendEffectTypeBox_.addItem("Delay", kSendDelayId);
+    sendEffectTypeBox_.setSelectedId(3, juce::dontSendNotification);
     sendEffectTypeBox_.onChange = [this]
     {
-        const auto type = sendEffectTypeBox_.getSelectedId() == 2 ? model::SendBusEffectType::Delay
-                                                                  : model::SendBusEffectType::Reverb;
-        history_.edit("Set send bus type", [type](model::Song& s) { s.sendBus.effectType = type; });
+        const int  id    = sendEffectTypeBox_.getSelectedId();
+        const auto type  = id == kSendDelayId ? model::SendBusEffectType::Delay : model::SendBusEffectType::Reverb;
+        const auto style = id == kSendDelayId ? history_.current().sendBus.reverbStyle
+                                              : model::reverbStyleFromFile(id - 1);
+        history_.edit("Set send bus type", [type, style](model::Song& s)
+        {
+            s.sendBus.effectType  = type;
+            s.sendBus.reverbStyle = style;
+        });
         engine_.setSendBusEffectType((int) type);
+        engine_.setSendBusReverbStyle((int) style);
         updateSendBusEffectVisibility();
     };
     masterPanel_.addAndMakeVisible(sendEffectTypeBox_);
@@ -5469,6 +5491,7 @@ void MainComponent::updateReverbControls()
 {
     const auto& rv = history_.current().reverb;
     reverbButton.setToggleState(rv.enabled, juce::dontSendNotification);
+    reverbStyleBox_.setSelectedId((int) rv.style + 1, juce::dontSendNotification);
     reverbRoomSlider.setValue(rv.roomSize * 100.0, juce::dontSendNotification);
     reverbDampSlider.setValue(rv.damping * 100.0, juce::dontSendNotification);
     reverbMixSlider.setValue(rv.mix * 100.0, juce::dontSendNotification);
@@ -5477,6 +5500,7 @@ void MainComponent::updateReverbControls()
     engine_.setMasterReverbRoomSize(rv.roomSize);
     engine_.setMasterReverbDamping(rv.damping);
     engine_.setMasterReverbMix(rv.mix);
+    engine_.setMasterReverbStyle((int) rv.style);
 }
 
 void MainComponent::updateEqControls()
@@ -5499,7 +5523,7 @@ void MainComponent::updateSendBusControls()
 {
     const auto& sb = history_.current().sendBus;
     sendBusButton.setToggleState(sb.enabled, juce::dontSendNotification);
-    sendEffectTypeBox_.setSelectedId(sb.effectType == model::SendBusEffectType::Delay ? 2 : 1,
+    sendEffectTypeBox_.setSelectedId(sb.effectType == model::SendBusEffectType::Delay ? kSendDelayId : (int) sb.reverbStyle + 1,
                                      juce::dontSendNotification);
     sendRoomSlider.setValue(sb.roomSize * 100.0, juce::dontSendNotification);
     sendDampSlider.setValue(sb.damping * 100.0, juce::dontSendNotification);
@@ -5510,6 +5534,7 @@ void MainComponent::updateSendBusControls()
 
     engine_.setSendBusEnabled(sb.enabled);
     engine_.setSendBusEffectType((int) sb.effectType);
+    engine_.setSendBusReverbStyle((int) sb.reverbStyle);
     engine_.setSendBusRoomSize(sb.roomSize);
     engine_.setSendBusDamping(sb.damping);
     engine_.setSendBusDelayTimeMs(sb.delayTimeMs);
@@ -8969,6 +8994,8 @@ void MainComponent::layoutMasterPanel()
 
     auto reverbRow = masterArea.removeFromTop(26);
     reverbButton.setBounds(reverbRow.removeFromLeft(70));
+    reverbRow.removeFromLeft(8);
+    reverbStyleBox_.setBounds(reverbRow.removeFromLeft(80));
     reverbRow.removeFromLeft(8);
     const int rw = juce::jmax(50, (reverbRow.getWidth() - 16) / 3);
     reverbRoomSlider.setBounds(reverbRow.removeFromLeft(rw));

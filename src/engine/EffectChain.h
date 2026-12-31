@@ -72,6 +72,7 @@ struct EffectSlotParams
     float reverbRoomSize = 0.5f;
     float reverbDamping  = 0.5f;
     float reverbMix      = 0.3f;
+    int   reverbStyle    = 0; // as model::ReverbStyle
 
     float driveAmount   = 4.0f;
     float driveTone     = 0.5f;
@@ -286,6 +287,7 @@ inline void applyParams(EffectProcessor& node, const EffectSlotParams& params)
             reverb->effect.setRoomSize(params.reverbRoomSize);
             reverb->effect.setDamping(params.reverbDamping);
             reverb->effect.setMix(params.reverbMix);
+            reverb->effect.setStyle(params.reverbStyle);
         }
         else if (auto* comp = dynamic_cast<CompressorNode*>(&node))
         {
