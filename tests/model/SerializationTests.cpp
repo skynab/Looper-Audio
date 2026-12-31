@@ -1220,4 +1220,26 @@ TEST_CASE("Track type numbers never move, because they are saved in projects", "
     REQUIRE((int) TrackType::Guitar == 3);
     REQUIRE((int) TrackType::Bus == 4);
     REQUIRE((int) TrackType::Piano == 5);
+    REQUIRE((int) TrackType::Theremin == 6);
+}
+
+TEST_CASE("A theremin track and its settings round-trip", "[model][io]")
+{
+    Song s;
+    const int trackId = addTrack(s, TrackType::Theremin, "Spooky").id;
+    findTrack(s, trackId)->thereminSettings = { 123.0f, 0.11f, 4.4f, 33.0f, 0.66f, 3.3f };
+
+    const auto text = serialize(s);
+    Song restored;
+    REQUIRE(deserialize(text, restored));
+    REQUIRE(findTrack(restored, trackId)->type == TrackType::Theremin);
+    REQUIRE(findTrack(restored, trackId)->thereminSettings == findTrack(s, trackId)->thereminSettings);
+
+    // A file from before the theremin has no such line.
+    std::string older = text;
+    const auto  start = older.find("THEREMIN ");
+    REQUIRE(start != std::string::npos);
+    older.erase(start, older.find('\n', start) - start + 1);
+    REQUIRE(deserialize(older, restored));
+    REQUIRE(findTrack(restored, trackId)->thereminSettings == ThereminSettings {});
 }

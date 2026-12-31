@@ -407,6 +407,20 @@ void AudioEngine::setTrackPianoSettings(int index, const model::PianoSettings& s
     piano.setDamperStrength(settings.damperStrength);
 }
 
+void AudioEngine::setTrackThereminSettings(int index, const model::ThereminSettings& settings)
+{
+    if (index < 0 || index >= kMaxTracks)
+        return;
+
+    auto& theremin = tracks_[(size_t) index].theremin;
+    theremin.setGlideMs(settings.glideMs);
+    theremin.setBrightness(settings.brightness);
+    theremin.setVibratoHz(settings.vibratoHz);
+    theremin.setVibratoCents(settings.vibratoCents);
+    theremin.setReverbMix(settings.reverbMix);
+    theremin.setReverbSeconds(settings.reverbSeconds);
+}
+
 void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pads)
 {
     if (index < 0 || index >= kMaxTracks)

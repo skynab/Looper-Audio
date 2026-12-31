@@ -9,6 +9,7 @@
 #include <app/FileBrowserPanel.h>
 #include <app/MixerStrip.h>
 #include <app/PianoPane.h>
+#include <app/ThereminPane.h>
 #include <app/SessionView.h>
 
 using namespace looper;
@@ -375,5 +376,21 @@ TEST_CASE("The piano pane lays out usably at every size", "[gui][panes]")
 
         pane.setSettings(model::PianoSettings {});
         paneaudit::requireUsable(pane, "PianoPane at " + size.toString());
+    }
+}
+
+TEST_CASE("The theremin pane lays out usably at every size", "[gui][panes]")
+{
+    JuceFixture fixture;
+
+    for (const auto& size : kSizes)
+    {
+        ThereminPane pane;
+        pane.setVisible(true);
+        pane.setBounds(size);
+        paneaudit::requireUsable(pane, "ThereminPane with no track at " + size.toString());
+
+        pane.setSettings(model::ThereminSettings {});
+        paneaudit::requireUsable(pane, "ThereminPane at " + size.toString());
     }
 }

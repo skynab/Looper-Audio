@@ -218,7 +218,8 @@ TEST_CASE("Every track type has a tag, and they are distinct", "[gui][arrangemen
     // is. Two types sharing a tag would defeat that for one of them.
     const model::TrackType types[] = { model::TrackType::Instrument, model::TrackType::Audio,
                                        model::TrackType::Drum, model::TrackType::Guitar,
-                                       model::TrackType::Bus, model::TrackType::Piano };
+                                       model::TrackType::Bus, model::TrackType::Piano,
+                                       model::TrackType::Theremin };
 
     std::vector<std::string> tags;
     for (auto type : types)

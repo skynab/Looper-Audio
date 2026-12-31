@@ -48,6 +48,7 @@ This is a living document. As sections mature they should graduate into their ow
 32. [Automation you can see and draw](#32-automation-you-can-see-and-draw-implemented)
 33. [Making the guitar sound better](#33-making-the-guitar-sound-better-implemented)
 34. [A piano instrument](#34-a-piano-instrument-implemented)
+35. [A theremin](#35-a-theremin-implemented)
 
 ---
 
@@ -3283,3 +3284,47 @@ Three gaps turned up while wiring it in, and were closed:
 - **MIDI import and export still carry notes only**, and export covers Instrument tracks only,
   as it already did for guitar.
 - The list under "Deliberately not in v1" stands.
+
+## 35. A theremin (implemented)
+
+The voice from the [NatNet-Theremin](https://github.com/skynab/NatNet-Theremin) project, brought
+over as a track type. Only `theremin.py` was ported; it is MIT licensed. Nothing came from that
+repository's NatNet SDK files, which are under a different licence.
+
+### What was carried over
+
+`engine::ThereminVoice` is the oscillator: glide in log-frequency, harmonics 2-7 at the original
+levels, vibrato that fades in on a held note and out while the pitch moves, and the perceptual
+volume curve. `engine::RoomReverb` is its convolution reverb. The defaults are the original's.
+
+The port is checked against the original rather than by resemblance: the tests hold samples
+rendered by `theremin.py` itself, for a held note with vibrato and for a glide, and the C++ matches
+them to 1e-5.
+
+### What is different, and why
+
+- **Notes play it, not hands.** One note at a time. A note played while another is held glides to
+  it, letting go glides back, and velocity stands in for the volume hand. A note after silence
+  starts in tune, as a player finds the pitch before raising the volume.
+- **No note or scale lock.** Notes are already in tune.
+- **It is about 4.4dB quieter**, to match the built-in synth's level.
+- **The reverb's noise differs.** Same recipe, different random generator: another room of the same
+  kind rather than the identical one.
+- **The highest harmonics fade out near the top of the band** instead of cutting off, so a high
+  slide cannot click.
+
+The reverb belongs to the instrument instead of the effect chain because it is part of the sound,
+and the chain's reverb is a comb network, which colours a sustained near-sine tone. Its impulse
+response is built on the message thread and handed to the audio thread; the newest wins.
+
+### Verification
+
+Headless tests cover the reference samples, joined and separated notes, loudness, aliasing at the
+top of the keyboard, and the room's decay, linearity and hand-over. The bounce tool plays a track
+through the sequencer, including changing the reverb time mid-note, and requires at least 20x
+realtime with the longest (6s) room.
+
+### Still open
+
+- **There is no continuous control.** Pitch bend and a volume controller would be the MIDI
+  equivalent of the two hands; neither is read or recorded yet.

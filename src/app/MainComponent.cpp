@@ -386,10 +386,12 @@ MainComponent::MainComponent()
     addDrumTrackButton_.onClick = [this] { addDrumTrack(); };
     addGuitarTrackButton_.onClick = [this] { addGuitarTrack(); };
     addPianoTrackButton_.onClick = [this] { addPianoTrack(); };
+    addThereminTrackButton_.onClick = [this] { addThereminTrack(); };
     addBusTrackButton_.onClick = [this] { addBusTrack(); };
     mixerView_.addAndMakeVisible(addDrumTrackButton_);
     mixerView_.addAndMakeVisible(addGuitarTrackButton_);
     mixerView_.addAndMakeVisible(addPianoTrackButton_);
+    mixerView_.addAndMakeVisible(addThereminTrackButton_);
     mixerView_.addAndMakeVisible(addBusTrackButton_);
 
     // ---- master panel: its own dock tab (see workspace_.registerPanel
@@ -966,6 +968,10 @@ MainComponent::MainComponent()
     pianoPane_.onSettingsDragEnd    = [this] { endPianoSettingsDrag(); };
     pianoPane_.onPianoToneRequested = [this](engine::PianoTone tone) { applyPianoTone(tone); };
 
+    thereminPane_.onSettingsChanged   = [this](const model::ThereminSettings& s) { setTrackThereminSettings(s); };
+    thereminPane_.onSettingsDragStart = [this] { beginThereminSettingsDrag(); };
+    thereminPane_.onSettingsDragEnd   = [this] { endThereminSettingsDrag(); };
+
     audioEditor_.onGainChanged   = [this](float gainDb) { setSelectedClipGainDb(gainDb); };
     audioEditor_.onGainDragStart = [this] { beginClipGainDrag(); };
     audioEditor_.onGainDragEnd   = [this] { endClipGainDrag(); };
@@ -1076,6 +1082,7 @@ MainComponent::MainComponent()
     workspace_.registerPanel("Drums", drumsPane_);
     workspace_.registerPanel("Guitar", fretboard_);
     workspace_.registerPanel("Piano", pianoPane_);
+    workspace_.registerPanel("Theremin", thereminPane_);
     workspace_.registerPanel("Audio", audioEditor_);
     workspace_.registerPanel("Mastering", masteringPane_);
     workspace_.registerPanel("Analyser", analyserPane_);
@@ -1162,6 +1169,7 @@ MainComponent::MainComponent()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1566,6 +1574,7 @@ void MainComponent::addTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1610,6 +1619,7 @@ void MainComponent::addDrumTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1693,6 +1703,7 @@ bool MainComponent::commitStampedNotes(const std::vector<engine::Note>& notes,
     refreshPianoRollForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 
@@ -1849,6 +1860,7 @@ void MainComponent::addBusTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1887,6 +1899,7 @@ void MainComponent::addGuitarTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1926,6 +1939,47 @@ void MainComponent::addPianoTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
+    refreshAudioEditorForSelected();
+    refreshAutomationPaneForSelected();
+    refreshSessionView();
+    arrangementView_.setSong(history_.current());
+    arrangementView_.setSelectedClip(selectedTrackIndex_, selectedClipIndex_);
+    updateMixerStrips();
+    updateEditingLabel();
+}
+
+/** Same as addTrack(), but a Theremin-type track (see model::ThereminSettings). */
+void MainComponent::addThereminTrack()
+{
+    if (trackCount() >= engine_.maxTracks())
+    {
+        showError("Track limit reached");
+        return;
+    }
+
+    history_.edit("Add theremin track", [](model::Song& s)
+    {
+        const auto name = "Theremin " + juce::String((int) s.tracks.size() + 1);
+        const int  id   = model::addTrack(s, model::TrackType::Theremin, name.toStdString()).id;
+        model::Clip clip;
+        clip.type                = model::ClipType::Instrument;
+        clip.lengthBeats         = 4.0;
+        clip.pattern.lengthBeats = 4.0;
+        model::addClip(s, id, clip);
+    });
+
+    selectedTrackIndex_ = trackCount() - 1;
+    selectedClipIndex_  = 0;
+    syncEngineTracks();
+    engine_.setArmedTrack(selectedTrackIndex_);
+    refreshPianoRollForSelected();
+    refreshSynthEditorForSelected();
+    refreshDrumsPaneForSelected();
+    refreshEffectChainForSelected();
+    refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1993,6 +2047,34 @@ void MainComponent::setTrackPianoSettings(const model::PianoSettings& settings)
 
     history_.mutableCurrent().tracks[(size_t) selectedTrackIndex_].pianoSettings = settings;
     engine_.setTrackPianoSettings(selectedTrackIndex_, settings);
+}
+
+/** Shows the theremin pane for the selected track, or a placeholder if it isn't a
+    Theremin track. */
+void MainComponent::refreshThereminPaneForSelected()
+{
+    const bool isTheremin = selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount()
+                       && history_.current().tracks[(size_t) selectedTrackIndex_].type == model::TrackType::Theremin;
+
+    if (! isTheremin)
+    {
+        thereminPane_.setNoThereminTrackSelected();
+        return;
+    }
+
+    const auto& track = history_.current().tracks[(size_t) selectedTrackIndex_];
+    thereminPane_.setSettings(track.thereminSettings);
+    thereminPane_.setTrackInfo(track.name, track.colour);
+}
+
+/** Live tweak from the theremin pane — see setTrackGuitarSettings. */
+void MainComponent::setTrackThereminSettings(const model::ThereminSettings& settings)
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    history_.mutableCurrent().tracks[(size_t) selectedTrackIndex_].thereminSettings = settings;
+    engine_.setTrackThereminSettings(selectedTrackIndex_, settings);
 }
 
 /** Assigns @p file to pad @p padIndex of the currently selected track's drum
@@ -2066,6 +2148,7 @@ void MainComponent::addClipToSelectedTrack()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2268,6 +2351,7 @@ void MainComponent::showGenerateLoopDialog()
                 self->refreshEffectChainForSelected();
                 self->refreshFretboardForSelected();
                 self->refreshPianoPaneForSelected();
+                self->refreshThereminPaneForSelected();
                 self->refreshAudioEditorForSelected();
                 self->refreshSessionView();
                 self->arrangementView_.setSong(self->history_.current());
@@ -2423,6 +2507,7 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2445,6 +2530,7 @@ void MainComponent::removeEffectSlot(int slotIndex)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2471,6 +2557,7 @@ void MainComponent::moveEffectSlot(int slotIndex, int delta)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2498,6 +2585,7 @@ void MainComponent::setEffectSlotBypass(int slotIndex, bool enabled)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2623,6 +2711,7 @@ void MainComponent::pasteNotes()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2678,6 +2767,7 @@ void MainComponent::pasteClip()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2734,6 +2824,7 @@ void MainComponent::deleteSelectedClip()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2912,6 +3003,7 @@ void MainComponent::showTrackSettingsMenu(int trackIndex)
         { model::TrackType::Drum,       "Drum Kit" },
         { model::TrackType::Guitar,     "Guitar" },
         { model::TrackType::Piano,      "Piano" },
+        { model::TrackType::Theremin,   "Theremin" },
     };
     juce::PopupMenu instrumentTypes;
     for (const auto& option : kTypeOptions)
@@ -2981,9 +3073,9 @@ void MainComponent::setTrackColour(int trackIndex, unsigned int argb)
 }
 
 /** Changes which instrument a track's MIDI clips play through — Instrument
-    (synth), Drum Kit, Guitar, or Piano. A track's clips already hold the same thing
+    (synth), Drum Kit, Guitar, Piano, or Theremin. A track's clips already hold the same thing
     regardless of type (a Pattern of notes; see model::Clip) and every
-    per-type settings struct (drumKit, guitarSettings, pianoSettings) is kept regardless of
+    per-type settings struct (drumKit, guitarSettings, and so on) is kept regardless of
     which type is active, the same "don't lose the others" trade EffectSlot
     already makes for its built-in-vs-plugin choice — so switching type never
     loses anything and is fully reversible.
@@ -3030,6 +3122,7 @@ void MainComponent::setTrackType(int trackIndex, model::TrackType newType)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3062,6 +3155,7 @@ void MainComponent::applyGuitarTone(engine::GuitarTone tone)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     updateMixerStrips();
@@ -3088,6 +3182,7 @@ void MainComponent::applyPianoTone(engine::PianoTone tone)
     syncEngineTracks();
     refreshEffectChainForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAutomationPaneForSelected();
     updateMixerStrips();
     updateEditingLabel();
@@ -3214,6 +3309,7 @@ void MainComponent::moveClipToTrack(int srcTrackIndex, int clipIndex, int destTr
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3295,6 +3391,7 @@ void MainComponent::duplicateClip()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3350,6 +3447,7 @@ void MainComponent::quantizeNotes(double swingAmount)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3428,6 +3526,7 @@ void MainComponent::setPatternBars(int bars)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3548,6 +3647,7 @@ void MainComponent::syncEngineTracks()
         engine_.setTrackInstrument(i, track.type == model::TrackType::Drum   ? engine::TrackInstrument::Drum
                                     : track.type == model::TrackType::Guitar ? engine::TrackInstrument::Guitar
                                     : track.type == model::TrackType::Piano  ? engine::TrackInstrument::Piano
+                                    : track.type == model::TrackType::Theremin ? engine::TrackInstrument::Theremin
                                                                              : engine::TrackInstrument::Synth);
 
         if (track.type == model::TrackType::Guitar)
@@ -3558,6 +3658,8 @@ void MainComponent::syncEngineTracks()
         }
         if (track.type == model::TrackType::Piano)
             engine_.setTrackPianoSettings(i, track.pianoSettings);
+        if (track.type == model::TrackType::Theremin)
+            engine_.setTrackThereminSettings(i, track.thereminSettings);
         if (track.type == model::TrackType::Drum)
         {
             // Pad solo is resolved here rather than on the audio thread: the
@@ -5061,6 +5163,7 @@ void MainComponent::addDrumPad()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -5100,6 +5203,7 @@ void MainComponent::removeDrumPad(int padIndex)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -5666,6 +5770,37 @@ void MainComponent::endPianoSettingsDrag()
     });
 }
 
+/** Remembers a track's theremin settings before a drag on one of the
+    theremin pane's controls started — see ThereminPane::onSettingsDragStart. */
+void MainComponent::beginThereminSettingsDrag()
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    thereminSettingsDragging_  = true;
+    thereminSettingsDragTrack_ = selectedTrackIndex_;
+    thereminSettingsDragFrom_  = history_.current().tracks[(size_t) selectedTrackIndex_].thereminSettings;
+}
+
+/** Commits a whole theremin-settings drag as one undo step — the
+    commitStructDrag equivalent of endSynthSettingsDrag above. */
+void MainComponent::endThereminSettingsDrag()
+{
+    if (! thereminSettingsDragging_ || thereminSettingsDragTrack_ != selectedTrackIndex_)
+        return;
+
+    thereminSettingsDragging_ = false;
+
+    const int  trackIndex = selectedTrackIndex_;
+    const auto landedOn   = history_.current().tracks[(size_t) trackIndex].thereminSettings;
+
+    commitStructDrag(history_, "Set theremin settings", thereminSettingsDragFrom_, landedOn,
+                     [trackIndex](model::Song& s, const model::ThereminSettings& value)
+    {
+        s.tracks[(size_t) trackIndex].thereminSettings = value;
+    });
+}
+
 /** Mutes or unmutes a track, as an undoable edit.
 
     Mute and solo go through the history where gain, pan and send level do
@@ -5796,6 +5931,7 @@ void MainComponent::selectTrackAndClip(int trackIndex, int clipIndex)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -5833,6 +5969,7 @@ void MainComponent::refreshFromModel()
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -6313,6 +6450,7 @@ void MainComponent::selectTrackAndRefreshAll(int newTrackIndex)
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -6805,6 +6943,7 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -8127,6 +8266,7 @@ void MainComponent::timerCallback()
     addDrumTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addGuitarTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addPianoTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
+    addThereminTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addBusTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addClipButton_.setEnabled(selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount());
     // Audio tracks have no MIDI pattern to generate into.
@@ -8711,15 +8851,19 @@ void MainComponent::layoutMixerView()
         return;
 
     auto toolbar = area.removeFromTop(28);
-    addTrackButton.setBounds(toolbar.removeFromLeft(100));
-    toolbar.removeFromLeft(6);
-    addDrumTrackButton_.setBounds(toolbar.removeFromLeft(100));
-    toolbar.removeFromLeft(6);
-    addGuitarTrackButton_.setBounds(toolbar.removeFromLeft(100));
-    toolbar.removeFromLeft(6);
-    addPianoTrackButton_.setBounds(toolbar.removeFromLeft(100));
-    toolbar.removeFromLeft(6);
-    addBusTrackButton_.setBounds(toolbar.removeFromLeft(100));
+    juce::TextButton* const addButtons[] = { &addTrackButton, &addDrumTrackButton_, &addGuitarTrackButton_,
+                                             &addPianoTrackButton_, &addThereminTrackButton_, &addBusTrackButton_ };
+
+    // Full width where there is room, and shared out where there isn't, so the
+    // last ones shrink with the rest instead of falling off a narrow mixer.
+    const int buttonGap   = 6;
+    const int buttonCount = (int) std::size(addButtons);
+    const int buttonWidth = juce::jlimit(1, 100, (toolbar.getWidth() - buttonGap * (buttonCount - 1)) / buttonCount);
+    for (auto* button : addButtons)
+    {
+        button->setBounds(toolbar.removeFromLeft(buttonWidth));
+        toolbar.removeFromLeft(buttonGap);
+    }
     area.removeFromTop(8);
 
     // ---- per-track channel strips, filling the remaining width ----

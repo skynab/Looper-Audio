@@ -37,6 +37,7 @@
 #include "model/Effects.h"
 #include "model/GuitarSettings.h"
 #include "model/PianoSettings.h"
+#include "model/ThereminSettings.h"
 
 namespace looper::engine
 {
@@ -173,6 +174,9 @@ public:
 
     /** Per-track piano settings (see model::PianoSettings / PianoNode). */
     void setTrackPianoSettings(int index, const model::PianoSettings& settings);
+
+    /** Per-track theremin settings (see model::ThereminSettings / ThereminNode). */
+    void setTrackThereminSettings(int index, const model::ThereminSettings& settings);
 
     /** Which note a guitar track is currently sounding on a given string, or
         -1. Lock-free readout for the fretboard. */

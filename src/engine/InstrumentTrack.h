@@ -15,11 +15,12 @@
 #include "engine/Sequencer.h"
 #include "engine/SessionPlayer.h"
 #include "engine/SynthInstrumentNode.h"
+#include "engine/ThereminNode.h"
 
 namespace looper::engine
 {
 /**
-    One mixer channel: a synth, drum kit, guitar or piano (see `instrument`) driven by its
+    One mixer channel: a synth, drum kit, guitar, piano or theremin (see `instrument`) driven by its
     own sequencer, *and* an audio-clip player, both summed into the same
     per-track gain, mute, solo, pre-fader send, and post-gain peak metering.
     A track only uses whichever of these it's been given content for — an
@@ -56,6 +57,7 @@ struct InstrumentTrack
     DrumKitNode              drumKit;
     GuitarNode               guitar;
     PianoNode                piano;
+    ThereminNode             theremin;
     Sequencer                sequencer;
     SessionPlayer            session;
     AudioFilePlayerNode      audioPlayer;
@@ -147,6 +149,7 @@ struct InstrumentTrack
         drumKit.prepare(sampleRate, blockSize);
         guitar.prepare(sampleRate, blockSize);
         piano.prepare(sampleRate, blockSize);
+        theremin.prepare(sampleRate, blockSize);
         audioPlayer.prepare(sampleRate, blockSize);
         trackMidi.ensureSize(2048);
         scratch.setSize(2, juce::jmax(1, blockSize));
@@ -289,6 +292,7 @@ public:
                 case TrackInstrument::Drum:   drumKit.process(scratch, trackMidi, context); break;
                 case TrackInstrument::Guitar: guitar.process(scratch, trackMidi, context);  break;
                 case TrackInstrument::Piano:  piano.process(scratch, trackMidi, context);   break;
+                case TrackInstrument::Theremin: theremin.process(scratch, trackMidi, context); break;
                 case TrackInstrument::Synth:  synth.process(scratch, trackMidi, context);   break;
             }
             audioPlayer.process(scratch, trackMidi, context); // adds in; midi is ignored

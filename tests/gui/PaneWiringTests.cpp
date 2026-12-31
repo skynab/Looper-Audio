@@ -12,6 +12,7 @@
 #include <app/PianoPane.h>
 #include <app/SessionView.h>
 #include <app/SynthEditor.h>
+#include <app/ThereminPane.h>
 
 using namespace looper;
 
@@ -63,6 +64,9 @@ TEST_CASE("Every pane's controls have something listening to them", "[gui][wirin
 
     PianoPane piano;
     paneaudit::requireWired(piano, "PianoPane");
+
+    ThereminPane theremin;
+    paneaudit::requireWired(theremin, "ThereminPane");
 
     SynthEditor synth;
     paneaudit::requireWired(synth, "SynthEditor");
@@ -537,4 +541,54 @@ TEST_CASE("Every piano tone button asks for its own tone", "[gui][wiring]")
     REQUIRE((int) requested.size() == engine::kNumPianoTones);
     for (int i = 0; i < engine::kNumPianoTones; ++i)
         REQUIRE(requested[(size_t) i] == (engine::PianoTone) i);
+}
+
+TEST_CASE("Each theremin slider changes one setting, inside one undo bracket", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    ThereminPane pane;
+    pane.setVisible(true);
+    pane.setBounds(0, 0, 900, 600);
+
+    int starts = 0, ends = 0, changes = 0;
+    model::ThereminSettings latest;
+    pane.onSettingsDragStart = [&] { ++starts; };
+    pane.onSettingsDragEnd   = [&] { ++ends; };
+    pane.onSettingsChanged   = [&](const model::ThereminSettings& s) { latest = s; ++changes; };
+
+    const model::ThereminSettings original;
+    pane.setSettings(original);
+    REQUIRE(changes == 0); // showing a track is not an edit
+
+    std::vector<juce::Component*> controls;
+    paneaudit::collectControls(pane, controls);
+
+    std::vector<model::ThereminSettings> results;
+    for (auto* control : controls)
+    {
+        auto* slider = dynamic_cast<juce::Slider*>(control);
+        if (slider == nullptr)
+            continue;
+
+        INFO("slider " << slider->getName());
+        pane.setSettings(original);
+
+        const int startsBefore = starts, endsBefore = ends, changesBefore = changes;
+        slider->onDragStart();
+        slider->setValue(slider->getMinimum(), juce::sendNotificationSync);
+        slider->onDragEnd();
+
+        REQUIRE(starts == startsBefore + 1);
+        REQUIRE(ends == endsBefore + 1);
+        REQUIRE(changes == changesBefore + 1);
+        REQUIRE_FALSE(latest == original);
+
+        // Two sliders producing the same result would mean both drive the
+        // same setting and another is unreachable.
+        for (const auto& other : results)
+            REQUIRE_FALSE(latest == other);
+        results.push_back(latest);
+    }
+    REQUIRE(results.size() == 6);
 }

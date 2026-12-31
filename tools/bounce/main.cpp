@@ -2002,6 +2002,89 @@ int main(int argc, char** argv)
                   << " boardChange=" << boardChange << " boardLevel=" << boardLevel << "\n";
     }
 
+    // A Theremin track (docs/PLAN.md §35), through the sequencer and
+    // InstrumentTrack: it plays, stops, its room rings on after it, and
+    // changing the reverb time mid-note reaches the audio thread cleanly.
+    bool thereminPlays      = false;
+    bool thereminRoomRings  = false;
+    bool thereminAffordable = false;
+    {
+        const double renderSeconds = 4.0;
+        const int    total   = (int) (sampleRate * renderSeconds);
+
+        auto renderTheremin = [&](float reverbMix, float reverbSeconds, bool changeRoom, double* elapsedOut)
+        {
+            juce::AudioBuffer<float> mix(2, total), send(2, total);
+            mix.clear();
+            send.clear();
+
+            auto track = std::make_unique<InstrumentTrack>();
+            track->prepare(sampleRate, 512);
+            track->active.store(true);
+            track->instrument.store(TrackInstrument::Theremin);
+            track->theremin.setReverbMix(reverbMix);
+            track->theremin.setReverbSeconds(reverbSeconds);
+
+            // Two joined notes over the first second, then nothing.
+            ClipSlot slot;
+            slot.startBeats          = 0.0;
+            slot.lengthBeats         = 1.0e9;
+            slot.pattern.lengthBeats = 1.0e6;
+            const double beat = bpm / 60.0; // beats per second
+            slot.pattern.notes.push_back({ 0.0, 0.6 * beat, 69, 0.8f });
+            slot.pattern.notes.push_back({ 0.5 * beat, 0.5 * beat, 76, 0.8f });
+            track->sequencer.submitClips(new std::vector<ClipSlot> { slot });
+
+            const auto startedAt = std::chrono::steady_clock::now();
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                const int n = std::min(512, total - pos);
+                ProcessContext context;
+                context.sampleRate        = sampleRate;
+                context.numSamples        = n;
+                context.transport.playing = true;
+                OfflineRenderer::fillTransport(context, pos, n, bpm, sampleRate);
+
+                if (changeRoom && pos < total / 4)
+                    track->theremin.setReverbSeconds(0.5f + (float) ((pos / 512) % 20) * 0.1f);
+
+                juce::AudioBuffer<float> block(mix.getArrayOfWritePointers(), 2, pos, n);
+                juce::AudioBuffer<float> sendBlock(send.getArrayOfWritePointers(), 2, pos, n);
+                track->render(block, sendBlock, juce::MidiBuffer {}, context, false, false);
+            }
+            if (elapsedOut != nullptr)
+                *elapsedOut = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt).count();
+            return mix;
+        };
+
+        const auto level = [&](const juce::AudioBuffer<float>& b, double from, double length)
+        { return b.getRMSLevel(0, (int) (from * sampleRate), (int) (length * sampleRate)); };
+
+        double     elapsed = 0.0;
+        const auto dry     = renderTheremin(0.0f, 1.8f, false, nullptr);
+        const auto wet     = renderTheremin(0.25f, 1.8f, false, nullptr);
+        const auto longest = renderTheremin(0.25f, 6.0f, false, &elapsed);
+        const auto changed = renderTheremin(0.25f, 1.8f, true, nullptr);
+
+        const float held = level(dry, 0.2, 0.6);
+        thereminPlays = held > 0.05f && wet.getMagnitude(0, total) < 1.0f
+                     && level(dry, 1.2, 0.5) <= 0.0f
+                     && std::isfinite(level(changed, 0.0, renderSeconds)) && changed.getMagnitude(0, total) < 1.0f;
+
+        // Audible just after the note, 60dB gone well after its 1.8 seconds.
+        thereminRoomRings = level(wet, 1.1, 0.1) > held * 0.02f
+                         && level(wet, 3.5, 0.3) < level(wet, 1.1, 0.1) * 0.01f
+                         && level(longest, 3.5, 0.3) > level(wet, 3.5, 0.3) * 3.0f;
+
+        const double realtime = elapsed > 0.0 ? renderSeconds / elapsed : 0.0;
+        thereminAffordable = realtime > 20.0;
+
+        std::cout << "theremin: held=" << held << " wetHeld=" << level(wet, 0.2, 0.6)
+                  << " peak=" << wet.getMagnitude(0, total)
+                  << " tail=" << level(wet, 1.1, 0.1) << " later=" << level(wet, 3.5, 0.3)
+                  << " realtimeAt6s=" << realtime << "x\n";
+    }
+
     // Cascaded gain stages (docs/PLAN.md §33 phase 3).
     //
     // The first version of this check asserted the cascade *compresses* more,
@@ -3794,6 +3877,9 @@ int main(int argc, char** argv)
               << "  pianoTrackPedals=" << (pianoTrackPedals ? 1 : 0)
               << "  pianoIdleIsSilent=" << (pianoIdleIsSilent ? 1 : 0)
               << "  pianoSoundboardOk=" << (pianoSoundboardOk ? 1 : 0)
+              << "  thereminPlays=" << (thereminPlays ? 1 : 0)
+              << "  thereminRoomRings=" << (thereminRoomRings ? 1 : 0)
+              << "  thereminAffordable=" << (thereminAffordable ? 1 : 0)
               << "  pianoBassResonates=" << (pianoBassResonates ? 1 : 0)
               << "  pianoBassStaysStable=" << (pianoBassStaysStable ? 1 : 0)
               << "  tremoloModulates=" << (tremoloModulates ? 1 : 0)
@@ -3843,6 +3929,7 @@ int main(int argc, char** argv)
                  && pianoSounds && pianoDamps && pianoTopRings && pianoAffordsPolyphony
                  && pianoPedalSustains && pianoPedalLifts && pianoResonates
                  && pianoPedalStaysStable
+                 && thereminPlays && thereminRoomRings && thereminAffordable
                  && pianoTrackPlays && pianoTrackPedals && pianoIdleIsSilent && pianoSoundboardOk
                  && pianoReplays && pianoBassResonates && pianoBassStaysStable
                  && generativeLoopWorks

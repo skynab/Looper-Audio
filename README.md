@@ -381,6 +381,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **There is a theremin — [§35](docs/PLAN.md).** **Add Theremin** (in the Mixer) makes a track with
+> the voice from [NatNet-Theremin](https://github.com/skynab/NatNet-Theremin): one gliding tone
+> with vibrato that fades in on held notes, through its own room reverb. Overlap notes to slide
+> between them. The **Theremin** pane has the original's six controls.
+>
 > **There is a piano — [§34](docs/PLAN.md).** **Add Piano** (in the Mixer) makes a track played by
 > a modelled instrument rather than samples: felt hammers that get brighter as you play harder,
 > two or three slightly detuned strings per note, dampers, a sustain pedal (MIDI CC64, recorded

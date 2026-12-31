@@ -101,8 +101,10 @@ namespace looper::model
           first performance data here that is not a note. Absent in older
           files, which had no way to express one.
       42  + PIANO (per-track model::PianoSettings), and TrackType gains
-          Piano. Absent in older files, which keep the defaults. */
-inline constexpr int kFormatVersion = 42;
+          Piano. Absent in older files, which keep the defaults.
+      43  + THEREMIN (per-track model::ThereminSettings), and TrackType gains
+          Theremin. Absent in older files, which keep the defaults. */
+inline constexpr int kFormatVersion = 43;
 namespace detail
 {
     inline std::string num(double v)
@@ -299,6 +301,14 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) piano.soundboard)
             << " " << detail::num((double) piano.stereoWidth)
             << " " << detail::num((double) piano.damperStrength) << "\n";
+
+        const auto& theremin = track.thereminSettings;
+        out << "THEREMIN " << detail::num((double) theremin.glideMs)
+            << " " << detail::num((double) theremin.brightness)
+            << " " << detail::num((double) theremin.vibratoHz)
+            << " " << detail::num((double) theremin.vibratoCents)
+            << " " << detail::num((double) theremin.reverbMix)
+            << " " << detail::num((double) theremin.reverbSeconds) << "\n";
 
         // The effect chain, in order. A slot carries every built-in's settings
         // regardless of its kind, so switching kind doesn't lose the others.
@@ -924,6 +934,21 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             {
                 double value = 0.0;
                 if (! (ps >> value))
+                    break;
+                *field = (float) value;
+            }
+        }
+
+        if (readTagged("THEREMIN", rest)) // added in v43; older files keep the defaults
+        {
+            std::istringstream ts(rest);
+            auto& theremin = track.thereminSettings;
+
+            for (float* field : { &theremin.glideMs, &theremin.brightness, &theremin.vibratoHz,
+                                  &theremin.vibratoCents, &theremin.reverbMix, &theremin.reverbSeconds })
+            {
+                double value = 0.0;
+                if (! (ts >> value))
                     break;
                 *field = (float) value;
             }

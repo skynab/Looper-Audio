@@ -9,6 +9,7 @@
 #include "model/DrumKit.h"
 #include "model/GuitarSettings.h"
 #include "model/PianoSettings.h"
+#include "model/ThereminSettings.h"
 #include "model/Effects.h"
 #include "model/SynthSettings.h"
 
@@ -37,7 +38,8 @@ enum class TrackType
     */
     Bus,
 
-    Piano // MIDI clips driving struck, damped strings (see engine::PianoNode)
+    Piano,   // MIDI clips driving struck, damped strings (see engine::PianoNode)
+    Theremin // MIDI clips driving one gliding tone (see engine::ThereminNode)
 };
 
 /** Which of a track's parameters an automation lane drives (see
@@ -111,6 +113,7 @@ struct Track
     SynthSettings     synthSettings; // only meaningful when type == Instrument
     GuitarSettings    guitarSettings; // only meaningful when type == Guitar
     PianoSettings     pianoSettings;  // only meaningful when type == Piano
+    ThereminSettings  thereminSettings; // only meaningful when type == Theremin
 
     // This track's insert effects, in order, applied to its output before the
     // fader (and so before its send too). A slot is a built-in or a hosted

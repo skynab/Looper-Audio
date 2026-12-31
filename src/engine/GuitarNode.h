@@ -25,7 +25,8 @@ enum class TrackInstrument
     Synth  = 0,
     Drum   = 1,
     Guitar = 2,
-    Piano  = 3
+    Piano  = 3,
+    Theremin = 4
 };
 
 /** Standard tuning, low to high (E2 A2 D3 G3 B3 E4), as MIDI note numbers.

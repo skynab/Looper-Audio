@@ -63,6 +63,7 @@ inline const char* trackTypeTag(model::TrackType type)
         case model::TrackType::Guitar:     return "GTR";
         case model::TrackType::Bus:        return "BUS";
         case model::TrackType::Piano:      return "PNO";
+        case model::TrackType::Theremin:   return "THR";
     }
     return "SYN";
 }
