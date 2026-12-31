@@ -11,6 +11,7 @@
 #include "engine/AudioEngine.h"
 #include "engine/DrumKitStyle.h"
 #include "engine/GuitarTone.h"
+#include "engine/PianoTone.h"
 #include "engine/MasteringPreset.h"
 #include "engine/MidiCapture.h"
 #include "app/RecordSourceChoice.h"
@@ -42,6 +43,7 @@
 #include "FileBrowserPanel.h"
 #include "LevelMeter.h"
 #include "MixerStrip.h"
+#include "PianoPane.h"
 #include "PianoRoll.h"
 #include "PluginEditorWindow.h"
 #include "ChordStamp.h"
@@ -253,8 +255,11 @@ private:
     void                   addTrack();
     void                   addDrumTrack();
     void                   addGuitarTrack();
+    void                   addPianoTrack();
     void                   refreshFretboardForSelected();
     void                   setTrackGuitarSettings(const model::GuitarSettings& settings);
+    void                   refreshPianoPaneForSelected();
+    void                   setTrackPianoSettings(const model::PianoSettings& settings);
     void                   stampChord(const engine::ChordShape& shape, int fretOffset,
                                       const engine::StrumSettings& strum);
     void                   playChordAtFret(engine::MovableShape shape, int rootString, int fret,
@@ -382,6 +387,8 @@ private:
     void                   endSynthSettingsDrag();
     void                   beginGuitarSettingsDrag();
     void                   endGuitarSettingsDrag();
+    void                   beginPianoSettingsDrag();
+    void                   endPianoSettingsDrag();
     void                   setTrackGain(int index, float gainDb);
     void                   setTrackMuted(int index, bool muted);
     void                   setTrackSolo(int index, bool solo);
@@ -411,6 +418,7 @@ private:
     void                   setTrackType(int trackIndex, model::TrackType newType);
     void                   moveClipToTrack(int srcTrackIndex, int clipIndex, int destTrackIndex, double newStartBeats);
     void                   applyGuitarTone(engine::GuitarTone tone);
+    void                   applyPianoTone(engine::PianoTone tone);
     void                   applySynthTone(engine::SynthTone tone);
     void                   applyDrumKitStyle(engine::DrumKitStyle style);
     model::DrumKit         kitForDrumKitStyle(engine::DrumKitStyle style) const;
@@ -530,6 +538,11 @@ private:
     int                    guitarSettingsDragTrack_ = -1;
     model::GuitarSettings  guitarSettingsDragFrom_;
 
+    // And for the piano pane's.
+    bool                   pianoSettingsDragging_ = false;
+    int                    pianoSettingsDragTrack_ = -1;
+    model::PianoSettings   pianoSettingsDragFrom_;
+
     // The preset list SynthEditor is currently showing, in the same order —
     // presetBox_'s indices are indices into this. Reloaded from disk by
     // refreshPresetList() whenever a preset is saved or deleted.
@@ -565,6 +578,7 @@ private:
     juce::TextButton   addTrackButton { "Add Track" };
     juce::TextButton   addDrumTrackButton_ { "Add Drum" };
     juce::TextButton   addGuitarTrackButton_ { "Add Guitar" };
+    juce::TextButton   addPianoTrackButton_ { "Add Piano" };
     juce::TextButton   addBusTrackButton_ { "Add Bus" };
     juce::ToggleButton loopButton      { "Loop" };
     // Collapses the transport pane to its first row, so the pane can be
@@ -615,6 +629,7 @@ private:
     juce::OwnedArray<PluginEditorWindow> pluginWindows_;
     SessionView                        sessionView_;
     FretboardPane                      fretboard_; // ditto — see refreshTrackEffectsForSelected
+    PianoPane                          pianoPane_; // ditto — see refreshPianoPaneForSelected
     AudioEditorPane                    audioEditor_; // ditto — see refreshAudioEditorForSelected
     MasteringPane                      masteringPane_; // ditto — see updateMasteringControls
     AnalyserPane                       analyserPane_;

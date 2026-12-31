@@ -286,6 +286,50 @@ inline Pattern makeStarterBassPattern(int rootNote)
 }
 
 /**
+    A four-bar piano part following the progression: a low octave under a broken
+    minor or major triad, pedalled through each bar.
+
+    The pedal is lifted just before every chord change and pressed again just
+    after it, as a pianist would, so each chord blooms without smearing into the
+    next. That makes this the one starter part that shows what PedalEvent is for.
+
+    @p rootNote is the key's root in the left hand's register.
+*/
+inline Pattern makeStarterPianoPattern(int rootNote)
+{
+    Pattern pattern;
+    pattern.lengthBeats = kStarterCycleBeats;
+
+    for (int bar = 0; bar < kStarterCycleBars; ++bar)
+    {
+        const double barStart  = (double) bar * kStarterBeatsPerBar;
+        const int    chordRoot = rootNote + kStarterProgression[bar];
+
+        // Only the tonic is minor in i-VI-III-VII.
+        const int third = kStarterProgression[bar] == 0 ? 3 : 4;
+
+        auto add = [&](double offset, int semitones, double length, float velocity)
+        {
+            pattern.notes.push_back({ barStart + offset, length, chordRoot + semitones, velocity });
+        };
+
+        add(0.0, 0,          1.5, 0.7f);
+        add(0.0, 12,         1.5, 0.55f);
+        add(0.5, 19,         0.5, 0.5f);
+        add(1.0, 24,         0.5, 0.6f);
+        add(1.5, 24 + third, 0.5, 0.65f);
+        add(2.0, 31,         1.0, 0.75f);
+        add(3.0, 24 + third, 0.5, 0.55f);
+        add(3.5, 24,         0.4, 0.5f);
+
+        pattern.pedals.push_back({ barStart + 0.1, true });
+        pattern.pedals.push_back({ barStart + kStarterBeatsPerBar - 0.05, false });
+    }
+
+    return pattern;
+}
+
+/**
     A four-bar guitar riff following the progression: palm-mute-length chugs on
     each bar's chord root, with the existing one-bar riff closing the cycle.
 

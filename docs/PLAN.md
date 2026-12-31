@@ -47,7 +47,7 @@ This is a living document. As sections mature they should graduate into their ow
 31. [Group buses](#31-group-buses-implemented)
 32. [Automation you can see and draw](#32-automation-you-can-see-and-draw-implemented)
 33. [Making the guitar sound better](#33-making-the-guitar-sound-better-implemented)
-34. [A piano instrument](#34-a-piano-instrument-steps-1-4-implemented)
+34. [A piano instrument](#34-a-piano-instrument-implemented)
 
 ---
 
@@ -2878,10 +2878,10 @@ convolved cabinet; play it, and compare against Stiffness/Coupling/Width at zero
 
 ---
 
-## 34. A piano instrument (steps 1–4 implemented)
+## 34. A piano instrument (implemented)
 
-There is no piano. `TrackInstrument` is Synth, Drum or Guitar, and a piano part today
-means a synth patch approximating one — which is the one instrument nobody accepts an
+There was no piano. `TrackInstrument` was Synth, Drum or Guitar, and a piano part
+meant a synth patch approximating one — which is the one instrument nobody accepts an
 approximation of, because everyone has heard a real one.
 
 ### Modelled, not sampled
@@ -3236,4 +3236,50 @@ unpedalled one), lifting it damps everything, the soundboard measurably couples 
 notes, and a big pedalled chord stays bounded for twelve seconds — plus two serialization
 round-trips. 664 headless tests, 173 GUI tests, every existing check unchanged.
 
-Step 5 remains: wiring it up as a track type, with a pane, presets and starter content.
+Step 5 remained: wiring it up as a track type, with a pane, presets and starter content.
+
+### The soundboard as built: modes, not an impulse response
+
+Item 6 above expected to reuse §33's cabinet convolution. It does not, and the reason is
+length. A close-mic'd speaker's response is over in about ten milliseconds, so convolving it
+directly is cheap. A soundboard's low modes ring for a few tenths of a second — tens of
+thousands of taps per sample — and the usual escape, FFT convolution, costs latency on an
+instrument played live.
+
+But a resonance *is* a two-pole filter, so `engine::Soundboard` runs one per mode instead: up
+to 40, spaced irregularly from 58Hz to 3.6kHz, the low ones ringing for nearly half a second and
+the high ones for a twentieth. Full-length response, no latency, and full polyphony still
+measures 7.1x realtime (7.7x before).
+
+- **It is separate from the sympathetic path in step 4.** That one is feedback *into* the
+  strings. This one is only what the listener hears, so it cannot run away.
+- **It is level-matched**, from its own measured response, for the reason
+  `normaliseCabinetImpulse` is: a tone control that is also a volume control cannot be judged by
+  ear. Across a whole part, turning it on moves the level by about 0.1%.
+- **Every mode keeps the same sign in both ears**, so its stereo width cannot cancel in mono.
+- **At zero it is bypassed exactly**, sample for sample.
+
+### Step 5 as built: the piano as a track
+
+`TrackType::Piano` (appended after `Bus`, since the numbers are saved in projects),
+`model::PianoSettings`, format v42, an **Add Piano** button, a Piano pane with one slider per
+setting, four one-click tones (Concert Grand, Bright Pop, Soft Felt, Honky-Tonk), and a pedalled
+piano part in the starter song that fills bars 5-8, before the guitar arrives.
+
+Three gaps turned up while wiring it in, and were closed:
+
+- **Recording dropped the pedal.** Capture kept notes only, on the stated grounds that a
+  `Pattern` had nowhere to put a controller — true when written, and false since step 4. A take
+  now keeps its pedal presses and lifts, and a pedal still down at the end is lifted inside the
+  clip so a loop cannot get stuck.
+- **Clearing a clip left its pedalling behind**, invisibly, to act on whatever was drawn next.
+- **The undamped top notes held on to their voices** after dying away, because a voice counted
+  as free only once released and those keys ignore their release.
+
+### Still open
+
+- **Pedalling cannot be seen or edited.** It is recorded, saved and played, but the piano roll
+  has no lane for it.
+- **MIDI import and export still carry notes only**, and export covers Instrument tracks only,
+  as it already did for guitar.
+- The list under "Deliberately not in v1" stands.

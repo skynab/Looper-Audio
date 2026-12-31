@@ -33,6 +33,7 @@ add_executable(looper_tests
   engine/TempoDetectTests.cpp
   engine/CabinetIrTests.cpp
   engine/PianoNoteTests.cpp
+  engine/SoundboardTests.cpp
   engine/DelayLineTests.cpp
   engine/DitherTests.cpp
   engine/EqPedalTests.cpp
@@ -49,6 +50,7 @@ add_executable(looper_tests
   model/GenrePresetsTests.cpp
   model/SynthTonePresetsTests.cpp
   model/GuitarTonePresetsTests.cpp
+  model/PianoTonePresetsTests.cpp
   model/MasteringPresetsTests.cpp
   model/AutomationLaneTests.cpp
   app/TimelineGeometryTests.cpp

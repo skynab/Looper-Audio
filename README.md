@@ -381,6 +381,12 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **There is a piano — [§34](docs/PLAN.md).** **Add Piano** (in the Mixer) makes a track played by
+> a modelled instrument rather than samples: felt hammers that get brighter as you play harder,
+> two or three slightly detuned strings per note, dampers, a sustain pedal (MIDI CC64, recorded
+> with the take) and a resonant soundboard. The **Piano** pane has a slider for each of those and
+> four one-click tones; if a saved layout doesn't show it, open it from the **View** menu.
+>
 > **The guitar sounds better — phases 1 and 2 of [§33](docs/PLAN.md).** Four things the
 > instrument never had: **velocity now shapes timbre** (picking harder is brighter, not
 > just louder — every note used to have an identical spectrum, which is most of why a

@@ -145,3 +145,44 @@ TEST_CASE("An empty take is still one bar long", "[engine][midicapture]")
 {
     REQUIRE(near(MidiCapture::clipLengthForTake(0.0, 4.0), 4.0));
 }
+
+namespace
+{
+    TimedMidiEvent pedalAt(double beats, bool down)
+    {
+        TimedMidiEvent event;
+        event.beats     = beats;
+        event.isPedal   = true;
+        event.pedalDown = down;
+        return event;
+    }
+}
+
+TEST_CASE("A recorded pedal keeps its presses and lifts, and only those", "[engine][midicapture]")
+{
+    // A lift with no press, then one press reported three times over.
+    const std::vector<TimedMidiEvent> events { pedalAt(0.1, false), pedalAt(1.0, true), pedalAt(1.1, true),
+                                               pedalAt(1.2, true), on(1.5, 60), pedalAt(3.0, false),
+                                               off(3.5, 60) };
+
+    const auto pedals = MidiCapture::pedalsFromEvents(events, 4.0);
+    REQUIRE(pedals == std::vector<PedalEvent> { { 1.0, true }, { 3.0, false } });
+
+    // And they are invisible to the notes: a pedal is not a note-off.
+    const auto notes = MidiCapture::notesFromEvents(events, 4.0);
+    REQUIRE(notes.size() == 1);
+    REQUIRE(notes[0].lengthBeats == 2.0);
+}
+
+TEST_CASE("A pedal still down when the take ends is lifted inside the clip", "[engine][midicapture]")
+{
+    // PatternPlayback ignores anything at or past the clip's length, so a lift
+    // placed exactly there would never happen and the loop would never damp.
+    const auto pedals = MidiCapture::pedalsFromEvents({ pedalAt(2.0, true) }, 4.0);
+    REQUIRE(pedals.size() == 2);
+    REQUIRE_FALSE(pedals[1].down);
+    REQUIRE(pedals[1].beat > 2.0);
+    REQUIRE(pedals[1].beat < 4.0);
+
+    REQUIRE(MidiCapture::pedalsFromEvents({ on(0.0, 60), off(1.0, 60) }, 4.0).empty());
+}

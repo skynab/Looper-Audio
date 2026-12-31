@@ -19,12 +19,13 @@ inline constexpr int kNumGuitarStrings = 6;
 
 /** Which note-driven instrument a track's notes go to. Replaces the old
     isDrumTrack boolean, which stopped being able to express the choice as soon
-    as there were three of them. */
+    as there were more than two of them. */
 enum class TrackInstrument
 {
     Synth  = 0,
     Drum   = 1,
-    Guitar = 2
+    Guitar = 2,
+    Piano  = 3
 };
 
 /** Standard tuning, low to high (E2 A2 D3 G3 B3 E4), as MIDI note numbers.

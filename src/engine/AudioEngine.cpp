@@ -389,6 +389,24 @@ void AudioEngine::setTrackGuitarTuning(int index, const std::array<int, kNumGuit
         tracks_[(size_t) index].guitar.setOpenNote(s, tuning[(size_t) s]);
 }
 
+void AudioEngine::setTrackPianoSettings(int index, const model::PianoSettings& settings)
+{
+    if (index < 0 || index >= kMaxTracks)
+        return;
+
+    auto& piano = tracks_[(size_t) index].piano;
+    piano.setDecaySeconds(settings.decaySeconds);
+    piano.setBrightness(settings.brightness);
+    piano.setHammerHardness(settings.hammerHardness);
+    piano.setStrikePosition(settings.strikePosition);
+    piano.setDetuneCents(settings.detuneCents);
+    piano.setCoupling(settings.coupling);
+    piano.setStiffness(settings.stiffness);
+    piano.setSoundboard(settings.soundboard);
+    piano.setWidth(settings.stereoWidth);
+    piano.setDamperStrength(settings.damperStrength);
+}
+
 void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pads)
 {
     if (index < 0 || index >= kMaxTracks)
@@ -915,11 +933,12 @@ void AudioEngine::captureMidi(const juce::MidiBuffer& midi, const ProcessContext
         {
             const auto message = metadata.getMessage();
 
-            // Notes only. Pitch bend, CC and aftertouch are real performance
-            // data and worth recording one day, but a Pattern has nowhere to
-            // put them — capturing them now would mean silently discarding
-            // them later.
-            if (! message.isNoteOnOrOff())
+            // Notes and the sustain pedal: what a Pattern can hold. Pitch
+            // bend, aftertouch and other controllers are real performance data
+            // too, but it has nowhere to put them — capturing them now would
+            // mean silently discarding them later.
+            const bool isPedal = message.isControllerOfType(PatternPlayback::kSustainPedalCc);
+            if (! message.isNoteOnOrOff() && ! isPedal)
                 continue;
 
             if (midiCaptureScratch_.size() >= kMaxCapturedEventsPerBlock)
@@ -927,6 +946,15 @@ void AudioEngine::captureMidi(const juce::MidiBuffer& midi, const ProcessContext
 
             RecordedMidiEvent event;
             event.timeSamples = (int64_t) metadata.samplePosition;
+
+            if (isPedal)
+            {
+                event.isPedal   = true;
+                event.pedalDown = message.getControllerValue() >= 64; // the MIDI standard's threshold
+                midiCaptureScratch_.push_back(event);
+                continue;
+            }
+
             event.noteNumber  = message.getNoteNumber();
             event.velocity    = message.getFloatVelocity();
             // A note-on with velocity 0 is left as-is rather than normalised

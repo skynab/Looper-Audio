@@ -21,6 +21,7 @@
 #include "engine/OfflineRenderer.h"
 #include "model/GenrePresets.h"
 #include "model/GuitarTonePresets.h"
+#include "model/PianoTonePresets.h"
 #include "model/MasteringPresets.h"
 #include "model/Serialization.h"
 #include "model/SynthTonePresets.h"
@@ -384,9 +385,11 @@ MainComponent::MainComponent()
 
     addDrumTrackButton_.onClick = [this] { addDrumTrack(); };
     addGuitarTrackButton_.onClick = [this] { addGuitarTrack(); };
+    addPianoTrackButton_.onClick = [this] { addPianoTrack(); };
     addBusTrackButton_.onClick = [this] { addBusTrack(); };
     mixerView_.addAndMakeVisible(addDrumTrackButton_);
     mixerView_.addAndMakeVisible(addGuitarTrackButton_);
+    mixerView_.addAndMakeVisible(addPianoTrackButton_);
     mixerView_.addAndMakeVisible(addBusTrackButton_);
 
     // ---- master panel: its own dock tab (see workspace_.registerPanel
@@ -958,6 +961,11 @@ MainComponent::MainComponent()
     };
     fretboard_.onGuitarToneRequested = [this](engine::GuitarTone tone) { applyGuitarTone(tone); };
 
+    pianoPane_.onSettingsChanged    = [this](const model::PianoSettings& s) { setTrackPianoSettings(s); };
+    pianoPane_.onSettingsDragStart  = [this] { beginPianoSettingsDrag(); };
+    pianoPane_.onSettingsDragEnd    = [this] { endPianoSettingsDrag(); };
+    pianoPane_.onPianoToneRequested = [this](engine::PianoTone tone) { applyPianoTone(tone); };
+
     audioEditor_.onGainChanged   = [this](float gainDb) { setSelectedClipGainDb(gainDb); };
     audioEditor_.onGainDragStart = [this] { beginClipGainDrag(); };
     audioEditor_.onGainDragEnd   = [this] { endClipGainDrag(); };
@@ -1067,6 +1075,7 @@ MainComponent::MainComponent()
     workspace_.registerPanel("Synth", synthEditor_);
     workspace_.registerPanel("Drums", drumsPane_);
     workspace_.registerPanel("Guitar", fretboard_);
+    workspace_.registerPanel("Piano", pianoPane_);
     workspace_.registerPanel("Audio", audioEditor_);
     workspace_.registerPanel("Mastering", masteringPane_);
     workspace_.registerPanel("Analyser", analyserPane_);
@@ -1152,6 +1161,7 @@ MainComponent::MainComponent()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1555,6 +1565,7 @@ void MainComponent::addTrack()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1598,6 +1609,7 @@ void MainComponent::addDrumTrack()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1680,6 +1692,7 @@ bool MainComponent::commitStampedNotes(const std::vector<engine::Note>& notes,
     syncEngineTracks();
     refreshPianoRollForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 
@@ -1835,6 +1848,7 @@ void MainComponent::addBusTrack()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1872,6 +1886,46 @@ void MainComponent::addGuitarTrack()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
+    refreshAudioEditorForSelected();
+    refreshAutomationPaneForSelected();
+    refreshSessionView();
+    arrangementView_.setSong(history_.current());
+    arrangementView_.setSelectedClip(selectedTrackIndex_, selectedClipIndex_);
+    updateMixerStrips();
+    updateEditingLabel();
+}
+
+/** Same as addTrack(), but a Piano-type track (see model::PianoSettings). */
+void MainComponent::addPianoTrack()
+{
+    if (trackCount() >= engine_.maxTracks())
+    {
+        showError("Track limit reached");
+        return;
+    }
+
+    history_.edit("Add piano track", [](model::Song& s)
+    {
+        const auto name = "Piano " + juce::String((int) s.tracks.size() + 1);
+        const int  id   = model::addTrack(s, model::TrackType::Piano, name.toStdString()).id;
+        model::Clip clip;
+        clip.type                = model::ClipType::Instrument;
+        clip.lengthBeats         = 4.0;
+        clip.pattern.lengthBeats = 4.0;
+        model::addClip(s, id, clip);
+    });
+
+    selectedTrackIndex_ = trackCount() - 1;
+    selectedClipIndex_  = 0;
+    syncEngineTracks();
+    engine_.setArmedTrack(selectedTrackIndex_);
+    refreshPianoRollForSelected();
+    refreshSynthEditorForSelected();
+    refreshDrumsPaneForSelected();
+    refreshEffectChainForSelected();
+    refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1911,6 +1965,34 @@ void MainComponent::setTrackGuitarSettings(const model::GuitarSettings& settings
 
     engine_.setTrackGuitarSettings(index, settings);
     engine_.setTrackGuitarTuning(index, settings.tuning);
+}
+
+/** Shows the piano pane for the selected track, or a placeholder if it isn't a
+    Piano track. */
+void MainComponent::refreshPianoPaneForSelected()
+{
+    const bool isPiano = selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount()
+                       && history_.current().tracks[(size_t) selectedTrackIndex_].type == model::TrackType::Piano;
+
+    if (! isPiano)
+    {
+        pianoPane_.setNoPianoTrackSelected();
+        return;
+    }
+
+    const auto& track = history_.current().tracks[(size_t) selectedTrackIndex_];
+    pianoPane_.setSettings(track.pianoSettings);
+    pianoPane_.setTrackInfo(track.name, track.colour);
+}
+
+/** Live tweak from the piano pane — see setTrackGuitarSettings. */
+void MainComponent::setTrackPianoSettings(const model::PianoSettings& settings)
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    history_.mutableCurrent().tracks[(size_t) selectedTrackIndex_].pianoSettings = settings;
+    engine_.setTrackPianoSettings(selectedTrackIndex_, settings);
 }
 
 /** Assigns @p file to pad @p padIndex of the currently selected track's drum
@@ -1983,6 +2065,7 @@ void MainComponent::addClipToSelectedTrack()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2184,6 +2267,7 @@ void MainComponent::showGenerateLoopDialog()
                 self->refreshDrumsPaneForSelected();
                 self->refreshEffectChainForSelected();
                 self->refreshFretboardForSelected();
+                self->refreshPianoPaneForSelected();
                 self->refreshAudioEditorForSelected();
                 self->refreshSessionView();
                 self->arrangementView_.setSong(self->history_.current());
@@ -2338,6 +2422,7 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
     syncEngineTracks();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2359,6 +2444,7 @@ void MainComponent::removeEffectSlot(int slotIndex)
     syncEngineTracks();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2384,6 +2470,7 @@ void MainComponent::moveEffectSlot(int slotIndex, int delta)
     syncEngineTracks();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2410,6 +2497,7 @@ void MainComponent::setEffectSlotBypass(int slotIndex, bool enabled)
     engine_.setTrackEffectSlotParams(selectedTrackIndex_, slotIndex, engine::toSlotParams(updatedChain[(size_t) slotIndex]));
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -2534,6 +2622,7 @@ void MainComponent::pasteNotes()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2588,6 +2677,7 @@ void MainComponent::pasteClip()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2643,6 +2733,7 @@ void MainComponent::deleteSelectedClip()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2814,12 +2905,13 @@ void MainComponent::showTrackSettingsMenu(int trackIndex)
     // Audio isn't offered here: it's a different authoring mode (a file-backed
     // clip, not a MIDI pattern) rather than another instrument the same clip
     // content could play through, so it doesn't belong in a "change which
-    // instrument plays these notes" picker the way Instrument/Drum/Guitar do.
+    // instrument plays these notes" picker the way the others do.
     struct TypeOption { model::TrackType type; const char* name; };
     static constexpr TypeOption kTypeOptions[] = {
         { model::TrackType::Instrument, "Instrument (Synth)" },
         { model::TrackType::Drum,       "Drum Kit" },
         { model::TrackType::Guitar,     "Guitar" },
+        { model::TrackType::Piano,      "Piano" },
     };
     juce::PopupMenu instrumentTypes;
     for (const auto& option : kTypeOptions)
@@ -2889,9 +2981,9 @@ void MainComponent::setTrackColour(int trackIndex, unsigned int argb)
 }
 
 /** Changes which instrument a track's MIDI clips play through — Instrument
-    (synth), Drum Kit, or Guitar. A track's clips already hold the same thing
+    (synth), Drum Kit, Guitar, or Piano. A track's clips already hold the same thing
     regardless of type (a Pattern of notes; see model::Clip) and every
-    per-type settings struct (drumKit, guitarSettings) is kept regardless of
+    per-type settings struct (drumKit, guitarSettings, pianoSettings) is kept regardless of
     which type is active, the same "don't lose the others" trade EffectSlot
     already makes for its built-in-vs-plugin choice — so switching type never
     loses anything and is fully reversible.
@@ -2937,6 +3029,7 @@ void MainComponent::setTrackType(int trackIndex, model::TrackType newType)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -2968,7 +3061,33 @@ void MainComponent::applyGuitarTone(engine::GuitarTone tone)
     syncEngineTracks();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
+    refreshAutomationPaneForSelected();
+    updateMixerStrips();
+    updateEditingLabel();
+}
+
+/** One-click piano tones — see applyGuitarTone. */
+void MainComponent::applyPianoTone(engine::PianoTone tone)
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+    if (history_.current().tracks[(size_t) selectedTrackIndex_].type != model::TrackType::Piano)
+        return;
+
+    const int  trackIndex = selectedTrackIndex_;
+    const auto preset     = model::presetForPianoTone(tone);
+    history_.edit(std::string(engine::pianoToneName(tone)) + " Tone", [trackIndex, preset](model::Song& s)
+    {
+        auto& track = s.tracks[(size_t) trackIndex];
+        track.pianoSettings = preset.piano;
+        track.effectChain   = preset.effectChain;
+    });
+
+    syncEngineTracks();
+    refreshEffectChainForSelected();
+    refreshPianoPaneForSelected();
     refreshAutomationPaneForSelected();
     updateMixerStrips();
     updateEditingLabel();
@@ -3094,6 +3213,7 @@ void MainComponent::moveClipToTrack(int srcTrackIndex, int clipIndex, int destTr
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3174,6 +3294,7 @@ void MainComponent::duplicateClip()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3228,6 +3349,7 @@ void MainComponent::quantizeNotes(double swingAmount)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3305,6 +3427,7 @@ void MainComponent::setPatternBars(int bars)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -3424,6 +3547,7 @@ void MainComponent::syncEngineTracks()
         // AudioEngine caches decoded samples by path.
         engine_.setTrackInstrument(i, track.type == model::TrackType::Drum   ? engine::TrackInstrument::Drum
                                     : track.type == model::TrackType::Guitar ? engine::TrackInstrument::Guitar
+                                    : track.type == model::TrackType::Piano  ? engine::TrackInstrument::Piano
                                                                              : engine::TrackInstrument::Synth);
 
         if (track.type == model::TrackType::Guitar)
@@ -3432,6 +3556,8 @@ void MainComponent::syncEngineTracks()
             engine_.setTrackGuitarSettings(i, guitar);
             engine_.setTrackGuitarTuning(i, guitar.tuning);
         }
+        if (track.type == model::TrackType::Piano)
+            engine_.setTrackPianoSettings(i, track.pianoSettings);
         if (track.type == model::TrackType::Drum)
         {
             // Pad solo is resolved here rather than on the audio thread: the
@@ -4934,6 +5060,7 @@ void MainComponent::addDrumPad()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -4972,6 +5099,7 @@ void MainComponent::removeDrumPad(int padIndex)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -5507,6 +5635,37 @@ void MainComponent::endGuitarSettingsDrag()
     });
 }
 
+/** Remembers a track's piano settings before a drag on one of the
+    piano pane's controls started — see PianoPane::onSettingsDragStart. */
+void MainComponent::beginPianoSettingsDrag()
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    pianoSettingsDragging_  = true;
+    pianoSettingsDragTrack_ = selectedTrackIndex_;
+    pianoSettingsDragFrom_  = history_.current().tracks[(size_t) selectedTrackIndex_].pianoSettings;
+}
+
+/** Commits a whole piano-settings drag as one undo step — the
+    commitStructDrag equivalent of endSynthSettingsDrag above. */
+void MainComponent::endPianoSettingsDrag()
+{
+    if (! pianoSettingsDragging_ || pianoSettingsDragTrack_ != selectedTrackIndex_)
+        return;
+
+    pianoSettingsDragging_ = false;
+
+    const int  trackIndex = selectedTrackIndex_;
+    const auto landedOn   = history_.current().tracks[(size_t) trackIndex].pianoSettings;
+
+    commitStructDrag(history_, "Set piano settings", pianoSettingsDragFrom_, landedOn,
+                     [trackIndex](model::Song& s, const model::PianoSettings& value)
+    {
+        s.tracks[(size_t) trackIndex].pianoSettings = value;
+    });
+}
+
 /** Mutes or unmutes a track, as an undoable edit.
 
     Mute and solo go through the history where gain, pan and send level do
@@ -5636,6 +5795,7 @@ void MainComponent::selectTrackAndClip(int trackIndex, int clipIndex)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -5672,6 +5832,7 @@ void MainComponent::refreshFromModel()
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -6151,6 +6312,7 @@ void MainComponent::selectTrackAndRefreshAll(int newTrackIndex)
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -6579,10 +6741,12 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
         converted.noteNumber = event.noteNumber;
         converted.velocity   = event.velocity;
         converted.noteOn     = event.noteOn;
+        converted.isPedal    = event.isPedal;
+        converted.pedalDown  = event.pedalDown;
         timed.push_back(converted);
     }
 
-    auto notes = engine::MidiCapture::notesFromEvents(std::move(timed),
+    auto notes = engine::MidiCapture::notesFromEvents(timed,
                                                       takeEndBeats - takeStartBeats);
     if (notes.empty())
     {
@@ -6602,6 +6766,8 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
     const double lengthBeats = engine::MidiCapture::clipLengthForTake(
         contentEnd, juce::jmax(1.0, uiTempoMap_.quartersPerBar()));
 
+    auto pedals = engine::MidiCapture::pedalsFromEvents(std::move(timed), lengthBeats);
+
     const int noteCount = (int) notes.size();
     int       newClipIndex = -1;
 
@@ -6618,6 +6784,7 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
         clip.lengthBeats         = lengthBeats;
         clip.pattern.lengthBeats = lengthBeats;
         clip.pattern.notes       = std::move(notes);
+        clip.pattern.pedals      = std::move(pedals);
 
         track.clips.push_back(clip);
         newClipIndex = (int) track.clips.size() - 1;
@@ -6637,6 +6804,7 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
     refreshDrumsPaneForSelected();
     refreshEffectChainForSelected();
     refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -7097,7 +7265,7 @@ model::Song MainComponent::makeStarterSong() const
     // the one pitch here that isn't free: the Modern Metal preset is drop
     // tuned, and a riff has to land on a string the guitar actually has (see
     // makeStarterGuitarRiffPattern). Deriving the bass and lead from the same
-    // note is what puts all four parts in one key — the previous starter song
+    // note is what puts every part in one key — the previous starter song
     // had a drop-C guitar riff against a synth clip in no particular key, and
     // they simply clashed.
     const auto guitarTone = model::presetForGuitarTone(engine::GuitarTone::ModernMetal);
@@ -7107,7 +7275,7 @@ model::Song MainComponent::makeStarterSong() const
     constexpr double kCycle = engine::kStarterCycleBeats;
 
     /** One clip, positioned. Every part below is placed the same way, and the
-        arrangement is easier to read as four lists of bars than as forty
+        arrangement is easier to read as lists of bars than as forty
         lines of struct-filling. */
     auto place = [&song](int trackId, engine::Pattern pattern, double startBeats)
     {
@@ -7166,6 +7334,17 @@ model::Song MainComponent::makeStarterSong() const
     const int leadRoot = keyRoot + 24; // two octaves up: melody register
     place(leadId, engine::makeStarterLeadPattern(leadRoot, 0), 3.0 * kCycle);
     place(leadId, engine::makeStarterLeadPattern(leadRoot, 1), 3.0 * kCycle + 2.0 * kBar);
+
+    // --- Piano: enters with the bass at bar 5 and plays for one cycle, before
+    // the guitar arrives. That is the one gap where a piano can be heard rather
+    // than buried, and it is last in the list so the tracks before it stay put.
+    const auto pianoTone = model::presetForPianoTone(engine::PianoTone::ConcertGrand);
+
+    const int pianoId = model::addTrack(song, model::TrackType::Piano, "Piano").id;
+    song.tracks.back().pianoSettings = pianoTone.piano;
+    song.tracks.back().effectChain   = pianoTone.effectChain;
+
+    place(pianoId, engine::makeStarterPianoPattern(keyRoot + 12), kCycle);
 
     return song;
 }
@@ -7947,6 +8126,7 @@ void MainComponent::timerCallback()
     addTrackButton.setEnabled(trackCount() < engine_.maxTracks());
     addDrumTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addGuitarTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
+    addPianoTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addBusTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addClipButton_.setEnabled(selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount());
     // Audio tracks have no MIDI pattern to generate into.
@@ -8536,6 +8716,8 @@ void MainComponent::layoutMixerView()
     addDrumTrackButton_.setBounds(toolbar.removeFromLeft(100));
     toolbar.removeFromLeft(6);
     addGuitarTrackButton_.setBounds(toolbar.removeFromLeft(100));
+    toolbar.removeFromLeft(6);
+    addPianoTrackButton_.setBounds(toolbar.removeFromLeft(100));
     toolbar.removeFromLeft(6);
     addBusTrackButton_.setBounds(toolbar.removeFromLeft(100));
     area.removeFromTop(8);

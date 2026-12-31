@@ -8,6 +8,7 @@
 
 #include "engine/Node.h"
 #include "engine/PianoNote.h"
+#include "engine/Soundboard.h"
 
 namespace looper::engine
 {
@@ -63,6 +64,7 @@ public:
             voice.struckAt = 0;
         }
 
+        soundboard_.prepare(sampleRate);
         applySettings();
     }
 
@@ -84,6 +86,10 @@ public:
         reason the guitar's width is: these are distinct notes, not delayed
         copies of one signal. */
     void setWidth(float value)          { width_.store(value, std::memory_order_relaxed); }
+
+    /** How much of the soundboard is heard over the bare strings, 0..1 — see
+        engine::Soundboard. */
+    void setSoundboard(float value)     { soundboardAmount_.store(value, std::memory_order_relaxed); }
 
     /** How long a damper takes to stop a string, in effect. 1 is a hard stop;
         real felt takes a moment, and a hard stop clicks. */
@@ -240,8 +246,11 @@ private:
             if (voice.midiNote == midiNote)
                 return voice; // a repeated key takes its own string back
 
+        // Silent is enough, whether or not the voice was ever released: the
+        // undamped top notes ignore their release, so requiring one left each
+        // of them holding a voice long after it had died away.
         for (auto& voice : voices_)
-            if (voice.midiNote < 0 && ! voice.note.isRinging())
+            if (! voice.note.isRinging())
                 return voice;
 
         // Everything is busy. Take the one struck longest ago: it is the most
@@ -269,6 +278,11 @@ private:
     void renderSpan(juce::AudioBuffer<float>& buffer, int start, int count)
     {
         if (count <= 0)
+            return;
+
+        // Nothing can start ringing mid-span, so an idle piano costs one check
+        // per block rather than one per voice per sample.
+        if (soundingVoices() == 0 && ! soundboard_.isRinging())
             return;
 
         const int channels = buffer.getNumChannels();
@@ -329,6 +343,11 @@ private:
                         voice.note.exciteSympathetically(drive);
             }
 
+            // Last, because it is what the listener hears: the strings only
+            // ever reach the air through it. Kept running after the strings
+            // stop, so the board's own ring dies away naturally.
+            soundboard_.process(left, right);
+
             if (channels >= 2)
             {
                 buffer.addSample(0, start + i, left);
@@ -352,6 +371,9 @@ private:
         stiffnessScale_       = stiffness_.load(std::memory_order_relaxed);
         widthValue_           = std::clamp(width_.load(std::memory_order_relaxed), 0.0f, 1.0f);
         damperStrengthValue_  = damperStrength_.load(std::memory_order_relaxed);
+
+        soundboard_.setAmount(soundboardAmount_.load(std::memory_order_relaxed));
+        soundboard_.setWidth(std::min(1.0f, 2.0f * widthValue_));
     }
 
     /** Above this, a real piano has no dampers. */
@@ -369,6 +391,7 @@ private:
     static constexpr float kSympatheticGain = 0.004f;
 
     std::array<Voice, kMaxVoices> voices_;
+    Soundboard                    soundboard_;
     uint64_t                      strikeCounter_ = 0;
     bool                          wasPlaying_    = false;
     bool                          sustain_       = false;
@@ -382,6 +405,7 @@ private:
     std::atomic<float> stiffness_      { 0.8f };
     std::atomic<float> width_          { 0.35f };
     std::atomic<float> damperStrength_ { 0.85f };
+    std::atomic<float> soundboardAmount_ { 0.6f };
 
     double baseDecaySeconds_    = 20.0;
     float  brightnessValue_     = 0.72f;

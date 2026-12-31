@@ -99,8 +99,10 @@ namespace looper::model
           files, which is the filter-chain cabinet they already had.
       41  + PEDALS/PEDAL after a clip's notes: sustain-pedal movements, the
           first performance data here that is not a note. Absent in older
-          files, which had no way to express one. */
-inline constexpr int kFormatVersion = 41;
+          files, which had no way to express one.
+      42  + PIANO (per-track model::PianoSettings), and TrackType gains
+          Piano. Absent in older files, which keep the defaults. */
+inline constexpr int kFormatVersion = 42;
 namespace detail
 {
     inline std::string num(double v)
@@ -285,6 +287,18 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) guitar.stringCoupling)
             << " " << detail::num((double) guitar.stereoWidth)
             << " " << detail::num((double) guitar.stiffness) << "\n";
+
+        const auto& piano = track.pianoSettings;
+        out << "PIANO " << detail::num((double) piano.decaySeconds)
+            << " " << detail::num((double) piano.brightness)
+            << " " << detail::num((double) piano.hammerHardness)
+            << " " << detail::num((double) piano.strikePosition)
+            << " " << detail::num((double) piano.detuneCents)
+            << " " << detail::num((double) piano.coupling)
+            << " " << detail::num((double) piano.stiffness)
+            << " " << detail::num((double) piano.soundboard)
+            << " " << detail::num((double) piano.stereoWidth)
+            << " " << detail::num((double) piano.damperStrength) << "\n";
 
         // The effect chain, in order. A slot carries every built-in's settings
         // regardless of its kind, so switching kind doesn't lose the others.
@@ -894,6 +908,25 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             track.guitarSettings.pickupQ           = (float) pickupQ;
             track.guitarSettings.palmMuteDecaySeconds = (float) palmDecay;
             track.guitarSettings.palmMuteBrightness   = (float) palmBright;
+        }
+
+        if (readTagged("PIANO", rest)) // added in v42; older files keep the defaults
+        {
+            std::istringstream ps(rest);
+            auto& piano = track.pianoSettings;
+
+            // Each field keeps its default if the line stops short of it, so
+            // settings can be appended here later.
+            for (float* field : { &piano.decaySeconds, &piano.brightness, &piano.hammerHardness,
+                                  &piano.strikePosition, &piano.detuneCents, &piano.coupling,
+                                  &piano.stiffness, &piano.soundboard, &piano.stereoWidth,
+                                  &piano.damperStrength })
+            {
+                double value = 0.0;
+                if (! (ps >> value))
+                    break;
+                *field = (float) value;
+            }
         }
 
         // v14..v17 stored a fixed filter/delay/reverb trio. Migrate it into

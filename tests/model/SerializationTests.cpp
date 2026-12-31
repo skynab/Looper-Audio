@@ -1179,3 +1179,45 @@ TEST_CASE("A file written before pedals reads without them", "[model][io]")
     REQUIRE(findTrack(restored, trackId)->clips[0].pattern.pedals.empty());
     REQUIRE(findTrack(restored, trackId)->clips[0].pattern.notes.size() == 1);
 }
+
+TEST_CASE("A piano track and its settings round-trip", "[model][io]")
+{
+    Song s;
+    const int trackId = addTrack(s, TrackType::Piano, "Grand").id;
+    auto& piano = findTrack(s, trackId)->pianoSettings;
+
+    // Every field different from its default and from every other, so a field
+    // dropped or swapped on the way through cannot go unnoticed.
+    piano = { 11.5f, 0.11f, 0.22f, 0.33f, 4.4f, 0.55f, 0.66f, 0.77f, 0.88f, 0.99f };
+
+    Song restored;
+    REQUIRE(deserialize(serialize(s), restored));
+    REQUIRE(findTrack(restored, trackId)->type == TrackType::Piano);
+    REQUIRE(findTrack(restored, trackId)->pianoSettings == findTrack(s, trackId)->pianoSettings);
+}
+
+TEST_CASE("A file written before the piano reads with its defaults", "[model][io]")
+{
+    Song s;
+    const int trackId = addTrack(s, TrackType::Instrument, "Lead").id;
+    findTrack(s, trackId)->pianoSettings.brightness = 0.1f;
+
+    std::string text  = serialize(s);
+    const auto  start = text.find("PIANO ");
+    REQUIRE(start != std::string::npos);
+    text.erase(start, text.find('\n', start) - start + 1);
+
+    Song restored;
+    REQUIRE(deserialize(text, restored));
+    REQUIRE(findTrack(restored, trackId)->pianoSettings == PianoSettings {});
+}
+
+TEST_CASE("Track type numbers never move, because they are saved in projects", "[model][io]")
+{
+    REQUIRE((int) TrackType::Instrument == 0);
+    REQUIRE((int) TrackType::Audio == 1);
+    REQUIRE((int) TrackType::Drum == 2);
+    REQUIRE((int) TrackType::Guitar == 3);
+    REQUIRE((int) TrackType::Bus == 4);
+    REQUIRE((int) TrackType::Piano == 5);
+}

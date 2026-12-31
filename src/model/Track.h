@@ -8,11 +8,14 @@
 #include "model/Clip.h"
 #include "model/DrumKit.h"
 #include "model/GuitarSettings.h"
+#include "model/PianoSettings.h"
 #include "model/Effects.h"
 #include "model/SynthSettings.h"
 
 namespace looper::model
 {
+/** The numeric values are written to the project file, so append, never
+    renumber. */
 enum class TrackType
 {
     Instrument, // MIDI clips driving a synth
@@ -32,7 +35,9 @@ enum class TrackType
         bus different is only where its audio comes from, and that is one field
         (Track::outputBusId on its members) rather than a parallel hierarchy.
     */
-    Bus
+    Bus,
+
+    Piano // MIDI clips driving struck, damped strings (see engine::PianoNode)
 };
 
 /** Which of a track's parameters an automation lane drives (see
@@ -105,6 +110,7 @@ struct Track
     DrumKit           drumKit; // only meaningful when type == Drum; empty pads otherwise
     SynthSettings     synthSettings; // only meaningful when type == Instrument
     GuitarSettings    guitarSettings; // only meaningful when type == Guitar
+    PianoSettings     pianoSettings;  // only meaningful when type == Piano
 
     // This track's insert effects, in order, applied to its output before the
     // fader (and so before its send too). A slot is a built-in or a hosted

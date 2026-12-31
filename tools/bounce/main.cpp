@@ -10,6 +10,7 @@
 #include "engine/AudioRecorder.h"
 #include "engine/ClipData.h"
 #include "engine/ClipSlot.h"
+#include "engine/DefaultContent.h"
 #include "engine/DelayEffect.h"
 #include "engine/DrumKitNode.h"
 #include "engine/EffectChain.h"
@@ -18,6 +19,7 @@
 #include <chrono>
 
 #include "engine/PianoNode.h"
+#include "model/PianoTonePresets.h"
 #include "engine/PluginHost.h"
 #include "engine/PluginNode.h"
 #include "engine/FilterEffect.h"
@@ -1893,6 +1895,113 @@ int main(int argc, char** argv)
                   << " earlyPeak=" << bassEarly << " latePeak=" << bassLate << "\n";
     }
 
+    // A Piano track (docs/PLAN.md §34 step 5): notes and pedal from a pattern,
+    // through the sequencer and InstrumentTrack, for every tone the app offers.
+    bool pianoTrackPlays    = true;
+    bool pianoTrackPedals   = false;
+    bool pianoIdleIsSilent  = false;
+    bool pianoSoundboardOk  = false;
+    {
+        auto renderTrack = [&](const looper::model::PianoSettings& settings, bool withPedal,
+                               bool withNotes, TrackInstrument instrument)
+        {
+            Pattern pattern = makeStarterPianoPattern(48);
+            if (! withPedal)
+                pattern.pedals.clear();
+            if (! withNotes)
+                pattern.notes.clear();
+
+            const double seconds = pattern.lengthBeats * 60.0 / bpm;
+            const int    total   = (int) (sampleRate * seconds);
+            juce::AudioBuffer<float> mix(2, total), send(2, total);
+            mix.clear();
+            send.clear();
+
+            auto track = std::make_unique<InstrumentTrack>();
+            track->prepare(sampleRate, 512);
+            track->active.store(true);
+            track->instrument.store(instrument);
+
+            auto& piano = track->piano;
+            piano.setDecaySeconds(settings.decaySeconds);
+            piano.setBrightness(settings.brightness);
+            piano.setHammerHardness(settings.hammerHardness);
+            piano.setStrikePosition(settings.strikePosition);
+            piano.setDetuneCents(settings.detuneCents);
+            piano.setCoupling(settings.coupling);
+            piano.setStiffness(settings.stiffness);
+            piano.setSoundboard(settings.soundboard);
+            piano.setWidth(settings.stereoWidth);
+            piano.setDamperStrength(settings.damperStrength);
+
+            ClipSlot slot;
+            slot.pattern     = pattern;
+            slot.startBeats  = 0.0;
+            slot.lengthBeats = pattern.lengthBeats;
+            track->sequencer.submitClips(new std::vector<ClipSlot> { slot });
+
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                const int n = std::min(512, total - pos);
+                ProcessContext context;
+                context.sampleRate        = sampleRate;
+                context.numSamples        = n;
+                context.transport.playing = true;
+                OfflineRenderer::fillTransport(context, pos, n, bpm, sampleRate);
+
+                juce::AudioBuffer<float> block(mix.getArrayOfWritePointers(), 2, pos, n);
+                juce::AudioBuffer<float> sendBlock(send.getArrayOfWritePointers(), 2, pos, n);
+                track->render(block, sendBlock, juce::MidiBuffer {}, context, false, false);
+            }
+            return mix;
+        };
+
+        const auto levelOf = [](const juce::AudioBuffer<float>& b)
+        { return b.getRMSLevel(0, 0, b.getNumSamples()); };
+        const auto differenceOf = [](const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < a.getNumSamples(); ++i)
+                sum += std::pow((double) (a.getSample(0, i) - b.getSample(0, i)), 2.0);
+            return (float) std::sqrt(sum / a.getNumSamples());
+        };
+
+        std::cout << "piano track:";
+        for (int t = 0; t < kNumPianoTones; ++t)
+        {
+            const auto tone = (PianoTone) t;
+            const auto mix  = renderTrack(looper::model::presetForPianoTone(tone).piano,
+                                          true, true, TrackInstrument::Piano);
+            const float level = levelOf(mix);
+            const float peak  = mix.getMagnitude(0, mix.getNumSamples());
+            std::cout << " [" << pianoToneName(tone) << " rms=" << level << " peak=" << peak << "]";
+            pianoTrackPlays = pianoTrackPlays && std::isfinite(level) && level > 0.005f && peak < 1.0f;
+        }
+
+        // The same notes through the synth must not sound the same: otherwise
+        // the track is playing the wrong instrument.
+        const looper::model::PianoSettings defaults;
+        const auto pedalled = renderTrack(defaults, true, true, TrackInstrument::Piano);
+        const auto synth    = renderTrack(defaults, true, true, TrackInstrument::Synth);
+        const auto dry      = renderTrack(defaults, false, true, TrackInstrument::Piano);
+        const auto silent   = renderTrack(defaults, true, false, TrackInstrument::Piano);
+
+        pianoTrackPlays   = pianoTrackPlays && differenceOf(pedalled, synth) > levelOf(pedalled) * 0.5f;
+        pianoTrackPedals  = differenceOf(pedalled, dry) > levelOf(dry) * 0.1f;
+        pianoIdleIsSilent = silent.getMagnitude(0, silent.getNumSamples()) <= 0.0f;
+
+        // The soundboard has to be heard, without being a volume control.
+        auto bareSettings = defaults;
+        bareSettings.soundboard = 0.0f;
+        const auto  bare        = renderTrack(bareSettings, true, true, TrackInstrument::Piano);
+        const float boardChange = differenceOf(pedalled, bare) / levelOf(bare);
+        const float boardLevel  = levelOf(pedalled) / levelOf(bare);
+        pianoSoundboardOk = boardChange > 0.1f && boardLevel > 0.7f && boardLevel < 1.4f;
+
+        std::cout << " pedalChange=" << differenceOf(pedalled, dry) / levelOf(dry)
+                  << " boardChange=" << boardChange << " boardLevel=" << boardLevel << "\n";
+    }
+
     // Cascaded gain stages (docs/PLAN.md §33 phase 3).
     //
     // The first version of this check asserted the cascade *compresses* more,
@@ -3681,6 +3790,10 @@ int main(int argc, char** argv)
               << "  pianoResonates=" << (pianoResonates ? 1 : 0)
               << "  pianoPedalStaysStable=" << (pianoPedalStaysStable ? 1 : 0)
               << "  pianoReplays=" << (pianoReplays ? 1 : 0)
+              << "  pianoTrackPlays=" << (pianoTrackPlays ? 1 : 0)
+              << "  pianoTrackPedals=" << (pianoTrackPedals ? 1 : 0)
+              << "  pianoIdleIsSilent=" << (pianoIdleIsSilent ? 1 : 0)
+              << "  pianoSoundboardOk=" << (pianoSoundboardOk ? 1 : 0)
               << "  pianoBassResonates=" << (pianoBassResonates ? 1 : 0)
               << "  pianoBassStaysStable=" << (pianoBassStaysStable ? 1 : 0)
               << "  tremoloModulates=" << (tremoloModulates ? 1 : 0)
@@ -3730,6 +3843,7 @@ int main(int argc, char** argv)
                  && pianoSounds && pianoDamps && pianoTopRings && pianoAffordsPolyphony
                  && pianoPedalSustains && pianoPedalLifts && pianoResonates
                  && pianoPedalStaysStable
+                 && pianoTrackPlays && pianoTrackPedals && pianoIdleIsSilent && pianoSoundboardOk
                  && pianoReplays && pianoBassResonates && pianoBassStaysStable
                  && generativeLoopWorks
                  && drumPadMixWorks && drumPadPitchWorks

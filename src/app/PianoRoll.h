@@ -316,6 +316,7 @@ public:
     void clear()
     {
         pattern_.notes.clear();
+        pattern_.pedals.clear(); // nothing here shows them, so leaving them would be a trap
         repaint();
         if (onChange)
             onChange(pattern_);

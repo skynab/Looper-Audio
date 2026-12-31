@@ -36,6 +36,7 @@
 
 #include "model/Effects.h"
 #include "model/GuitarSettings.h"
+#include "model/PianoSettings.h"
 
 namespace looper::engine
 {
@@ -169,6 +170,9 @@ public:
         Message thread. */
     void setTrackGuitarSettings(int index, const model::GuitarSettings& settings);
     void setTrackGuitarTuning(int index, const std::array<int, kNumGuitarStrings>& tuning);
+
+    /** Per-track piano settings (see model::PianoSettings / PianoNode). */
+    void setTrackPianoSettings(int index, const model::PianoSettings& settings);
 
     /** Which note a guitar track is currently sounding on a given string, or
         -1. Lock-free readout for the fretboard. */

@@ -31,6 +31,11 @@ struct RecordedMidiEvent
     float   velocity    = 0.8f; // 0..1; 0 on a note-on means note-off (see below)
     bool    noteOn      = false;
 
+    /** A sustain-pedal movement rather than a note: pedalDown says which way,
+        and the note fields mean nothing. */
+    bool    isPedal     = false;
+    bool    pedalDown   = false;
+
     bool operator==(const RecordedMidiEvent&) const = default;
 };
 
@@ -44,6 +49,8 @@ struct TimedMidiEvent
     int    noteNumber = 60;
     float  velocity   = 0.8f;
     bool   noteOn     = false;
+    bool   isPedal    = false;
+    bool   pedalDown  = false;
 
     bool operator==(const TimedMidiEvent&) const = default;
 };
@@ -103,6 +110,9 @@ struct MidiCapture
 
         for (const auto& event : events)
         {
+            if (event.isPedal)
+                continue; // see pedalsFromEvents
+
             const bool isNoteOn = event.noteOn && event.velocity > 0.0f;
 
             if (isNoteOn)
@@ -143,6 +153,43 @@ struct MidiCapture
                          { return a.startBeats < b.startBeats; });
 
         return notes;
+    }
+
+    /**
+        The sustain-pedal movements in @p events, for a clip @p clipLengthBeats
+        long.
+
+          - Only *changes* are kept. A pedal with a continuous sensor sends a
+            stream of values for one press, and all but the first repeat it.
+          - A lift before any press is ignored: the pedal was already down when
+            recording started, and the clip has nothing to lift.
+          - A pedal still down at the end is lifted just before the clip ends.
+            Otherwise a looping clip would never damp anything again.
+    */
+    static std::vector<PedalEvent> pedalsFromEvents(std::vector<TimedMidiEvent> events,
+                                                    double clipLengthBeats)
+    {
+        std::stable_sort(events.begin(), events.end(),
+                         [](const TimedMidiEvent& a, const TimedMidiEvent& b)
+                         { return a.beats < b.beats; });
+
+        std::vector<PedalEvent> pedals;
+        bool down = false;
+
+        for (const auto& event : events)
+        {
+            if (! event.isPedal || event.pedalDown == down || event.beats >= clipLengthBeats)
+                continue;
+
+            down = event.pedalDown;
+            pedals.push_back({ std::max(0.0, event.beats), down });
+        }
+
+        if (down)
+            pedals.push_back({ std::max(pedals.back().beat, clipLengthBeats - kMinNoteLengthBeats),
+                               false });
+
+        return pedals;
     }
 
     /** Rounds @p beats up to the next whole bar, given @p quartersPerBar.

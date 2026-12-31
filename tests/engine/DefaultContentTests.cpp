@@ -362,3 +362,40 @@ TEST_CASE("appendPatternAt shifts notes and grows the length", "[engine][default
     REQUIRE(destination.notes[0].startBeats == 4.0);
     REQUIRE(destination.notes[0].noteNumber == 63);
 }
+
+TEST_CASE("The starter piano follows the progression, in key and in range", "[engine][defaultcontent]")
+{
+    const int  root    = kDropCLow + 12;
+    const auto pattern = makeStarterPianoPattern(root);
+    REQUIRE(pattern.lengthBeats == kStarterCycleBeats);
+
+    for (int bar = 0; bar < kStarterCycleBars; ++bar)
+        REQUIRE(countAt(pattern, (double) bar * kStarterBeatsPerBar, root + kStarterProgression[bar]) == 1);
+
+    for (const auto& note : pattern.notes)
+    {
+        REQUIRE(isInNaturalMinor(note.noteNumber, root));
+        REQUIRE(note.noteNumber >= 21);  // the lowest key on a piano
+        REQUIRE(note.noteNumber <= 108); // and the highest
+        REQUIRE(note.startBeats + note.lengthBeats <= pattern.lengthBeats);
+    }
+}
+
+TEST_CASE("The starter piano lifts its pedal before every chord change", "[engine][defaultcontent]")
+{
+    const auto pattern = makeStarterPianoPattern(kDropCLow + 12);
+    REQUIRE(pattern.pedals.size() == (size_t) (2 * kStarterCycleBars));
+
+    bool down = false;
+    for (size_t i = 0; i < pattern.pedals.size(); ++i)
+    {
+        const auto& pedal = pattern.pedals[i];
+        REQUIRE(pedal.down != down); // strictly press, lift, press, lift
+        down = pedal.down;
+
+        const double barStart = (double) (i / 2) * kStarterBeatsPerBar;
+        REQUIRE(pedal.beat > barStart);
+        REQUIRE(pedal.beat < barStart + kStarterBeatsPerBar);
+    }
+    REQUIRE_FALSE(down); // a loop must not start again with the pedal stuck
+}

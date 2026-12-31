@@ -8,6 +8,7 @@
 #include <app/EffectChainPanel.h>
 #include <app/FileBrowserPanel.h>
 #include <app/MixerStrip.h>
+#include <app/PianoPane.h>
 #include <app/SessionView.h>
 
 using namespace looper;
@@ -359,4 +360,20 @@ TEST_CASE("The audit notices a control pushed outside its parent", "[gui][panes]
     const auto findings = paneaudit::audit(pane);
     REQUIRE(findings.size() == 1);
     REQUIRE(findings[0].what == "control outside its parent");
+}
+
+TEST_CASE("The piano pane lays out usably at every size", "[gui][panes]")
+{
+    JuceFixture fixture;
+
+    for (const auto& size : kSizes)
+    {
+        PianoPane pane;
+        pane.setVisible(true);
+        pane.setBounds(size);
+        paneaudit::requireUsable(pane, "PianoPane with no track at " + size.toString());
+
+        pane.setSettings(model::PianoSettings {});
+        paneaudit::requireUsable(pane, "PianoPane at " + size.toString());
+    }
 }
