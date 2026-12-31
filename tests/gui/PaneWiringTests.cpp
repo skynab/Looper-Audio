@@ -768,3 +768,41 @@ TEST_CASE("Every fretboard control has room, and the pick can be chosen", "[gui]
         REQUIRE((starts == 1 && ends == 1));
     }
 }
+
+TEST_CASE("The drive's stages and speaker can be seen and chosen", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    model::EffectSlot slot;
+    slot.kind            = model::EffectKind::Drive;
+    slot.drive.stages    = 3;
+    slot.drive.cabinetIr = true;
+
+    EffectChainPanel panel;
+    panel.setVisible(true);
+    panel.setBounds(0, 0, 700, 420);
+    panel.setChain({ slot });
+
+    std::vector<juce::Component*> controls;
+    paneaudit::collectControls(panel, controls);
+    juce::ComboBox *stages = nullptr, *speaker = nullptr;
+    for (auto* control : controls)
+        if (auto* box = dynamic_cast<juce::ComboBox*>(control);
+            box != nullptr && paneaudit::effectivelyVisible(panel, box))
+        {
+            if (box->getText() == "High-gain amp, 3 stages") stages = box;
+            if (box->getText() == "Speaker with a mic")      speaker = box;
+        }
+    REQUIRE(stages != nullptr);
+    REQUIRE(speaker != nullptr);
+
+    auto reported = slot;
+    panel.onSlotParamsChanged = [&](const model::EffectSlot& s, int) { reported = s; };
+    stages->setSelectedId(2, juce::sendNotificationSync);
+    REQUIRE(reported.drive.stages == 2);
+    REQUIRE((reported.drive.cabinet && reported.drive.cabinetIr)); // the rest is left alone
+    speaker->setSelectedId(2, juce::sendNotificationSync);
+    REQUIRE((reported.drive.cabinet && ! reported.drive.cabinetIr));
+    speaker->setSelectedId(1, juce::sendNotificationSync);
+    REQUIRE_FALSE(reported.drive.cabinet);
+}

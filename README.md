@@ -381,6 +381,9 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > breakpoint" ends up moving a clip. Nine new GUI tests drive the real component through
 > real mouse events. See [`docs/PLAN.md`](docs/PLAN.md) §32.
 >
+> **Real amp options on every drive — [§44](docs/PLAN.md).** Choose a pedal, an amp or a high-gain amp, and
+> a speaker with or without a mic. Only the Modern Metal tone could use these before.
+>
 > **The guitar picks like a guitar — [§43](docs/PLAN.md).** Every note used to start with random noise, so
 > no two had the same tone. They now start like a pick stroke, repeated notes match, and hammer-ons can be
 > heard. Existing projects keep the old sound until you switch on **Natural pick**.

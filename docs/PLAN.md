@@ -57,6 +57,7 @@ This is a living document. As sections mature they should graduate into their ow
 41. [No clicks from the controls](#41-no-clicks-from-the-controls-implemented)
 42. [The new delay and reverbs, on the master too](#42-the-new-delay-and-reverbs-on-the-master-too-implemented)
 43. [A guitar that picks like one](#43-a-guitar-that-picks-like-one-implemented)
+44. [The amp, in reach](#44-the-amp-in-reach-implemented)
 
 ---
 
@@ -3629,3 +3630,18 @@ the burst until it is switched on (format v51).
 
 - **Nothing here says it sounds good**: this was measured, not heard.
 - **A string moves in one plane.** A real one moves in two, which die away at different rates and beat.
+
+## 44. The amp, in reach (implemented)
+
+The drive has had two and three gain stages and a miked speaker for a while, but only the Modern Metal
+button used them: the panel had no control for either, so no other sound could.
+
+- **The drive panel offers both.** Pedal, amp or high-gain amp; and no speaker, a speaker, or one with a
+  mic. The mic adds the reflections of a real cabinet to the same voicing.
+- **Changing them no longer clicks.** Nor does changing Cabinet or Oversample, which could already be
+  switched: §41 measured the drive's sliders and missed its switches. Taking the speaker out was over a
+  thousand times sharper than the tone going through it. The old circuit now dips out over 5ms and the new
+  one comes in over another 5; Bias glides.
+
+**Aliasing was measured and left alone.** With one stage it is already 68dB or more below the sound at every
+pitch tried, so oversampling stays off unless asked for. It is for the high-gain amps.

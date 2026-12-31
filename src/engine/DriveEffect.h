@@ -69,7 +69,7 @@ public:
     void prepare(double sampleRate, int blockSize)
     {
         fade_.prepare(sampleRate, blockSize);
-        for (auto* glide : { &driveNow_, &toneNow_, &makeUpNow_ })
+        for (auto* glide : { &driveNow_, &toneNow_, &makeUpNow_, &biasNow_ })
             glide->prepare(sampleRate);
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
 
@@ -85,6 +85,8 @@ public:
             channel.preTopState  = 0.0f;
             channel.tiltState    = 0.0f;
         }
+        fresh_       = true;
+        swapSamples_ = juce::jmax(1, (int) (kSwapSeconds * sampleRate_));
 
         // ~700Hz: above the low strings' fundamentals, below where the pick
         // attack lives, which is the split that keeps chords defined.
@@ -123,15 +125,85 @@ public:
     void process(juce::AudioBuffer<float>& buffer)
     {
         if (! fade_.begin(enabled_.load(std::memory_order_relaxed), buffer))
+        {
+            fresh_ = true;
             return;
+        }
 
+        const Build wanted { juce::jlimit(1, kMaxStages, stages_.load(std::memory_order_relaxed)),
+                             cabinet_.load(std::memory_order_relaxed), cabinetIr_.load(std::memory_order_relaxed),
+                             oversample_.load(std::memory_order_relaxed) };
+        if (fresh_)
+        {
+            build_  = wanted; // nothing has sounded yet, so there is nothing to fade
+            swapAt_ = swapSamples_;
+            clearHistories();
+            fresh_ = false;
+        }
+
+        // A different speaker or number of stages is a different circuit, with
+        // nothing in common to glide between: the old one dips out over a few
+        // milliseconds and the new one comes up from rest.
+        for (int start = 0; start < buffer.getNumSamples();)
+        {
+            if (! (wanted == build_) && swapAt_ == 0)
+            {
+                build_ = wanted;
+                clearHistories();
+            }
+
+            const bool leaving = ! (wanted == build_);
+            const int  left    = buffer.getNumSamples() - start;
+            const int  count   = leaving ? juce::jmin(left, swapAt_)
+                               : swapAt_ < swapSamples_ ? juce::jmin(left, swapSamples_ - swapAt_) : left;
+            processSpan(buffer, start, count);
+
+            if (leaving || swapAt_ < swapSamples_)
+            {
+                const int   next = swapAt_ + (leaving ? -count : count);
+                const float from = (float) swapAt_ / (float) swapSamples_;
+                const float to   = (float) next / (float) swapSamples_;
+                for (int ch = 0; ch < juce::jmin(buffer.getNumChannels(), (int) kMaxChannels); ++ch)
+                    buffer.applyGainRamp(ch, start, count, from, to);
+                swapAt_ = next;
+            }
+            start += count;
+        }
+
+        fade_.end(buffer);
+    }
+
+private:
+    /** The parts that make it a different circuit rather than a different setting. */
+    struct Build
+    {
+        int  stages     = 1;
+        bool cabinet    = true, cabinetIr = false, oversample = false;
+        bool operator==(const Build&) const = default;
+    };
+
+    void clearHistories() noexcept
+    {
+        for (auto& channel : channels_)
+        {
+            for (auto& shaper : channel.shapers)
+                shaper.reset();
+            for (auto& stage : channel.inter)
+                stage = {};
+            channel.oversampler.reset();
+            channel.cab.reset();
+        }
+    }
+
+    void processSpan(juce::AudioBuffer<float>& buffer, int start, int count)
+    {
         const float drive   = juce::jlimit(0.1f, 100.0f, drive_.load(std::memory_order_relaxed));
         const float tone    = juce::jlimit(0.0f, 1.0f, tone_.load(std::memory_order_relaxed));
         const float level   = juce::jlimit(0.0f, 2.0f, level_.load(std::memory_order_relaxed));
         const bool  hard    = hard_.load(std::memory_order_relaxed);
-        const bool  cabinet = cabinet_.load(std::memory_order_relaxed);
+        const bool  cabinet = build_.cabinet;
         const float asym    = juce::jlimit(-1.0f, 1.0f, asymmetry_.load(std::memory_order_relaxed));
-        const bool  overs   = oversample_.load(std::memory_order_relaxed);
+        const bool  overs   = build_.oversample;
 
         // Loud settings would otherwise just get louder: a drive pedal that
         // doubles as a volume control is unusable, so the make-up gain falls
@@ -142,7 +214,8 @@ public:
         driveNow_.set(drive);
         toneNow_.set(tone);
         makeUpNow_.set(makeUp);
-        const auto driveFrom = driveNow_, toneFrom = toneNow_, makeUpFrom = makeUpNow_;
+        biasNow_.set(asym);
+        const auto driveFrom = driveNow_, toneFrom = toneNow_, makeUpFrom = makeUpNow_, biasFrom = biasNow_;
 
         const int numChannels = juce::jmin(buffer.getNumChannels(), (int) kMaxChannels);
 
@@ -151,8 +224,8 @@ public:
             auto& state  = channels_[(size_t) channelIndex];
             auto* samples = buffer.getWritePointer(channelIndex);
 
-            const int stages = juce::jlimit(1, kMaxStages, stages_.load(std::memory_order_relaxed));
-            state.cab.setUseImpulseResponse(cabinetIr_.load(std::memory_order_relaxed));
+            const int stages = build_.stages;
+            state.cab.setUseImpulseResponse(build_.cabinetIr);
 
             // Every stage gets the full drive, which is what a real cascaded
             // preamp does — its stages are not one stage's worth of gain
@@ -174,18 +247,20 @@ public:
             driveNow_  = driveFrom; // each channel makes the same journey
             toneNow_   = toneFrom;
             makeUpNow_ = makeUpFrom;
+            biasNow_   = biasFrom;
             const float perStageDrive = driveNow_.value();
             const bool  driveMoving   = driveNow_.moving();
+            const bool  biasMoving    = biasNow_.moving();
 
             for (int stage = 0; stage < stages; ++stage)
             {
                 auto& shaper = state.shapers[(size_t) stage];
                 shaper.setKind(hard ? Waveshaper::Kind::Hard : Waveshaper::Kind::Soft);
                 shaper.setDrive(perStageDrive);
-                shaper.setAsymmetry(asym);
+                shaper.setAsymmetry(biasNow_.value());
             }
 
-            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            for (int n = start; n < start + count; ++n)
             {
                 float x = samples[n];
 
@@ -193,6 +268,11 @@ public:
                 if (driveMoving)
                     for (int stage = 0; stage < stages; ++stage)
                         state.shapers[(size_t) stage].setDrive(driveHere);
+
+                const float biasHere = biasNow_.next();
+                if (biasMoving)
+                    for (int stage = 0; stage < stages; ++stage)
+                        state.shapers[(size_t) stage].setAsymmetry(biasHere);
 
                 // Pre-emphasis, as a genuine **bandpass**. The bass cut below
                 // is what keeps a low string from dominating the clipper and
@@ -264,13 +344,16 @@ public:
                 samples[n] = x * makeUpNow_.next();
             }
         }
-
-        fade_.end(buffer);
     }
 
-private:
     SwitchFade fade_;
-    Glide      driveNow_, toneNow_, makeUpNow_;
+    Glide      driveNow_, toneNow_, makeUpNow_, biasNow_;
+
+    static constexpr double kSwapSeconds = 0.005;
+    Build build_;               // what is sounding now
+    int   swapSamples_ = 220;
+    int   swapAt_      = 220;   // how far up it is: 0 = silent, swapSamples_ = fully in
+    bool  fresh_       = true;
 
     static constexpr size_t kMaxChannels = 2;
 

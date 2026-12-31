@@ -103,10 +103,21 @@ public:
         driveHardClip_.onClick = [this] { reportInstantEdit(); };
         addChildComponent(driveHardClip_);
 
-        driveCabinet_.setButtonText("Cabinet");
-        driveCabinet_.setTooltip("Speaker simulation - without it, distortion is heard as fizz");
-        driveCabinet_.onClick = [this] { reportInstantEdit(); };
-        addChildComponent(driveCabinet_);
+        driveStages_.addItem("Pedal", 1); // the ids are the number of stages
+        driveStages_.addItem("Amp, 2 stages", 2);
+        driveStages_.addItem("High-gain amp, 3 stages", 3);
+        driveStages_.setSelectedId(1, juce::dontSendNotification);
+        driveStages_.setTooltip("More stages are thicker and sustain longer, not just more distorted");
+        driveStages_.onChange = [this] { reportInstantEdit(); };
+        addChildComponent(driveStages_);
+
+        driveSpeaker_.addItem("No speaker", kNoSpeaker);
+        driveSpeaker_.addItem("Speaker", kPlainSpeaker);
+        driveSpeaker_.addItem("Speaker with a mic", kMikedSpeaker);
+        driveSpeaker_.setSelectedId(kPlainSpeaker, juce::dontSendNotification);
+        driveSpeaker_.setTooltip("Without one, distortion is heard as fizz. A mic adds the reflections of a real cabinet");
+        driveSpeaker_.onChange = [this] { reportInstantEdit(); };
+        addChildComponent(driveSpeaker_);
 
         driveOversample_.setButtonText("Oversample (4x)");
         driveOversample_.setTooltip("Runs the clipper at 4x - costs CPU, removes the aliasing grit of high gain");
@@ -378,7 +389,10 @@ public:
         else if (kind == model::EffectKind::Drive)
         {
             row(driveAmount_); row(driveTone_); row(driveLevel_); row(driveAsymmetry_);
-            row(driveHardClip_); row(driveCabinet_); row(driveOversample_);
+            row(driveStages_); row(driveSpeaker_);
+            auto switches = area.removeFromTop(kRowHeight).reduced(2);
+            setBoundsOrHide(driveHardClip_, switches.removeFromLeft(switches.getWidth() / 2));
+            setBoundsOrHide(driveOversample_, switches);
         }
         else if (kind == model::EffectKind::Compressor)
         {
@@ -536,7 +550,7 @@ private:
                  &compSidechain_, &cutoff_, &resonance_, &timeMs_,
                  &feedback_, &mix_, &roomSize_, &damping_, &editorButton_,
                  &driveAmount_, &driveTone_, &driveLevel_,
-                 &driveAsymmetry_, &driveHardClip_, &driveCabinet_, &driveOversample_,
+                 &driveAsymmetry_, &driveHardClip_, &driveStages_, &driveSpeaker_, &driveOversample_,
                  &compThreshold_, &compRatio_, &compAttack_,
                  &compRelease_, &compMakeUp_, &tremRate_, &tremDepth_,
                  &chorusRate_, &chorusDepth_, &chorusMix_,
@@ -619,12 +633,14 @@ private:
                 driveTone_.setValue(slot.drive.tone * 100.0, juce::dontSendNotification);
                 driveLevel_.setValue(slot.drive.level * 100.0, juce::dontSendNotification);
                 driveHardClip_.setToggleState(slot.drive.hardClip, juce::dontSendNotification);
-                driveCabinet_.setToggleState(slot.drive.cabinet, juce::dontSendNotification);
+                driveStages_.setSelectedId(juce::jlimit(1, 3, slot.drive.stages), juce::dontSendNotification);
+                driveSpeaker_.setSelectedId(! slot.drive.cabinet ? kNoSpeaker : slot.drive.cabinetIr ? kMikedSpeaker : kPlainSpeaker,
+                                            juce::dontSendNotification);
                 driveAsymmetry_.setValue(slot.drive.asymmetry * 100.0, juce::dontSendNotification);
                 driveOversample_.setToggleState(slot.drive.oversample, juce::dontSendNotification);
                 driveAmount_.setVisible(true); driveTone_.setVisible(true);
                 driveLevel_.setVisible(true); driveHardClip_.setVisible(true);
-                driveCabinet_.setVisible(true); driveAsymmetry_.setVisible(true);
+                driveStages_.setVisible(true); driveSpeaker_.setVisible(true); driveAsymmetry_.setVisible(true);
                 driveOversample_.setVisible(true);
                 break;
 
@@ -735,7 +751,9 @@ private:
                 slot.drive.tone     = (float) (driveTone_.getValue() / 100.0);
                 slot.drive.level    = (float) (driveLevel_.getValue() / 100.0);
                 slot.drive.hardClip = driveHardClip_.getToggleState();
-                slot.drive.cabinet  = driveCabinet_.getToggleState();
+                slot.drive.stages    = driveStages_.getSelectedId();
+                slot.drive.cabinet   = driveSpeaker_.getSelectedId() != kNoSpeaker;
+                slot.drive.cabinetIr = driveSpeaker_.getSelectedId() == kMikedSpeaker;
                 slot.drive.asymmetry  = (float) (driveAsymmetry_.getValue() / 100.0);
                 slot.drive.oversample = driveOversample_.getToggleState();
                 break;
@@ -831,7 +849,9 @@ private:
     juce::Slider       gateThreshold_, gateRange_, gateAttack_, gateHold_, gateRelease_;
     juce::Slider       eqLowShelfHz_, eqLowShelfDb_, eqMidHz_, eqMidDb_, eqMidQ_,
                        eqHighShelfHz_, eqHighShelfDb_;
-    juce::ToggleButton driveHardClip_, driveCabinet_, driveOversample_;
+    juce::ToggleButton driveHardClip_, driveOversample_;
+    static constexpr int kNoSpeaker = 1, kPlainSpeaker = 2, kMikedSpeaker = 3;
+    juce::ComboBox     driveStages_, driveSpeaker_;
     juce::Slider       driveAsymmetry_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EffectChainPanel)

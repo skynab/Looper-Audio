@@ -126,6 +126,11 @@ TEST_CASE("No effect clicks when it is switched or moved", "[engine][clicks]")
         { "drive amount", Kind::Drive, [](P& p, int b) { p.driveAmount = 1.0f + 4.0f * upAndDown(b); } },
         { "drive tone", Kind::Drive, [](P& p, int b) { p.driveTone = upAndDown(b); } },
         { "drive level", Kind::Drive, [](P& p, int b) { p.driveLevel = upAndDown(b); } },
+        { "drive speaker", Kind::Drive, [](P& p, int b) { p.driveAmount = 2.0f; p.driveCabinet = b / 13 % 2 == 0; } },
+        { "drive mic", Kind::Drive, [](P& p, int b) { p.driveAmount = 2.0f; p.driveCabinetIr = b / 13 % 2 == 1; } },
+        { "drive stages", Kind::Drive, [](P& p, int b) { p.driveAmount = 2.0f; p.driveStages = 1 + b / 13 % 3; } },
+        { "drive oversampling", Kind::Drive, [](P& p, int b) { p.driveAmount = 2.0f; p.driveOversample = b / 13 % 2 == 1; } },
+        { "drive bias", Kind::Drive, [](P& p, int b) { p.driveAmount = 2.0f; p.driveAsymmetry = upAndDown(b); } },
         { "make-up", Kind::Compressor, [](P& p, int b) { p.compMakeUpDb = 12.0f * upAndDown(b); } },
         { "tremolo depth", Kind::Tremolo, [](P& p, int b) { p.tremoloDepth = upAndDown(b); } },
         { "chorus depth", Kind::Chorus, [](P& p, int b) { p.chorusDepth = upAndDown(b); } },
@@ -293,4 +298,39 @@ TEST_CASE("Adding, changing and removing effects does not click", "[engine][clic
     });
     INFO("corner " << sharpestCorner(audio, 0));
     REQUIRE(sharpestCorner(audio, 0) < kClick);
+}
+
+TEST_CASE("Changing a drive's circuit lands on that circuit, and is quick", "[engine][clicks]")
+{
+    // Whatever the route there, it must end up sounding as if it had been built
+    // that way, for a switch in the middle of any size of block.
+    for (const int blockSize : { 64, 256, 2048 })
+    {
+        const auto render = [blockSize](bool switched)
+        {
+            EffectChain chain;
+            chain.add(makeEffectNode(model::EffectKind::Drive));
+            chain.prepare(kRate, blockSize);
+            auto audio = tone(200);
+            for (int start = 0; start + blockSize <= audio.getNumSamples(); start += blockSize)
+            {
+                EffectSlotParams params;
+                params.enabled        = true;
+                params.driveStages    = switched && start < 8192 ? 1 : 3;
+                params.driveCabinetIr = ! (switched && start < 8192);
+                chain.applyParams(0, params);
+                juce::AudioBuffer<float> view(audio.getArrayOfWritePointers(), 2, start, blockSize);
+                chain.process(view);
+            }
+            return audio;
+        };
+        const auto direct = render(false), switched = render(true);
+
+        INFO("block " << blockSize);
+        float worst = 0.0f;
+        for (int i = 8192 + 22050; i < 40000; ++i)
+            worst = std::max(worst, std::abs(direct.getSample(0, i) - switched.getSample(0, i)));
+        CHECK(worst < 0.001f);
+        CHECK(switched.getMagnitude(0, 8192 + 900, 400) > 0.5f * direct.getMagnitude(0, 8192 + 900, 400));
+    }
 }
