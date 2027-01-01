@@ -97,8 +97,7 @@ public:
         addAndMakeVisible(deletePresetButton_);
 
         // Tone templates: one button per engine::SynthTone, each applying a
-        // whole SynthSettings + effect chain in one click. Laid out as one
-        // row, the same "divide what's actually there" way FretboardPane
+        // whole SynthSettings + effect chain in one click. Laid out the same "divide what's actually there" way FretboardPane
         // lays out its guitar tones.
         for (int i = 0; i < engine::kNumSynthTones; ++i)
         {
@@ -119,6 +118,17 @@ public:
             reportInstantEdit([this] { settings_.waveform = waveformBox_.getSelectedId() - 1; notify(); });
         };
         addAndMakeVisible(waveformBox_);
+
+        setupSectionHeader(osc2Header_, "Second Oscillator");
+        for (int i = 0; i < waveformBox_.getNumItems(); ++i)
+            osc2WaveformBox_.addItem(waveformBox_.getItemText(i), i + 1);
+        osc2WaveformBox_.setSelectedId(1, juce::dontSendNotification);
+        osc2WaveformBox_.onChange = [this]
+        {
+            reportInstantEdit([this] { settings_.osc2Waveform = osc2WaveformBox_.getSelectedId() - 1; notify(); });
+        };
+        addAndMakeVisible(osc2WaveformBox_);
+        setupSectionHeader(fmHeader_, "FM");
 
         setupSectionHeader(ampHeader_, "Amp Envelope");
         setupSectionHeader(filterEnvHeader_, "Filter Envelope");
@@ -178,6 +188,7 @@ public:
         settings_ = settings;
 
         waveformBox_.setSelectedId(settings.waveform + 1, juce::dontSendNotification);
+        osc2WaveformBox_.setSelectedId(settings.osc2Waveform + 1, juce::dontSendNotification);
         for (size_t i = 0; i < kRows.size(); ++i)
             sliders_[i].setValue(kRows[i].get(settings) * kRows[i].scale, juce::dontSendNotification);
         filterEnabledButton_.setToggleState(settings.filterEnabled, juce::dontSendNotification);
@@ -241,10 +252,13 @@ public:
         area.removeFromTop(kTrackHeaderHeight);
         area = area.reduced(juce::jmin(10, area.getWidth() / 12), juce::jmin(8, area.getHeight() / 12));
 
-        // Everything is a line of the same height, two at the top and then two
+        // Everything is a line of the same height, a few at the top and then
         // columns of them, so a short pane squeezes the lines rather than
         // losing the last ones off the bottom.
-        const int lineHeight = juce::jlimit(1, kRowHeight, area.getHeight() / (2 + juce::jmax(kLeftLines, kRightLines)));
+        const bool wide       = area.getWidth() >= kWidthForThreeColumns;
+        const int  toneLines  = wide ? 1 : 2;
+        const int  lineHeight = juce::jlimit(1, kRowHeight, area.getHeight()
+                                    / (1 + toneLines + (wide ? kLinesInThreeColumns : kLinesInTwoColumns)));
 
         auto      presetRow   = area.removeFromTop(lineHeight);
         const int buttonWidth = juce::jmin(64, presetRow.getWidth() / 4);
@@ -257,40 +271,36 @@ public:
         // the edge get zero width - present, hit-testable at nothing, and
         // indistinguishable from a button that doesn't work. Same loop, and
         // same reason, as FretboardPane's tone row.
-        auto toneRow = area.removeFromTop(lineHeight);
-        for (int i = 0; i < toneButtons_.size(); ++i)
+        const int perLine = (toneButtons_.size() + toneLines - 1) / toneLines;
+        for (int first = 0; first < toneButtons_.size(); first += perLine)
         {
-            const int remaining = toneButtons_.size() - i;
-            const int width     = juce::jmax(1, toneRow.getWidth() / remaining);
-            toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1, 0));
+            auto      toneRow = area.removeFromTop(lineHeight);
+            const int end     = juce::jmin(first + perLine, toneButtons_.size());
+            for (int i = first; i < end; ++i)
+            {
+                const int width = juce::jmax(1, toneRow.getWidth() / (end - i));
+                toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1, 0));
+            }
         }
 
-        auto left  = area.removeFromLeft(area.getWidth() / 2).withTrimmedRight(3);
-        auto right = area.withTrimmedLeft(3);
+        using enum Section;
+        const std::vector<std::vector<Section>> columns = wide
+            ? std::vector<std::vector<Section>> { { Oscillator, Output }, { SecondOscillator, Fm, Amp }, { Filter, FilterEnvelope } }
+            : std::vector<std::vector<Section>> { { Oscillator, SecondOscillator, Fm }, { Filter, FilterEnvelope, Amp, Output } };
 
-        oscHeader_.setBounds(left.removeFromTop(lineHeight));
-        waveformBox_.setBounds(left.removeFromTop(lineHeight).reduced(1, 0));
-        layoutRows(Section::Oscillator, left, lineHeight);
-        ampHeader_.setBounds(left.removeFromTop(lineHeight));
-        layoutRows(Section::Amp, left, lineHeight);
-
-        filterHeader_.setBounds(right.removeFromTop(lineHeight));
-        auto      filterRow = right.removeFromTop(lineHeight);
-        const int third     = filterRow.getWidth() / 3;
-        filterEnabledButton_.setBounds(filterRow.removeFromLeft(juce::jmin(50, third)).reduced(1, 0));
-        filterSlopeBox_.setBounds(filterRow.removeFromRight(juce::jmin(80, third)).reduced(1, 0));
-        filterModeBox_.setBounds(filterRow.reduced(1, 0));
-        layoutRows(Section::Filter, right, lineHeight);
-        filterEnvHeader_.setBounds(right.removeFromTop(lineHeight));
-        layoutRows(Section::FilterEnvelope, right, lineHeight);
-        outputHeader_.setBounds(right.removeFromTop(lineHeight));
-        layoutRows(Section::Output, right, lineHeight);
+        for (size_t c = 0; c < columns.size(); ++c)
+        {
+            auto column = area.removeFromLeft(area.getWidth() / (int) (columns.size() - c));
+            column      = column.withTrimmedLeft(c > 0 ? 3 : 0).withTrimmedRight(c + 1 < columns.size() ? 3 : 0);
+            for (const auto section : columns[c])
+                layoutSection(section, column, lineHeight);
+        }
     }
 
 private:
     static constexpr int kRowHeight = 24;
 
-    enum class Section { Oscillator, Amp, Output, Filter, FilterEnvelope };
+    enum class Section { Oscillator, SecondOscillator, Fm, Amp, Output, Filter, FilterEnvelope };
 
     /** One slider: which setting it drives and how it is shown. A table, so that
         a control can't be laid out without also being parented and wired. */
@@ -322,7 +332,7 @@ private:
         s.subOscLevel   = (float) value;
     }
 
-    static constexpr std::array<Row, 24> kRows {{
+    static constexpr std::array<Row, 32> kRows {{
         { Section::Oscillator, "Voices", "Copies of the oscillator on every note - more is thicker",
           1.0, 7.0, 1.0, 1.0, 0.0, "", getVoices, setVoices },
         { Section::Oscillator, "Detune", "How far apart the copies are tuned (needs two or more voices)",
@@ -333,12 +343,30 @@ private:
           0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::analog>, setField<&S::analog> },
         { Section::Oscillator, "Sub", "A pure tone an octave below, for weight",
           0.0, 100.0, 1.0, 100.0, 0.0, " %", getSub, setSub },
+        { Section::Oscillator, "Pulse", "How wide a square's pulses are - narrower is thinner and reedier (Square only)",
+          5.0, 50.0, 1.0, 100.0, 0.0, " %", getField<&S::pulseWidth>, setField<&S::pulseWidth> },
+        { Section::Oscillator, "Noise", "Hiss under the note, for breath, bow and air",
+          0.0, 100.0, 1.0, 100.0, 20.0, " %", getField<&S::noise>, setField<&S::noise> },
         { Section::Oscillator, "Slide", "How long each note takes to slide from the one before - 0 is off",
           0.0, 1000.0, 1.0, 1.0, 150.0, " ms", getField<&S::slideMs>, setField<&S::slideMs> },
         { Section::Oscillator, "Vibrato", "How far the pitch wavers, growing as the note is held",
           0.0, 100.0, 1.0, 1.0, 25.0, " cents", getField<&S::vibratoCents>, setField<&S::vibratoCents> },
         { Section::Oscillator, "Vib rate", "How fast the vibrato is",
           0.1, 12.0, 0.1, 1.0, 0.0, " Hz", getField<&S::vibratoHz>, setField<&S::vibratoHz> },
+
+        { Section::SecondOscillator, "Level", "How loud the second oscillator is - 0 is off",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::osc2Level>, setField<&S::osc2Level> },
+        { Section::SecondOscillator, "Pitch", "How far above or below the note it plays - 12 is an octave",
+          -24.0, 24.0, 1.0, 1.0, 0.0, " st", getField<&S::osc2Semitones>, setField<&S::osc2Semitones> },
+        { Section::SecondOscillator, "Fine", "A little more, so the two beat against each other",
+          -50.0, 50.0, 0.1, 1.0, 0.0, " cents", getField<&S::osc2Cents>, setField<&S::osc2Cents> },
+
+        { Section::Fm, "Amount", "Bends the main oscillator for bell, electric piano and metal tones - more when played harder",
+          0.0, 100.0, 0.5, 100.0, 25.0, " %", getField<&S::fmAmount>, setField<&S::fmAmount> },
+        { Section::Fm, "Ratio", "Whole numbers ring in tune; anything between clangs like a bell",
+          0.5, 16.0, 0.01, 1.0, 3.0, "", getField<&S::fmRatio>, setField<&S::fmRatio> },
+        { Section::Fm, "Decay", "How long it takes to fade after the strike - 0 holds it",
+          0.0, 4000.0, 1.0, 1.0, 600.0, " ms", getField<&S::fmDecayMs>, setField<&S::fmDecayMs> },
 
         { Section::Amp, "Attack", "How long the note takes to reach full volume",
           0.0, 2000.0, 1.0, 1.0, 200.0, " ms", getField<&S::attackMs>, setField<&S::attackMs> },
@@ -377,9 +405,11 @@ private:
           0.0, 4000.0, 1.0, 1.0, 600.0, " ms", getField<&S::filterEnvReleaseMs>, setField<&S::filterEnvReleaseMs> },
     }};
 
-    // Lines in each column: headers and dropdowns, plus that column's sliders.
-    static constexpr int kLeftLines  = 3 + 12;
-    static constexpr int kRightLines = 4 + 12;
+    // Lines in the tallest column: headers and dropdowns as well as sliders.
+    // Either way the sections are dealt out, every column comes to the same.
+    static constexpr int kLinesInTwoColumns   = 21;
+    static constexpr int kLinesInThreeColumns = 14;
+    static constexpr int kWidthForThreeColumns = 600;
 
     void setupSectionHeader(juce::Label& label, const juce::String& text)
     {
@@ -434,6 +464,32 @@ private:
         return getLocalBounds().removeFromTop(kTrackHeaderHeight);
     }
 
+    void layoutSection(Section section, juce::Rectangle<int>& column, int lineHeight)
+    {
+        auto& header = section == Section::Oscillator       ? oscHeader_
+                     : section == Section::SecondOscillator ? osc2Header_
+                     : section == Section::Fm               ? fmHeader_
+                     : section == Section::Amp              ? ampHeader_
+                     : section == Section::Filter           ? filterHeader_
+                     : section == Section::FilterEnvelope   ? filterEnvHeader_
+                                                            : outputHeader_;
+        header.setBounds(column.removeFromTop(lineHeight));
+
+        if (section == Section::Oscillator)
+            waveformBox_.setBounds(column.removeFromTop(lineHeight).reduced(1, 0));
+        if (section == Section::SecondOscillator)
+            osc2WaveformBox_.setBounds(column.removeFromTop(lineHeight).reduced(1, 0));
+        if (section == Section::Filter)
+        {
+            auto      filterRow = column.removeFromTop(lineHeight);
+            const int third     = filterRow.getWidth() / 3;
+            filterEnabledButton_.setBounds(filterRow.removeFromLeft(juce::jmin(50, third)).reduced(1, 0));
+            filterSlopeBox_.setBounds(filterRow.removeFromRight(juce::jmin(80, third)).reduced(1, 0));
+            filterModeBox_.setBounds(filterRow.reduced(1, 0));
+        }
+        layoutRows(section, column, lineHeight);
+    }
+
     void layoutRows(Section section, juce::Rectangle<int>& column, int lineHeight)
     {
         for (size_t i = 0; i < kRows.size(); ++i)
@@ -465,7 +521,7 @@ private:
     {
         std::vector<juce::Component*> controls {
             &presetBox_, &savePresetButton_, &deletePresetButton_,
-            &oscHeader_, &waveformBox_, &ampHeader_,
+            &oscHeader_, &waveformBox_, &osc2Header_, &osc2WaveformBox_, &fmHeader_, &ampHeader_,
             &filterHeader_, &filterEnabledButton_, &filterModeBox_, &filterSlopeBox_,
             &filterEnvHeader_, &outputHeader_
         };
@@ -509,6 +565,8 @@ private:
 
     juce::Label      oscHeader_;
     juce::ComboBox   waveformBox_;
+    juce::Label      osc2Header_, fmHeader_;
+    juce::ComboBox   osc2WaveformBox_;
 
     juce::Label      ampHeader_;
 

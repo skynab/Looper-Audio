@@ -92,6 +92,19 @@ public:
         slideMs_.store(m.slideMs, std::memory_order_relaxed);
     }
 
+    void setSources(const SynthSources& s)
+    {
+        pulseWidth_.store(s.pulseWidth, std::memory_order_relaxed);
+        noise_.store(s.noise, std::memory_order_relaxed);
+        osc2Waveform_.store((int) s.osc2Waveform, std::memory_order_relaxed);
+        osc2Level_.store(s.osc2Level, std::memory_order_relaxed);
+        osc2Semitones_.store(s.osc2Semitones, std::memory_order_relaxed);
+        osc2Cents_.store(s.osc2Cents, std::memory_order_relaxed);
+        fmAmount_.store(s.fmAmount, std::memory_order_relaxed);
+        fmRatio_.store(s.fmRatio, std::memory_order_relaxed);
+        fmDecayMs_.store(s.fmDecayMs, std::memory_order_relaxed);
+    }
+
 private:
     void refreshVoiceSettings()
     {
@@ -130,6 +143,16 @@ private:
                               wobble_.load(std::memory_order_relaxed),
                               wobbleHz_.load(std::memory_order_relaxed),
                               slideMs_.load(std::memory_order_relaxed) };
+
+        settings.sources = { pulseWidth_.load(std::memory_order_relaxed),
+                             noise_.load(std::memory_order_relaxed),
+                             (Waveform) osc2Waveform_.load(std::memory_order_relaxed),
+                             osc2Level_.load(std::memory_order_relaxed),
+                             osc2Semitones_.load(std::memory_order_relaxed),
+                             osc2Cents_.load(std::memory_order_relaxed),
+                             fmAmount_.load(std::memory_order_relaxed),
+                             fmRatio_.load(std::memory_order_relaxed),
+                             fmDecayMs_.load(std::memory_order_relaxed) };
 
         settings.outputGain = juce::Decibels::decibelsToGain(gainDb_.load(std::memory_order_relaxed));
 
@@ -240,6 +263,15 @@ private:
     std::atomic<float> wobble_             { 0.0f };
     std::atomic<float> wobbleHz_           { 2.0f };
     std::atomic<float> slideMs_            { 0.0f };
+    std::atomic<float> pulseWidth_         { 0.5f };
+    std::atomic<float> noise_              { 0.0f };
+    std::atomic<int>   osc2Waveform_       { 0 };
+    std::atomic<float> osc2Level_          { 0.0f };
+    std::atomic<float> osc2Semitones_      { 0.0f };
+    std::atomic<float> osc2Cents_          { 0.0f };
+    std::atomic<float> fmAmount_           { 0.0f };
+    std::atomic<float> fmRatio_            { 1.0f };
+    std::atomic<float> fmDecayMs_          { 0.0f };
 };
 
 } // namespace looper::engine

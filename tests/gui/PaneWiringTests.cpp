@@ -636,7 +636,7 @@ TEST_CASE("Each synth slider changes one setting of its own", "[gui][wiring]")
         editor.setSettings(latest);
         REQUIRE(std::abs(slider->getValue() - shown) < 0.02);
     }
-    REQUIRE(results.size() == 24);
+    REQUIRE(results.size() == 32);
 }
 
 TEST_CASE("The mastering pane shows and changes which reverb it uses", "[gui][wiring]")

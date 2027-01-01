@@ -282,6 +282,7 @@ void MainComponent::syncEngineTracks()
         engine_.setTrackSynthUnisonDetuneCents(i, synth.unisonDetuneCents);
         engine_.setTrackSynthCharacter(i, synth.unisonWidth, synth.analog, synth.filterKeyTrack, synth.filterSteep);
         engine_.setTrackSynthMovement(i, movementOf(synth));
+        engine_.setTrackSynthSources(i, sourcesOf(synth));
 
         // Sidechain routing: the document names the source by track *id*, the
         // engine addresses its pool by index, and this is the only place that

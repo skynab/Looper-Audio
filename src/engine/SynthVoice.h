@@ -43,6 +43,21 @@ struct SynthMovement
     float slideMs        = 0.0f;
 };
 
+/** What a note is made of besides its main oscillator. See model::SynthSettings.
+    With these values, nothing. */
+struct SynthSources
+{
+    float    pulseWidth    = 0.5f; // of a square main oscillator
+    float    noise         = 0.0f; // 0..1
+    Waveform osc2Waveform  = Waveform::Sine;
+    float    osc2Level     = 0.0f; // 0..1
+    float    osc2Semitones = 0.0f;
+    float    osc2Cents     = 0.0f;
+    float    fmAmount      = 0.0f; // 0..1
+    float    fmRatio       = 1.0f;
+    float    fmDecayMs     = 0.0f; // 0 = held
+};
+
 /**
     Everything SynthInstrumentNode pushes into a SynthVoice once per block.
 
@@ -92,6 +107,7 @@ struct SynthVoiceSettings
     bool  filterSteep    = false;
 
     SynthMovement movement;
+    SynthSources  sources;
 
     float outputGain = 1.0f;
 };
@@ -197,6 +213,7 @@ public:
     void setSeed(uint32_t seed) noexcept
     {
         randomState_ = seed * 2654435761u + 1u;
+        noiseState_  = seed * 747796405u + 1u;
         for (int u = 0; u < kMaxUnisonVoices; ++u)
         {
             driftPhases_[u] = random();
@@ -219,6 +236,7 @@ public:
         unisonWidth_       = juce::jlimit(0.0f, 1.0f, settings.unisonWidth);
         analog_            = juce::jlimit(0.0f, 1.0f, settings.analog);
         movement_          = settings.movement;
+        sources_           = settings.sources;
 
         filterEnabled_     = settings.filterEnabled;
         filter_.setMode((StateVariableFilter::Mode) settings.filterMode);
@@ -268,8 +286,16 @@ public:
         for (auto& p : unisonPhases_)
             p = analog_ > 0.0f ? std::min(1.0, 4.0 * (double) analog_) * random() : 0.0;
 
+        // Only drawn when it is heard, so that it doesn't change which random
+        // numbers the notes of a sound without it get.
+        osc2Phase_    = analog_ > 0.0f && sources_.osc2Level > 0.0f ? random() : 0.0;
+        fmPhase_      = 0.0;
+        fmEnvelope_   = 1.0;
+        lastFmOffset_ = 0.0;
+
         vibratoPhase_ = wobblePhase_ = vibratoDepth_ = 0.0;
         slideSemitones_ = slideStep_ = 0.0;
+        controlTick_ = ~0u; // so the first sample works everything out
         const int slideSamples = (int) (movement_.slideMs * 0.001 * getSampleRate());
         if (performance_ != nullptr && performance_->slideFromNote >= 0 && slideSamples > 0)
         {
@@ -332,10 +358,14 @@ public:
         const double unbentIncrement = juce::MathConstants<double>::twoPi * frequency_ / getSampleRate();
         performanceCoeff_ = 1.0 - std::exp(-1.0 / (kPerformanceSmoothSeconds * getSampleRate()));
 
+        secondsPerSample_ = 1.0 / getSampleRate();
+
         const float cutoffRatio = noteCutoffRatio();
 
         const bool useGeneralPath = unisonVoices_ > 1 || subOscEnabled_ || filterEnvAmount_ != 0.0f
-                                 || analog_ > 0.0f || (filterEnabled_ && filterSteep_);
+                                 || analog_ > 0.0f || (filterEnabled_ && filterSteep_)
+                                 || sources_.noise > 0.0f || sources_.osc2Level > 0.0f || sources_.fmAmount > 0.0f
+                                 || isPulse();
 
         if (! useGeneralPath)
         {
@@ -344,6 +374,7 @@ public:
                 // Exactly 1 with the wheel and volume at rest, which leaves the
                 // output bit for bit what it was before they existed.
                 advancePerformance();
+                ++controlTick_;
                 increment_ = unbentIncrement * (bendRatio_ * nextPitchRatio());
 
                 const float env = adsr_.getNextSample();
@@ -377,6 +408,7 @@ public:
         for (int i = 0; i < numSamples; ++i)
         {
             advancePerformance();
+            ++controlTick_;
             const double pitchRatio = bendRatio_ * nextPitchRatio();
 
             const float env       = adsr_.getNextSample();
@@ -384,10 +416,10 @@ public:
 
             // The left side doubles as the only one when there is no width.
             float oscSum = 0.0f, oscRight = 0.0f;
+            const double fmOffset = nextFmOffset(pitchRatio);
             for (int u = 0; u < unisonVoices_; ++u)
             {
-                const float value = Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u],
-                                                       unisonIncrements_[u] * pitchRatio);
+                const float value = mainOscillator(unisonPhases_[u], unisonIncrements_[u] * pitchRatio, fmOffset);
                 if (stereo)
                 {
                     oscSum   += value * unisonGainLeft_[u];
@@ -408,6 +440,23 @@ public:
                 oscSum   += sub;
                 oscRight += sub;
             }
+
+            if (sources_.osc2Level > 0.0f && osc2Increment_ * pitchRatio < 0.5)
+            {
+                const float second = sources_.osc2Level
+                                   * Oscillator::sample(oscillatorWaveformFor(sources_.osc2Waveform), osc2Phase_,
+                                                        osc2Increment_ * pitchRatio);
+                oscSum   += second;
+                oscRight += second;
+                osc2Phase_ = wrap(osc2Phase_ + osc2Increment_ * pitchRatio);
+            }
+            if (sources_.noise > 0.0f)
+            {
+                const float hiss = sources_.noise * nextNoise();
+                oscSum   += hiss;
+                oscRight += hiss;
+            }
+            lastFmOffset_ = fmOffset;
 
             float sample = oscSum * env * level_ * 0.3f * outputGain_ * performanceGain_;
             float right  = oscRight * env * level_ * 0.3f * outputGain_ * performanceGain_;
@@ -518,25 +567,71 @@ private:
 
         // Eased in, as a player would: a note that wobbles from the first instant
         // sounds out of tune rather than sung.
-        vibratoDepth_ = std::min(1.0, vibratoDepth_ + 1.0 / (kVibratoEaseSeconds * getSampleRate()));
+        vibratoDepth_ = std::min(1.0, vibratoDepth_ + secondsPerSample_ / kVibratoEaseSeconds);
         if (movement_.vibratoCents > 0.0f)
-            semitones += movement_.vibratoCents / 100.0 * vibratoDepth_ * nextSwing(vibratoPhase_, movement_.vibratoHz);
-        return semitones != 0.0 ? std::exp2(semitones / 12.0) : 1.0;
+        {
+            if (controlTick_ % kControlSamples == 0)
+                semitones += movement_.vibratoCents / 100.0 * vibratoDepth_ * swing(vibratoPhase_);
+            vibratoPhase_ = wrap(vibratoPhase_ + movement_.vibratoHz * secondsPerSample_);
+        }
+        if (semitones == 0.0 && movement_.vibratoCents <= 0.0f)
+            return heldPitchRatio_ = 1.0;
+        if (controlTick_ % kControlSamples == 0)
+            heldPitchRatio_ = std::exp2(semitones / 12.0);
+        return heldPitchRatio_;
     }
 
     float nextWobbleRatio() noexcept
     {
-        return movement_.wobble > 0.0f
-            ? (float) std::exp2(movement_.wobble * kWobbleOctaves * nextSwing(wobblePhase_, movement_.wobbleHz)) : 1.0f;
+        if (movement_.wobble <= 0.0f)
+            return heldWobbleRatio_ = 1.0f;
+        if (controlTick_ % kControlSamples == 0)
+            heldWobbleRatio_ = (float) std::exp2(movement_.wobble * kWobbleOctaves * swing(wobblePhase_));
+        wobblePhase_ = wrap(wobblePhase_ + movement_.wobbleHz * secondsPerSample_);
+        return heldWobbleRatio_;
     }
 
-    /** A slow sine, one sample on. */
-    double nextSwing(double& phase, float hz) const noexcept
+    static double swing(double phase) noexcept { return std::sin(juce::MathConstants<double>::twoPi * phase); }
+
+    /** @p phase within 0..1, without the call std::floor can cost. */
+    static double wrap(double phase) noexcept
     {
-        const double value = std::sin(juce::MathConstants<double>::twoPi * phase);
-        phase += hz / getSampleRate();
-        phase -= std::floor(phase);
-        return value;
+        phase -= (double) (int) phase;
+        return phase < 0.0 ? phase + 1.0 : phase;
+    }
+
+    bool isPulse() const noexcept { return waveform_ == Waveform::Square && sources_.pulseWidth < 0.5f; }
+
+    /** The main oscillator, its phase pushed about by @p fmOffset cycles. */
+    float mainOscillator(double phase, double increment, double fmOffset) const noexcept
+    {
+        if (sources_.fmAmount > 0.0f)
+        {
+            phase = wrap(phase + fmOffset);
+            // How far it really moved, which is what smooths a saw's or square's
+            // edges. It may have gone backwards; the edge is the same shape.
+            increment = std::min(0.5, std::abs(increment + fmOffset - lastFmOffset_));
+        }
+        return isPulse() ? Oscillator::pulse(phase, increment, (double) sources_.pulseWidth)
+                         : Oscillator::sample(oscillatorWaveformFor(waveform_), phase, increment);
+    }
+
+    /** One sample of the unheard sine that bends the main oscillator, in cycles. */
+    double nextFmOffset(double pitchRatio) noexcept
+    {
+        if (sources_.fmAmount <= 0.0f)
+            return 0.0;
+
+        const double offset = fmDepth_ * fmEnvelope_ * std::sin(juce::MathConstants<double>::twoPi * fmPhase_);
+        fmPhase_ = wrap(fmPhase_ + fmIncrement_ * pitchRatio);
+        fmEnvelope_ *= fmFade_;
+        return offset;
+    }
+
+    float nextNoise() noexcept // -1..1
+    {
+        noiseState_ = noiseState_ * 1664525u + 1013904223u;
+        return (float) (noiseState_ >> 8) / 8388608.0f - 1.0f;
     }
 
     double random() noexcept // 0..1
@@ -649,6 +744,17 @@ private:
             unisonIncrements_[u] = freq / sampleRate; // normalised (0..1) phase per sample
         }
         subIncrement_ = (frequency_ * 0.5) / sampleRate; // one octave down
+
+        osc2Increment_ = frequency_ * std::exp2((sources_.osc2Semitones + sources_.osc2Cents / 100.0) / 12.0) / sampleRate;
+
+        fmIncrement_ = frequency_ * sources_.fmRatio / sampleRate;
+        fmFade_      = sources_.fmDecayMs > 0.0f ? std::exp(-3.0 / (sources_.fmDecayMs * 0.001 * sampleRate)) : 1.0;
+        // Struck harder, it is brighter. The tones it adds reach about index + 1
+        // steps of the ratio above the note, so high up there is room for fewer
+        // before they would fold back down as harshness.
+        const double room  = (0.45 - frequency_ / sampleRate) / std::max(1.0e-9, fmIncrement_) - 1.0;
+        const double index = sources_.fmAmount * kMaxFmIndex * level_ / kReferenceVelocity;
+        fmDepth_ = std::clamp(index, 0.0, std::max(0.0, room)) / juce::MathConstants<double>::twoPi;
     }
 
     static constexpr double kTailSeconds    = 0.005;
@@ -687,12 +793,31 @@ private:
     static constexpr float  kVelocityOctaves    = 5.0f; // one up at full strength, four down at nothing
     static constexpr double kWobbleOctaves      = 2.5;  // either way
     static constexpr double kVibratoEaseSeconds = 0.4;
+    // Slide, vibrato and wobble move far too slowly to need working out for
+    // every sample, and the powers and sines they take are the dear part.
+    static constexpr uint32_t kControlSamples = 8;
+    uint32_t      controlTick_      = 0;
+    double        secondsPerSample_ = 0.0;
+    double        heldPitchRatio_   = 1.0;
+    float         heldWobbleRatio_  = 1.0f;
     SynthMovement movement_;
     double        vibratoPhase_   = 0.0; // 0..1, as is the next
     double        wobblePhase_    = 0.0;
     double        vibratoDepth_   = 0.0;
     double        slideSemitones_ = 0.0; // still to go
     double        slideStep_      = 0.0;
+
+    static constexpr double kMaxFmIndex = 6.0; // radians
+    SynthSources sources_;
+    uint32_t     noiseState_    = 1;
+    double       osc2Phase_     = 0.0; // all phases 0..1
+    double       osc2Increment_ = 0.0;
+    double       fmPhase_       = 0.0;
+    double       fmIncrement_   = 0.0;
+    double       fmDepth_       = 0.0; // cycles
+    double       fmEnvelope_    = 1.0;
+    double       fmFade_        = 1.0;
+    double       lastFmOffset_  = 0.0;
 
     NoteEnvelope filterEnv_;
     float      filterEnvAmount_ = 0.0f;

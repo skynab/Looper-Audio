@@ -418,6 +418,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **The synth has more to make a sound from — [§59](docs/PLAN.md).** A second oscillator, FM, noise and
+> a square whose width can be changed, all in the **Synth** pane and off until turned up. Five new
+> one-click sounds use them: **E-Piano**, **Bells**, **Organ**, **Brass** and **Strings**.
+>
 > **The synth answers to how it is played — [§58](docs/PLAN.md).** Playing harder can open its filter,
 > held notes can have vibrato or a wobbling filter, and notes can slide from one to the next. The
 > sliders are in the **Synth** pane, and all start at zero, so existing projects sound as they did.

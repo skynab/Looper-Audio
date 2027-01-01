@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 namespace looper::engine
@@ -78,6 +79,18 @@ struct Oscillator
                 return (float) (4.0 * std::abs(phase - 0.5) - 1.0);
         }
         return 0.0f;
+    }
+
+    /** A square that is high for only @p width of its cycle: thinner and more
+        nasal the narrower it is. Centred, since an uneven pulse would otherwise
+        carry a constant offset that thumps whenever its level changes. */
+    static float pulse(double phase, double increment, double width) noexcept
+    {
+        // Edges closer than the correction is wide would be smoothed away.
+        const double w = std::max(width, std::min(0.5, 2.0 * increment));
+        const double sinceFall = phase < w ? phase - w + 1.0 : phase - w;
+        return (float) ((phase < w ? 1.0 : -1.0) + polyBlep(phase, increment) - polyBlep(sinceFall, increment)
+                        - (2.0 * w - 1.0));
     }
 };
 

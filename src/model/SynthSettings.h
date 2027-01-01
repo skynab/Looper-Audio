@@ -66,6 +66,19 @@ struct SynthSettings
     float wobbleHz       = 2.0f;
     float slideMs        = 0.0f; // how long a note takes to slide from the last one; 0 = it doesn't
 
+    // More to make a note from than one oscillator. All silent by default.
+    float pulseWidth    = 0.5f; // 0.05..0.5: how much of a square's cycle is high; 0.5 is a true square
+    float noise         = 0.0f; // 0..1: hiss under the note, for breath and bow
+    int   osc2Waveform  = 0;    // as waveform
+    float osc2Level     = 0.0f; // 0..1
+    float osc2Semitones = 0.0f; // above or below the note
+    float osc2Cents     = 0.0f; // and a little more, to beat against the first
+    // FM: an unheard sine, fmRatio times the note's pitch, bends the main
+    // oscillator. Whole ratios ring true; others clang, like a bell.
+    float fmAmount      = 0.0f; // 0..1, and more the harder the note is played
+    float fmRatio       = 1.0f;
+    float fmDecayMs     = 0.0f; // how long it takes to fade after the strike; 0 = it doesn't
+
     bool operator==(const SynthSettings&) const = default;
 };
 

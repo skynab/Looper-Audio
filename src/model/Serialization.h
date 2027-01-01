@@ -132,8 +132,10 @@ namespace looper::model
           No record changes, but an older build would look for it in the wrong
           place. Older files hold full paths, which are still read.
       55  SYNTH gains velocity to filter, vibrato, wobble and slide. Older files
-          have none of them, so their synths sound as they did. */
-inline constexpr int kFormatVersion = 55;
+          have none of them, so their synths sound as they did.
+      56  SYNTH gains pulse width, noise, a second oscillator and FM, silent in
+          older files. */
+inline constexpr int kFormatVersion = 56;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -377,7 +379,16 @@ inline std::string serialize(const Song& song)
             << detail::num((double) synth.vibratoHz) << " "
             << detail::num((double) synth.wobble) << " "
             << detail::num((double) synth.wobbleHz) << " "
-            << detail::num((double) synth.slideMs) << "\n";
+            << detail::num((double) synth.slideMs) << " "
+            << detail::num((double) synth.pulseWidth) << " "
+            << detail::num((double) synth.noise) << " "
+            << synth.osc2Waveform << " "
+            << detail::num((double) synth.osc2Level) << " "
+            << detail::num((double) synth.osc2Semitones) << " "
+            << detail::num((double) synth.osc2Cents) << " "
+            << detail::num((double) synth.fmAmount) << " "
+            << detail::num((double) synth.fmRatio) << " "
+            << detail::num((double) synth.fmDecayMs) << "\n";
 
         const auto& guitar = track.guitarSettings;
         out << "GUITAR";
@@ -1089,12 +1100,17 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             int    filterSteep = 0;
             double filterVelocity = 0.0, vibratoCents = 0.0, vibratoHz = 5.5; // nor these
             double wobble = 0.0, wobbleHz = 2.0, slideMs = 0.0;
+            int    osc2Waveform = 0;
+            double pulseWidth = 0.5, noise = 0.0, osc2Level = 0.0, osc2Semitones = 0.0, osc2Cents = 0.0;
+            double fmAmount = 0.0, fmRatio = 1.0, fmDecayMs = 0.0;
             ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
                >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
                >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
                >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
                >> unisonWidth >> analog >> filterKeyTrack >> filterSteep
-               >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs;
+               >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs
+               >> pulseWidth >> noise >> osc2Waveform >> osc2Level >> osc2Semitones >> osc2Cents
+               >> fmAmount >> fmRatio >> fmDecayMs;
             track.synthSettings.waveform        = waveform;
             track.synthSettings.attackMs        = (float) attackMs;
             track.synthSettings.decayMs         = (float) decayMs;
@@ -1124,6 +1140,15 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             track.synthSettings.wobble = (float) wobble;
             track.synthSettings.wobbleHz = (float) wobbleHz;
             track.synthSettings.slideMs = (float) slideMs;
+            track.synthSettings.pulseWidth = (float) pulseWidth;
+            track.synthSettings.noise = (float) noise;
+            track.synthSettings.osc2Waveform = osc2Waveform;
+            track.synthSettings.osc2Level = (float) osc2Level;
+            track.synthSettings.osc2Semitones = (float) osc2Semitones;
+            track.synthSettings.osc2Cents = (float) osc2Cents;
+            track.synthSettings.fmAmount = (float) fmAmount;
+            track.synthSettings.fmRatio = (float) fmRatio;
+            track.synthSettings.fmDecayMs = (float) fmDecayMs;
         }
 
         if (readTagged("GUITAR", rest)) // added in v19; older files keep the defaults

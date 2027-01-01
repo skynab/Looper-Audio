@@ -145,3 +145,38 @@ TEST_CASE("A sine is unchanged by the anti-aliasing work", "[engine][oscillator]
         REQUIRE(Oscillator::sample(Oscillator::Waveform::Sine, phase, increment) == expected);
     }
 }
+
+TEST_CASE("A pulse has the harmonics of its width, no offset, and little aliasing", "[engine][oscillator]")
+{
+    const auto pulse = [](double width, double frequency)
+    {
+        std::vector<float> out(44100);
+        double             phase = 0.0;
+        for (auto& x : out)
+        {
+            x = Oscillator::pulse(phase, frequency / kSampleRate, width);
+            phase += frequency / kSampleRate;
+            phase -= std::floor(phase);
+        }
+        return out;
+    };
+
+    // A quarter-width pulse has no fourth harmonic, and does have a second.
+    const auto   quarter     = pulse(0.25, 441.0);
+    const double fundamental = magnitudeAt(quarter, 441.0);
+    REQUIRE(std::abs(magnitudeAt(quarter, 882.0) / fundamental - 0.7071) < 0.02);
+    REQUIRE(magnitudeAt(quarter, 1764.0) < 0.01 * fundamental);
+    REQUIRE(magnitudeAt(quarter, 0.0) < 0.005);
+
+    // 5kHz's harmonics past Nyquist would fold to 44100 - 9 * 5000 and the like.
+    const auto   high  = pulse(0.25, 5000.0);
+    const double alias = magnitudeAt(high, 900.0) / magnitudeAt(high, 5000.0);
+    INFO("alias " << alias);
+    REQUIRE(alias < 0.03);
+
+    // At half width it is the square.
+    const auto square = render(Oscillator::Waveform::Square, 441.0, 1000);
+    const auto half   = pulse(0.5, 441.0);
+    for (size_t i = 0; i < square.size(); ++i)
+        REQUIRE(std::abs(square[i] - half[i]) < 1.0e-4f);
+}

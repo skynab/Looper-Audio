@@ -1397,6 +1397,15 @@ TEST_CASE("A synth's character round-trips, and older synths have none", "[model
     synth.wobble         = 0.4f;
     synth.wobbleHz       = 3.0f;
     synth.slideMs        = 90.0f;
+    synth.pulseWidth    = 0.2f;
+    synth.noise         = 0.1f;
+    synth.osc2Waveform  = 1;
+    synth.osc2Level     = 0.7f;
+    synth.osc2Semitones = -12.0f;
+    synth.osc2Cents     = 6.5f;
+    synth.fmAmount      = 0.3f;
+    synth.fmRatio       = 3.5f;
+    synth.fmDecayMs     = 900.0f;
 
     Song        restored;
     std::string error, text = serialize(song);
@@ -1404,7 +1413,7 @@ TEST_CASE("A synth's character round-trips, and older synths have none", "[model
     REQUIRE(findTrack(restored, trackId)->synthSettings == synth);
 
     const auto line = text.find("SYNTH ");
-    for (int i = 0; i < 10; ++i) // the ten newest values
+    for (int i = 0; i < 19; ++i) // the nineteen newest values
     {
         const auto end = text.find('\n', line), space = text.rfind(' ', end);
         text.erase(space, end - space);

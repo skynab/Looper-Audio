@@ -12,10 +12,15 @@ enum class SynthTone
 {
     CyberBass,
     CyberLead,
-    DarkPad
+    DarkPad,
+    ElectricPiano,
+    Bells,
+    Organ,
+    Brass,
+    Strings
 };
 
-constexpr int kNumSynthTones = 3;
+constexpr int kNumSynthTones = 8;
 
 /** Display name for @p tone, as shown on the synth editor's tone buttons. */
 inline const char* synthToneName(SynthTone tone)
@@ -25,6 +30,11 @@ inline const char* synthToneName(SynthTone tone)
         case SynthTone::CyberBass: return "Cyber Bass";
         case SynthTone::CyberLead: return "Cyber Lead";
         case SynthTone::DarkPad:   return "Dark Pad";
+        case SynthTone::ElectricPiano: return "E-Piano";
+        case SynthTone::Bells:     return "Bells";
+        case SynthTone::Organ:     return "Organ";
+        case SynthTone::Brass:     return "Brass";
+        case SynthTone::Strings:   return "Strings";
     }
     return "Cyber Bass";
 }

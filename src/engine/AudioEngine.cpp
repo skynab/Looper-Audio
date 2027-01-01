@@ -775,6 +775,12 @@ void AudioEngine::setTrackSynthMovement(int index, const SynthMovement& movement
         tracks_[(size_t) index].synth.setMovement(movement);
 }
 
+void AudioEngine::setTrackSynthSources(int index, const SynthSources& sources)
+{
+    if (index >= 0 && index < kMaxTracks)
+        tracks_[(size_t) index].synth.setSources(sources);
+}
+
 void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
 {
     if (index < 0 || index >= kMaxTracks)

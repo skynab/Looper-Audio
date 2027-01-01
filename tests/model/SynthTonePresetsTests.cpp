@@ -12,7 +12,12 @@ namespace
 {
     constexpr engine::SynthTone kAllTones[] = { engine::SynthTone::CyberBass,
                                                 engine::SynthTone::CyberLead,
-                                                engine::SynthTone::DarkPad };
+                                                engine::SynthTone::DarkPad,
+                                                engine::SynthTone::ElectricPiano,
+                                                engine::SynthTone::Bells,
+                                                engine::SynthTone::Organ,
+                                                engine::SynthTone::Brass,
+                                                engine::SynthTone::Strings };
 }
 
 TEST_CASE("Every synth tone has a preset with a name", "[model][synthtone]")

@@ -2937,6 +2937,8 @@ int main(int argc, char** argv)
         synth.setFilterEnabled(true);
         synth.setFilterEnvAmount(2000.0f);
         synth.setCharacter(1.0f, 1.0f, 0.5f, true);
+        synth.setMovement({ 1.0f, 30.0f, 5.5f, 0.5f, 2.0f, 50.0f });
+        synth.setSources({ 0.5f, 0.1f, Waveform::Saw, 0.5f, 7.0f, 5.0f, 0.3f, 2.0f, 0.0f });
 
         juce::AudioBuffer<float> block(2, 512);
         juce::MidiBuffer         notes;
@@ -2993,6 +2995,8 @@ int main(int argc, char** argv)
                 track.synth.setUnisonDetuneCents(s.unisonDetuneCents);
                 track.synth.setCharacter(s.unisonWidth, s.analog, s.filterKeyTrack, s.filterSteep);
                 track.synth.setMovement({ s.filterVelocity, s.vibratoCents, s.vibratoHz, s.wobble, s.wobbleHz, s.slideMs });
+                track.synth.setSources({ s.pulseWidth, s.noise, (Waveform) s.osc2Waveform, s.osc2Level, s.osc2Semitones,
+                                         s.osc2Cents, s.fmAmount, s.fmRatio, s.fmDecayMs });
 
                 auto chain = std::make_unique<EffectChain>();
                 for (const auto& slot : preset.effectChain)

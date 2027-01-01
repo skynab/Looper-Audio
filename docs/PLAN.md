@@ -72,6 +72,7 @@ This is a living document. As sections mature they should graduate into their ow
 56. [Making up for plugins that are late](#56-making-up-for-plugins-that-are-late-implemented)
 57. [Scanning plugins at arm's length](#57-scanning-plugins-at-arms-length-implemented)
 58. [A synth that answers to playing](#58-a-synth-that-answers-to-playing-implemented)
+59. [More to make a synth note from](#59-more-to-make-a-synth-note-from-implemented)
 
 ---
 
@@ -4034,4 +4035,29 @@ Velocity and wobble move the filter, so they need it on. No waveforms were added
 - **The synth is still polyphonic when it slides.** The last note's release is heard under the new one, so a
   lead wants a short release.
 - **Wobble is in cycles a second, not beats.** The Wobble effect follows the tempo.
-- **The one-click tones don't use them yet.**
+- ~~The one-click tones don't use them yet.~~ Brass and Strings do (§59). The first three are as they were.
+
+## 59. More to make a synth note from (implemented)
+
+Four waveforms and a sub could make basses, leads and pads and not much else. Four more sources, silent by
+default (format v56, preset format v9):
+
+- **Pulse** narrows a square, which makes it thinner and reedier. It is centred, so it carries no offset.
+- **Noise** sits under the note, before the filter.
+- **A second oscillator** with its own waveform, level, pitch (two octaves either way) and fine tuning. It stays
+  in the middle whatever the width, like the sub.
+- **FM**: an unheard sine bends the main oscillator. Whole ratios ring in tune and others clang. It can fade after the
+  strike, and harder notes get more of it. High notes get less than asked for when the overtones would pass
+  what the sample rate can hold, since those fold back as harshness.
+
+**Five one-click sounds** use them: E-Piano, Bells, Organ, Brass and Strings. Their levels are matched to within a few
+decibels of each other, before effects.
+
+**The Synth pane** has 32 sliders now. It deals its sections into three columns where there is room and two
+where there isn't.
+
+### Still open
+
+- **Nothing here says it sounds good**: the tests check pitch, level, overtones and aliasing.
+- **FM bends only the main oscillator**, with one sine. A real FM piano uses several.
+- **The pulse width is still.** Sweeping it slowly is a classic string sound.

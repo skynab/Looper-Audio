@@ -23,7 +23,7 @@ namespace looper::model
     change has to consider the other's constraints. JUCE-free for the same
     reason Serialization.h is: headless round-trip tests.
 */
-inline constexpr int kPresetFormatVersion = 8; // v2: SYNTH gains the filter-envelope,
+inline constexpr int kPresetFormatVersion = 9; // v2: SYNTH gains the filter-envelope,
                                                 // sub-oscillator, and unison fields
                                                 // (see Serialization.h's matching v26)
                                                 // v3: FXSLOT gains the gate pedal
@@ -88,7 +88,16 @@ inline std::string serializePreset(const SynthPreset& preset)
         << num((double) synth.vibratoHz) << " "
         << num((double) synth.wobble) << " "
         << num((double) synth.wobbleHz) << " "
-        << num((double) synth.slideMs) << "\n";
+        << num((double) synth.slideMs) << " "
+        << num((double) synth.pulseWidth) << " "
+        << num((double) synth.noise) << " "
+        << synth.osc2Waveform << " "
+        << num((double) synth.osc2Level) << " "
+        << num((double) synth.osc2Semitones) << " "
+        << num((double) synth.osc2Cents) << " "
+        << num((double) synth.fmAmount) << " "
+        << num((double) synth.fmRatio) << " "
+        << num((double) synth.fmDecayMs) << "\n";
 
     out << "FXCHAIN " << preset.effectChain.size() << "\n";
     for (const auto& slot : preset.effectChain)
@@ -230,13 +239,18 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         int    filterSteep = 0;
         double filterVelocity = 0.0, vibratoCents = 0.0, vibratoHz = 5.5; // nor these
         double wobble = 0.0, wobbleHz = 2.0, slideMs = 0.0;
+        int    osc2Waveform = 0;
+        double pulseWidth = 0.5, noise = 0.0, osc2Level = 0.0, osc2Semitones = 0.0, osc2Cents = 0.0;
+        double fmAmount = 0.0, fmRatio = 1.0, fmDecayMs = 0.0;
 
         ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
            >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
            >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
            >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
            >> unisonWidth >> analog >> filterKeyTrack >> filterSteep
-           >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs;
+           >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs
+           >> pulseWidth >> noise >> osc2Waveform >> osc2Level >> osc2Semitones >> osc2Cents
+           >> fmAmount >> fmRatio >> fmDecayMs;
 
         preset.synth.waveform        = waveform;
         preset.synth.attackMs        = (float) attackMs;
@@ -267,6 +281,15 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         preset.synth.wobble = (float) wobble;
         preset.synth.wobbleHz = (float) wobbleHz;
         preset.synth.slideMs = (float) slideMs;
+        preset.synth.pulseWidth = (float) pulseWidth;
+        preset.synth.noise = (float) noise;
+        preset.synth.osc2Waveform = osc2Waveform;
+        preset.synth.osc2Level = (float) osc2Level;
+        preset.synth.osc2Semitones = (float) osc2Semitones;
+        preset.synth.osc2Cents = (float) osc2Cents;
+        preset.synth.fmAmount = (float) fmAmount;
+        preset.synth.fmRatio = (float) fmRatio;
+        preset.synth.fmDecayMs = (float) fmDecayMs;
     }
 
     if (! readTagged("FXCHAIN", rest))

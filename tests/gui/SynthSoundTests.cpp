@@ -2,6 +2,7 @@
 
 #include <engine/ReverbEffect.h>
 #include <engine/SynthInstrumentNode.h>
+#include <model/SynthTonePresets.h>
 
 #include <algorithm>
 #include <cmath>
@@ -168,10 +169,11 @@ TEST_CASE("Every synth setting at once stays finite and bounded", "[engine][synt
         s.setFilterEnvSustain(0.0f);
         s.setCharacter(1.0f, 1.0f, 1.0f, true);
         s.setMovement({ 1.0f, 100.0f, 12.0f, 1.0f, 20.0f, 1000.0f });
+        s.setSources({ 0.05f, 1.0f, engine::Waveform::Saw, 1.0f, 24.0f, 50.0f, 1.0f, 16.0f, 0.0f });
     });
     const float peak = audio.getMagnitude(0, audio.getNumSamples());
     REQUIRE(std::isfinite(peak));
-    REQUIRE(peak < 3.0f);
+    REQUIRE(peak < 4.0f);
     REQUIRE(peak > 0.05f);
 }
 
@@ -411,6 +413,152 @@ TEST_CASE("The notes of a chord do not slide from each other", "[engine][synth]"
     const auto steady = perform({ { 0, 69, 0.8f, 490 }, { 500, 88, 0.8f, 490 }, { 520, 69, 0.8f, 470 } }, 1000, {});
     const int  from   = 540 * 441 / 10;
     REQUIRE(std::abs(decibels(strengthAt(audio, 440.0, from, 4000) / strengthAt(steady, 440.0, from, 4000))) < 2.0);
+}
+
+namespace
+{
+    juce::AudioBuffer<float> held(int note, const engine::SynthSources& sources, int waveform = 0, float velocity = 0.8f)
+    {
+        return perform({ { 0, note, velocity, 1000 } }, 1000, {}, [&](engine::SynthInstrumentNode& s)
+        {
+            s.setWaveform(waveform);
+            s.setSources(sources);
+        });
+    }
+
+    /** By its series: not every standard library has std::cyl_bessel_j. */
+    double bessel(int order, double x)
+    {
+        double term = order == 0 ? 1.0 : x / 2.0, sum = term;
+        for (int k = 1; k < 20; ++k)
+            sum += term *= -x * x / 4.0 / (k * (k + order));
+        return sum;
+    }
+
+    engine::SynthSources fm(float amount, float ratio, float decayMs)
+    {
+        engine::SynthSources s;
+        s.fmAmount  = amount;
+        s.fmRatio   = ratio;
+        s.fmDecayMs = decayMs;
+        return s;
+    }
+}
+
+TEST_CASE("The second oscillator plays at its own pitch and level", "[engine][synth]")
+{
+    engine::SynthSources s;
+    s.osc2Level     = 0.5f;
+    s.osc2Semitones = 7.0f;
+    const auto   audio = held(69, s);
+    const double first = strengthAt(audio, 440.0), fifth = strengthAt(audio, 440.0 * std::exp2(7.0 / 12.0));
+    REQUIRE(std::abs(decibels(fifth / first) + 6.0) < 0.3);
+
+    s.osc2Semitones = 24.0f; // past anything that can be heard: silent, not folded back
+    s.osc2Waveform  = engine::Waveform::Saw;
+    const auto high  = held(127, s);
+    const auto alone = held(127, {});
+    REQUIRE(std::abs(decibels(high.getRMSLevel(0, 4410, 30000) / alone.getRMSLevel(0, 4410, 30000))) < 0.1);
+}
+
+TEST_CASE("Noise is heard under the note without disturbing it", "[engine][synth]")
+{
+    engine::SynthSources s;
+    s.noise = 0.3f;
+    const auto clean = held(69, {}), noisy = held(69, s);
+    REQUIRE(std::abs(decibels(strengthAt(noisy, 440.0) / strengthAt(clean, 440.0))) < 0.3);
+
+    double hiss = 0.0, offset = 0.0;
+    for (int i = 4410; i < 40000; ++i)
+    {
+        const double difference = noisy.getSample(0, i) - clean.getSample(0, i);
+        hiss += difference * difference;
+        offset += difference;
+    }
+    const double rms = std::sqrt(hiss / 35590.0), expected = 0.3 * 0.3 * (102.0 / 127.0) / std::sqrt(3.0);
+    REQUIRE(std::abs(rms / expected - 1.0) < 0.05);
+    REQUIRE(std::abs(offset / 35590.0) < 0.05 * rms);
+}
+
+TEST_CASE("FM adds the overtones its ratio asks for", "[engine][synth]")
+{
+    // An index of 0.25 * 6 * (102/127) / 0.8: the sidebands follow Bessel's functions.
+    const double index = 0.25 * 6.0 * (102.0 / 127.0) / 0.8;
+    const auto   audio = held(57, fm(0.25f, 3.0f, 0.0f));
+    const double plain = strengthAt(held(57, {}), 220.0);
+    REQUIRE(std::abs(strengthAt(audio, 220.0) / plain - bessel(0, index)) < 0.02);
+    REQUIRE(std::abs(strengthAt(audio, 880.0) / plain - bessel(1, index)) < 0.02);
+    REQUIRE(strengthAt(audio, 660.0) < 0.01 * plain); // nothing between them
+}
+
+TEST_CASE("FM fades after the strike, and is brighter for harder notes", "[engine][synth]")
+{
+    const auto overtone = [](const juce::AudioBuffer<float>& a, int from)
+    { return strengthAt(a, 880.0, from, 4000) / strengthAt(a, 220.0, from, 4000); };
+
+    const auto fading = held(57, fm(0.15f, 3.0f, 600.0f));
+    REQUIRE(overtone(fading, 36000) < 0.1 * overtone(fading, 500));
+    const auto steady = held(57, fm(0.15f, 3.0f, 0.0f));
+    REQUIRE(std::abs(overtone(steady, 36000) / overtone(steady, 500) - 1.0) < 0.05);
+    REQUIRE(overtone(held(57, fm(0.15f, 3.0f, 0.0f), 0, 1.0f), 4410)
+            > 2.0 * overtone(held(57, fm(0.15f, 3.0f, 0.0f), 0, 0.4f), 4410));
+}
+
+TEST_CASE("FM on high notes does not fold back below the note", "[engine][synth]")
+{
+    const auto audio = held(96, fm(1.0f, 7.0f, 0.0f)); // 2093Hz, overtones 14.7kHz apart
+    double     worst = 0.0;
+    for (double hz = 100.0; hz < 1900.0; hz += 20.0)
+        worst = std::max(worst, strengthAt(audio, hz));
+    REQUIRE(decibels(worst / strengthAt(audio, 2093.0)) < -50.0);
+}
+
+TEST_CASE("The one-click synth sounds are about as loud as each other", "[engine][synth]")
+{
+    for (int t = 0; t < engine::kNumSynthTones; ++t)
+    {
+        const auto p = model::presetForSynthTone((engine::SynthTone) t);
+        const auto& s = p.synth;
+        // A chord, as most would be played, for long enough to outlast the slow attacks.
+        const auto audio = perform({ { 0, 48, 0.8f, 1400 }, { 0, 55, 0.8f, 1400 }, { 0, 64, 0.8f, 1400 } }, 1500,
+                                   { s.filterVelocity, s.vibratoCents, s.vibratoHz, s.wobble, s.wobbleHz, s.slideMs },
+                                   [&](engine::SynthInstrumentNode& n)
+        {
+            n.setWaveform(s.waveform);
+            n.setAttackMs(s.attackMs);
+            n.setDecayMs(s.decayMs);
+            n.setSustain(s.sustain);
+            n.setReleaseMs(s.releaseMs);
+            n.setFilterEnabled(s.filterEnabled);
+            n.setFilterMode(s.filterMode);
+            n.setFilterCutoff(s.filterCutoff);
+            n.setFilterResonance(s.filterResonance);
+            n.setGainDb(s.gainDb);
+            n.setFilterEnvAmount(s.filterEnvAmount);
+            n.setFilterEnvAttackMs(s.filterEnvAttackMs);
+            n.setFilterEnvDecayMs(s.filterEnvDecayMs);
+            n.setFilterEnvSustain(s.filterEnvSustain);
+            n.setFilterEnvReleaseMs(s.filterEnvReleaseMs);
+            n.setSubOscEnabled(s.subOscEnabled);
+            n.setSubOscLevel(s.subOscLevel);
+            n.setUnisonVoices(s.unisonVoices);
+            n.setUnisonDetuneCents(s.unisonDetuneCents);
+            n.setCharacter(s.unisonWidth, s.analog, s.filterKeyTrack, s.filterSteep);
+            n.setSources({ s.pulseWidth, s.noise, (engine::Waveform) s.osc2Waveform, s.osc2Level, s.osc2Semitones,
+                           s.osc2Cents, s.fmAmount, s.fmRatio, s.fmDecayMs });
+        });
+        float loudest = 0.0f;
+        for (int from = 0; from + 8820 <= audio.getNumSamples(); from += 4410)
+            loudest = std::max(loudest, audio.getRMSLevel(0, from, 8820));
+        const float peak = audio.getMagnitude(0, audio.getNumSamples());
+        UNSCOPED_INFO(p.name << " loudest " << decibels(loudest) << " dB, peak " << peak);
+        CHECK(peak < 1.0f);
+        if (t >= 3)
+        {
+            CHECK(decibels(loudest) > -17.0);
+            CHECK(decibels(loudest) < -11.0);
+        }
+    }
 }
 
 TEST_CASE("Changing the reverb type while it rings does not click", "[engine][reverb]")

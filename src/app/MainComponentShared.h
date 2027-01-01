@@ -51,6 +51,13 @@ inline engine::SynthMovement movementOf(const model::SynthSettings& s)
     return { s.filterVelocity, s.vibratoCents, s.vibratoHz, s.wobble, s.wobbleHz, s.slideMs };
 }
 
+/** And for its pulse width, noise, second oscillator and FM. */
+inline engine::SynthSources sourcesOf(const model::SynthSettings& s)
+{
+    return { s.pulseWidth, s.noise, (engine::Waveform) s.osc2Waveform, s.osc2Level, s.osc2Semitones, s.osc2Cents,
+             s.fmAmount, s.fmRatio, s.fmDecayMs };
+}
+
 /** Which of the piano roll's lanes do anything on a track of @p type. */
 inline std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
 {

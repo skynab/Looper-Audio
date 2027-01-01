@@ -27,6 +27,15 @@ namespace
         preset.synth.wobble          = 0.4f;
         preset.synth.wobbleHz        = 3.0f;
         preset.synth.slideMs         = 90.0f;
+        preset.synth.pulseWidth    = 0.2f;
+        preset.synth.noise         = 0.1f;
+        preset.synth.osc2Waveform  = 1;
+        preset.synth.osc2Level     = 0.7f;
+        preset.synth.osc2Semitones = -12.0f;
+        preset.synth.osc2Cents     = 6.5f;
+        preset.synth.fmAmount      = 0.3f;
+        preset.synth.fmRatio       = 3.5f;
+        preset.synth.fmDecayMs     = 900.0f;
 
         EffectSlot drive;
         drive.kind           = EffectKind::Drive;
