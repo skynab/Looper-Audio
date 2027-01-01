@@ -134,6 +134,7 @@ if (LOOPER_BUILD_APP)
     gui/PluginInstrumentTests.cpp
     gui/PaneWiringTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PluginProbe.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ThreadPriority.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/AudioEngine.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)
 

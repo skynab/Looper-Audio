@@ -36,6 +36,7 @@ target_sources(LooperAudio PRIVATE
   MainComponentTracks.cpp
   MainComponentTransport.cpp
   PluginProbe.cpp
+  ThreadPriority.cpp
   ${PROJECT_SOURCE_DIR}/src/engine/AudioEngine.cpp
   ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)
 

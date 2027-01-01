@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ThreadPriority.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <map>
@@ -35,10 +37,20 @@ public:
     WaveformCache()
     {
         formats_.registerBasicFormats();
+
+        // JUCE starts the reader thread at low priority, and on Windows a busy
+        // machine then leaves waveforms blank for seconds at a time.
+        raiseToNormalPriority(thumbnailCache_.getTimeSliceThread().getThreadId());
     }
 
     ~WaveformCache() override
     {
+        // Left to itself, JUCE gives the reader two seconds to stop and then
+        // kills it. A killed thread never lets go of a lock it was holding, and
+        // whatever needs that lock next waits forever. Each turn the reader
+        // takes is short, so wait for it instead.
+        thumbnailCache_.getTimeSliceThread().stopThread(-1);
+
         // Each thumbnail is a broadcaster this is listening to; they must stop
         // pointing at a listener that is being destroyed.
         for (auto& [path, thumbnail] : thumbnails_)

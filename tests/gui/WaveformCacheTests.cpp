@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <app/ThreadPriority.h>
 #include <app/WaveformCache.h>
 
 using namespace looper;
@@ -38,8 +39,10 @@ namespace
         return file;
     }
 
-    /** Thumbnails load on a background thread, so a test has to wait for one. */
-    bool waitForLoad(juce::AudioThumbnail& thumbnail, int timeoutMs = 5000)
+    /** Thumbnails load on a background thread, so a test has to wait for one.
+        The limit is only there to stop a broken one waiting forever: how soon
+        the thread gets a turn is up to whatever else the machine is doing. */
+    bool waitForLoad(juce::AudioThumbnail& thumbnail, int timeoutMs = 30000)
     {
         const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
         while (juce::Time::getMillisecondCounter() < deadline)
@@ -131,3 +134,54 @@ TEST_CASE("Different files get different thumbnails", "[gui][waveform]")
     shortFile.deleteFile();
     longFile.deleteFile();
 }
+
+TEST_CASE("Closing while a file is still being read is safe", "[gui][waveform]")
+{
+    // Closing a project, or the app, doesn't wait for the waveforms to finish.
+    JuceFixture fixture;
+
+    const auto file = writeTestWav(20.0);
+    for (int i = 0; i < 20; ++i)
+    {
+        WaveformCache cache;
+        cache.ensure(file);
+        REQUIRE(cache.find(file) != nullptr);
+    }
+
+    // Windows won't delete a file something still has open.
+    REQUIRE(file.deleteFile());
+}
+
+#if JUCE_WINDOWS
+TEST_CASE("A low priority thread can be raised from outside", "[gui][waveform]")
+{
+    // What keeps waveforms loading on a busy machine. Checked directly, since
+    // the alternative is keeping every core busy to see whether one loads.
+    struct Reporter : juce::Thread
+    {
+        Reporter() : juce::Thread("reporter") {}
+        ~Reporter() override { stopThread(-1); }
+
+        void run() override
+        {
+            raised.wait(-1);
+            priority = getPriority();
+        }
+
+        juce::WaitableEvent raised;
+        Priority priority = Priority::low;
+    };
+
+    Reporter thread;
+    REQUIRE(thread.startThread(juce::Thread::Priority::low));
+
+    // Without waiting for it to get going first: that wait is the very one
+    // this is for, and on a busy machine it takes seconds.
+    const bool worked = raiseToNormalPriority(thread.getThreadId());
+    thread.raised.signal();
+    thread.waitForThreadToExit(-1);
+
+    REQUIRE(worked);
+    REQUIRE(thread.priority == juce::Thread::Priority::normal);
+}
+#endif
