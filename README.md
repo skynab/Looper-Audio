@@ -574,7 +574,8 @@ pointing the build at any newer toolchain — in order of preference:
 src/rt/     Lock-free real-time primitives (no JUCE dependency)
 src/engine/ Headless audio engine: transport, tempo map, nodes, sequencer, instrument tracks
 src/model/  Project document: Song, Track, Clip, undo history, save/load (no JUCE)
-src/app/    Application shell + engine-driven UI
+src/app/    Application shell + engine-driven UI. `MainComponent` is one class split
+            by topic: MainComponentTracks.cpp, MainComponentRecording.cpp, and so on
 tools/      Command-line tools (headless WAV bounce / audio smoke test)
 tests/      Unit tests (rt + engine + model)
 docs/       PLAN.md — the multi-year architecture & roadmap
