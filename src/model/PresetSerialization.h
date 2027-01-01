@@ -23,7 +23,7 @@ namespace looper::model
     change has to consider the other's constraints. JUCE-free for the same
     reason Serialization.h is: headless round-trip tests.
 */
-inline constexpr int kPresetFormatVersion = 7; // v2: SYNTH gains the filter-envelope,
+inline constexpr int kPresetFormatVersion = 8; // v2: SYNTH gains the filter-envelope,
                                                 // sub-oscillator, and unison fields
                                                 // (see Serialization.h's matching v26)
                                                 // v3: FXSLOT gains the gate pedal
@@ -82,7 +82,13 @@ inline std::string serializePreset(const SynthPreset& preset)
         << num((double) synth.unisonWidth) << " "
         << num((double) synth.analog) << " "
         << num((double) synth.filterKeyTrack) << " "
-        << (synth.filterSteep ? 1 : 0) << "\n";
+        << (synth.filterSteep ? 1 : 0) << " "
+        << num((double) synth.filterVelocity) << " "
+        << num((double) synth.vibratoCents) << " "
+        << num((double) synth.vibratoHz) << " "
+        << num((double) synth.wobble) << " "
+        << num((double) synth.wobbleHz) << " "
+        << num((double) synth.slideMs) << "\n";
 
     out << "FXCHAIN " << preset.effectChain.size() << "\n";
     for (const auto& slot : preset.effectChain)
@@ -222,12 +228,15 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         double unisonDetuneCents = 12.0;
         double unisonWidth = 0.0, analog = 0.0, filterKeyTrack = 0.0; // absent before these existed
         int    filterSteep = 0;
+        double filterVelocity = 0.0, vibratoCents = 0.0, vibratoHz = 5.5; // nor these
+        double wobble = 0.0, wobbleHz = 2.0, slideMs = 0.0;
 
         ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
            >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
            >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
            >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
-           >> unisonWidth >> analog >> filterKeyTrack >> filterSteep;
+           >> unisonWidth >> analog >> filterKeyTrack >> filterSteep
+           >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs;
 
         preset.synth.waveform        = waveform;
         preset.synth.attackMs        = (float) attackMs;
@@ -252,6 +261,12 @@ inline bool deserializePreset(const std::string& text, SynthPreset& result, std:
         preset.synth.analog = (float) analog;
         preset.synth.filterKeyTrack = (float) filterKeyTrack;
         preset.synth.filterSteep = filterSteep != 0;
+        preset.synth.filterVelocity = (float) filterVelocity;
+        preset.synth.vibratoCents = (float) vibratoCents;
+        preset.synth.vibratoHz = (float) vibratoHz;
+        preset.synth.wobble = (float) wobble;
+        preset.synth.wobbleHz = (float) wobbleHz;
+        preset.synth.slideMs = (float) slideMs;
     }
 
     if (! readTagged("FXCHAIN", rest))

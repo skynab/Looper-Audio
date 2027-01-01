@@ -71,6 +71,7 @@ This is a living document. As sections mature they should graduate into their ow
 55. [Projects that keep hold of their files](#55-projects-that-keep-hold-of-their-files-implemented)
 56. [Making up for plugins that are late](#56-making-up-for-plugins-that-are-late-implemented)
 57. [Scanning plugins at arm's length](#57-scanning-plugins-at-arms-length-implemented)
+58. [A synth that answers to playing](#58-a-synth-that-answers-to-playing-implemented)
 
 ---
 
@@ -4011,3 +4012,26 @@ crashed took the song with it, and one that hung froze the window for good.
   autosave (§48) limits what that costs.
 - **One at a time.** Several at once would be faster, for those with hundreds.
 - **Not tried with a real plugin**, there being none on the machine this was written on.
+
+## 58. A synth that answers to playing (implemented)
+
+Velocity only made the synth louder, and a held note never changed once its envelopes had settled. Four
+settings, all off by default (format v55, preset format v8):
+
+- **Velocity** opens the filter: an octave up at full strength, two down at half a drawn note's. It hinges
+  on 0.8, the velocity a drawn note has, so turning it up doesn't change a part with no dynamics.
+- **Vibrato** eases in over the first 0.4s of each note, as a player's would.
+- **Wobble** swings the cutoff by up to 2.5 octaves either way. Each note starts its own swing, so a render
+  is the same every time.
+- **Slide** brings each note from the one before, in the time set. The notes of a chord (within 30ms) all slide from
+  what came before it rather than from each other, and after half a second of silence a note starts afresh.
+
+Velocity and wobble move the filter, so they need it on. No waveforms were added.
+
+### Still open
+
+- **Nothing here says it sounds good**: the tests measure brightness, pitch and timing.
+- **The synth is still polyphonic when it slides.** The last note's release is heard under the new one, so a
+  lead wants a short release.
+- **Wobble is in cycles a second, not beats.** The Wobble effect follows the tempo.
+- **The one-click tones don't use them yet.**

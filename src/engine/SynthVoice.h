@@ -31,6 +31,18 @@ enum class Waveform { Sine, Saw, Square, Triangle };
     already follows. */
 inline constexpr int kMaxUnisonVoices = 7;
 
+/** What moves while a note plays, and how hard playing it changes the tone. See
+    model::SynthSettings. With everything at zero the sound is as it was. */
+struct SynthMovement
+{
+    float filterVelocity = 0.0f; // 0..1
+    float vibratoCents   = 0.0f; // either way
+    float vibratoHz      = 5.5f;
+    float wobble         = 0.0f; // 0..1
+    float wobbleHz       = 2.0f;
+    float slideMs        = 0.0f;
+};
+
 /**
     Everything SynthInstrumentNode pushes into a SynthVoice once per block.
 
@@ -78,6 +90,8 @@ struct SynthVoiceSettings
     float analog         = 0.0f;
     float filterKeyTrack = 0.0f;
     bool  filterSteep    = false;
+
+    SynthMovement movement;
 
     float outputGain = 1.0f;
 };
@@ -142,12 +156,13 @@ private:
     bool                   releasing_ = false;
 };
 
-/** Where the pitch wheel and the volume are, shared by every voice of a synth.
-    Audio thread only. */
+/** What every voice of a synth shares: where the pitch wheel and the volume
+    are, and the note a new one slides from. Audio thread only. */
 struct SynthPerformance
 {
     double bendRatio = 1.0; // multiplies every oscillator's frequency
     float  gain      = 1.0f;
+    int    slideFromNote = -1; // none
 };
 
 /**
@@ -203,12 +218,13 @@ public:
         filterSteep_       = settings.filterSteep;
         unisonWidth_       = juce::jlimit(0.0f, 1.0f, settings.unisonWidth);
         analog_            = juce::jlimit(0.0f, 1.0f, settings.analog);
+        movement_          = settings.movement;
 
         filterEnabled_     = settings.filterEnabled;
         filter_.setMode((StateVariableFilter::Mode) settings.filterMode);
         baseFilterCutoff_  = settings.filterCutoff;
-        filter_.setCutoff(baseFilterCutoff_ * keyTrackRatio()); // the fast path's only cutoff write; the
-                                               // general path overwrites this every sample
+        filter_.setCutoff(baseFilterCutoff_ * noteCutoffRatio()); // the fast path's only cutoff write unless
+                                               // it wobbles; the general path overwrites this every sample
         filter_.setResonance(settings.filterResonance);
         filterRight_.setMode((StateVariableFilter::Mode) settings.filterMode);
         filterRight_.setResonance(settings.filterResonance);
@@ -241,7 +257,7 @@ public:
         level_     = velocity;
         frequency_ = midiNoteToHertz(midiNote);
         midiNote_  = midiNote;
-        filter_.setCutoff(baseFilterCutoff_ * keyTrackRatio());
+        filter_.setCutoff(baseFilterCutoff_ * noteCutoffRatio());
         adsr_.noteOn();
         filterEnv_.noteOn();
 
@@ -251,6 +267,15 @@ public:
         // oscillators never stop, so a note finds them wherever they are.
         for (auto& p : unisonPhases_)
             p = analog_ > 0.0f ? std::min(1.0, 4.0 * (double) analog_) * random() : 0.0;
+
+        vibratoPhase_ = wobblePhase_ = vibratoDepth_ = 0.0;
+        slideSemitones_ = slideStep_ = 0.0;
+        const int slideSamples = (int) (movement_.slideMs * 0.001 * getSampleRate());
+        if (performance_ != nullptr && performance_->slideFromNote >= 0 && slideSamples > 0)
+        {
+            slideSemitones_ = performance_->slideFromNote - midiNote;
+            slideStep_      = -slideSemitones_ / slideSamples;
+        }
 
         // A new note starts where the wheel already is, rather than sliding there.
         if (performance_ != nullptr)
@@ -307,6 +332,8 @@ public:
         const double unbentIncrement = juce::MathConstants<double>::twoPi * frequency_ / getSampleRate();
         performanceCoeff_ = 1.0 - std::exp(-1.0 / (kPerformanceSmoothSeconds * getSampleRate()));
 
+        const float cutoffRatio = noteCutoffRatio();
+
         const bool useGeneralPath = unisonVoices_ > 1 || subOscEnabled_ || filterEnvAmount_ != 0.0f
                                  || analog_ > 0.0f || (filterEnabled_ && filterSteep_);
 
@@ -317,12 +344,16 @@ public:
                 // Exactly 1 with the wheel and volume at rest, which leaves the
                 // output bit for bit what it was before they existed.
                 advancePerformance();
-                increment_ = unbentIncrement * bendRatio_;
+                increment_ = unbentIncrement * (bendRatio_ * nextPitchRatio());
 
                 const float env = adsr_.getNextSample();
                 float       sample = renderWaveform() * env * level_ * 0.3f * outputGain_ * performanceGain_;
                 if (filterEnabled_)
+                {
+                    if (movement_.wobble > 0.0f)
+                        filter_.setCutoff(std::clamp(baseFilterCutoff_ * cutoffRatio * nextWobbleRatio(), 20.0f, 20000.0f));
                     sample = filter_.processSample(sample);
+                }
 
                 phase_ += increment_;
                 if (phase_ >= juce::MathConstants<double>::twoPi)
@@ -341,12 +372,12 @@ public:
         }
 
         refreshGeneralPathIncrements(numSamples);
-        const bool  stereo   = unisonWidth_ > 0.0f && unisonVoices_ > 1 && output.getNumChannels() >= 2;
-        const float keyRatio = keyTrackRatio();
+        const bool stereo = unisonWidth_ > 0.0f && unisonVoices_ > 1 && output.getNumChannels() >= 2;
 
         for (int i = 0; i < numSamples; ++i)
         {
             advancePerformance();
+            const double pitchRatio = bendRatio_ * nextPitchRatio();
 
             const float env       = adsr_.getNextSample();
             const float filterEnv = filterEnv_.getNextSample();
@@ -356,7 +387,7 @@ public:
             for (int u = 0; u < unisonVoices_; ++u)
             {
                 const float value = Oscillator::sample(oscillatorWaveformFor(waveform_), unisonPhases_[u],
-                                                       unisonIncrements_[u] * bendRatio_);
+                                                       unisonIncrements_[u] * pitchRatio);
                 if (stereo)
                 {
                     oscSum   += value * unisonGainLeft_[u];
@@ -373,7 +404,7 @@ public:
             // In the middle whatever the width: bass from one side is weak bass.
             if (subOscEnabled_)
             {
-                const float sub = subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_ * bendRatio_);
+                const float sub = subOscLevel_ * Oscillator::sample(Oscillator::Waveform::Sine, subPhase_, subIncrement_ * pitchRatio);
                 oscSum   += sub;
                 oscRight += sub;
             }
@@ -384,7 +415,8 @@ public:
             if (filterEnabled_)
             {
                 const float modulatedCutoff =
-                    std::clamp((baseFilterCutoff_ + filterEnvAmount_ * filterEnv) * keyRatio, 20.0f, 20000.0f);
+                    std::clamp((baseFilterCutoff_ + filterEnvAmount_ * filterEnv) * cutoffRatio * nextWobbleRatio(),
+                               20.0f, 20000.0f);
                 filter_.setCutoff(modulatedCutoff);
                 sample = filter_.processSample(sample);
                 if (filterSteep_)
@@ -406,11 +438,11 @@ public:
 
             for (int u = 0; u < unisonVoices_; ++u)
             {
-                unisonPhases_[u] += unisonIncrements_[u] * bendRatio_;
+                unisonPhases_[u] += unisonIncrements_[u] * pitchRatio;
                 if (unisonPhases_[u] >= 1.0)
                     unisonPhases_[u] -= 1.0;
             }
-            subPhase_ += subIncrement_ * bendRatio_;
+            subPhase_ += subIncrement_ * pitchRatio;
             if (subPhase_ >= 1.0)
                 subPhase_ -= 1.0;
 
@@ -462,11 +494,49 @@ private:
         tailPosition_ += count;
     }
 
-    /** How far the note moves the filter: 1 at middle C, or with no tracking. */
-    float keyTrackRatio() const noexcept
+    /** How far this note moves the filter, by its pitch and how hard it was
+        played. 1 at middle C and ordinary velocity, or with neither in use. */
+    float noteCutoffRatio() const noexcept
     {
-        return filterKeyTrack_ > 0.0f
-            ? std::exp2((float) (midiNote_ - 60) / 12.0f * filterKeyTrack_) : 1.0f;
+        float octaves = 0.0f;
+        if (filterKeyTrack_ > 0.0f)
+            octaves += (float) (midiNote_ - 60) / 12.0f * filterKeyTrack_;
+        if (movement_.filterVelocity > 0.0f)
+            octaves += (level_ - kReferenceVelocity) * kVelocityOctaves * movement_.filterVelocity;
+        return octaves != 0.0f ? std::exp2(octaves) : 1.0f;
+    }
+
+    /** One sample of slide and vibrato. Exactly 1 when there is neither. */
+    double nextPitchRatio() noexcept
+    {
+        double semitones = slideSemitones_;
+        if (slideSemitones_ != 0.0)
+        {
+            const double next = slideSemitones_ + slideStep_;
+            slideSemitones_ = next * slideSemitones_ > 0.0 ? next : 0.0; // there, and no further
+        }
+
+        // Eased in, as a player would: a note that wobbles from the first instant
+        // sounds out of tune rather than sung.
+        vibratoDepth_ = std::min(1.0, vibratoDepth_ + 1.0 / (kVibratoEaseSeconds * getSampleRate()));
+        if (movement_.vibratoCents > 0.0f)
+            semitones += movement_.vibratoCents / 100.0 * vibratoDepth_ * nextSwing(vibratoPhase_, movement_.vibratoHz);
+        return semitones != 0.0 ? std::exp2(semitones / 12.0) : 1.0;
+    }
+
+    float nextWobbleRatio() noexcept
+    {
+        return movement_.wobble > 0.0f
+            ? (float) std::exp2(movement_.wobble * kWobbleOctaves * nextSwing(wobblePhase_, movement_.wobbleHz)) : 1.0f;
+    }
+
+    /** A slow sine, one sample on. */
+    double nextSwing(double& phase, float hz) const noexcept
+    {
+        const double value = std::sin(juce::MathConstants<double>::twoPi * phase);
+        phase += hz / getSampleRate();
+        phase -= std::floor(phase);
+        return value;
     }
 
     double random() noexcept // 0..1
@@ -612,6 +682,17 @@ private:
     bool                   filterSteep_    = false;
     float                  filterKeyTrack_ = 0.0f;
     int                    midiNote_       = 60;
+
+    static constexpr float  kReferenceVelocity  = 0.8f; // what a drawn note has
+    static constexpr float  kVelocityOctaves    = 5.0f; // one up at full strength, four down at nothing
+    static constexpr double kWobbleOctaves      = 2.5;  // either way
+    static constexpr double kVibratoEaseSeconds = 0.4;
+    SynthMovement movement_;
+    double        vibratoPhase_   = 0.0; // 0..1, as is the next
+    double        wobblePhase_    = 0.0;
+    double        vibratoDepth_   = 0.0;
+    double        slideSemitones_ = 0.0; // still to go
+    double        slideStep_      = 0.0;
 
     NoteEnvelope filterEnv_;
     float      filterEnvAmount_ = 0.0f;

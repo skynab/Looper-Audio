@@ -167,6 +167,7 @@ TEST_CASE("Every synth setting at once stays finite and bounded", "[engine][synt
         s.setFilterEnvDecayMs(300.0f);
         s.setFilterEnvSustain(0.0f);
         s.setCharacter(1.0f, 1.0f, 1.0f, true);
+        s.setMovement({ 1.0f, 100.0f, 12.0f, 1.0f, 20.0f, 1000.0f });
     });
     const float peak = audio.getMagnitude(0, audio.getNumSamples());
     REQUIRE(std::isfinite(peak));
@@ -263,6 +264,153 @@ TEST_CASE("Notes cut off to make room for new ones do not click", "[engine][synt
     }
     INFO("corner " << sharpestCorner(out));
     REQUIRE(sharpestCorner(out) < 0.02f);
+}
+
+namespace
+{
+    struct Played { int ms, note; float velocity; int lengthMs; };
+
+    juce::AudioBuffer<float> perform(const std::vector<Played>& notes, int totalMs, const engine::SynthMovement& movement,
+                                     const std::function<void(engine::SynthInstrumentNode&)>& setUp = [](auto&) {})
+    {
+        engine::SynthInstrumentNode synth;
+        synth.prepare(kRate, 512);
+        synth.setAttackMs(1.0f);
+        synth.setSustain(1.0f);
+        synth.setReleaseMs(5.0f);
+        synth.setMovement(movement);
+        setUp(synth);
+
+        juce::AudioBuffer<float> out(2, totalMs / 10 * 441);
+        out.clear();
+        for (int block = 0; block < totalMs / 10; ++block)
+        {
+            juce::MidiBuffer midi;
+            for (const auto& n : notes)
+            {
+                if (n.ms / 10 == block)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, n.note, n.velocity), 0);
+                if ((n.ms + n.lengthMs) / 10 == block)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, n.note), 0);
+            }
+            juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), 2, block * 441, 441);
+            engine::ProcessContext   context;
+            synth.process(view, midi, context);
+        }
+        return out;
+    }
+
+    /** The pitch of a lone sine around @p ms, as a MIDI note, from the time
+        between its first and last upward zero crossings. */
+    double noteAt(const juce::AudioBuffer<float>& audio, int ms, int spanMs = 20)
+    {
+        const float* x     = audio.getReadPointer(0);
+        const int    begin = (int) ((ms - spanMs / 2) * kRate / 1000.0), end = begin + (int) (spanMs * kRate / 1000.0);
+        double       first = -1.0, last = -1.0;
+        int          cycles = -1;
+        for (int i = begin; i < end; ++i)
+            if (x[i] <= 0.0f && x[i + 1] > 0.0f)
+            {
+                last = i + x[i] / (x[i] - x[i + 1]);
+                if (first < 0.0)
+                    first = last;
+                ++cycles;
+            }
+        return cycles > 0 ? 69.0 + 12.0 * std::log2(cycles * kRate / (last - first) / 440.0) : 0.0;
+    }
+
+    void filteredSaw(engine::SynthInstrumentNode& s)
+    {
+        s.setWaveform(1);
+        s.setFilterEnabled(true);
+        s.setFilterCutoff(800.0f);
+    }
+
+    /** The general path: everything here has to work in both. */
+    void withSub(engine::SynthInstrumentNode& s)
+    {
+        filteredSaw(s);
+        s.setSubOscEnabled(true);
+        s.setSubOscLevel(0.0f);
+    }
+}
+
+TEST_CASE("Playing harder opens the synth's filter", "[engine][synth]")
+{
+    for (const auto& setUp : { filteredSaw, withSub })
+    {
+        // The eighth partial against the first, so loudness doesn't count.
+        const auto brightness = [&](float velocity, float amount)
+        {
+            const auto audio = perform({ { 0, 57, velocity, 900 } }, 1000, { amount }, setUp);
+            return decibels(strengthAt(audio, 1760.0) / strengthAt(audio, 220.0));
+        };
+        REQUIRE(std::abs(brightness(1.0f, 0.0f) - brightness(0.3f, 0.0f)) < 0.1);
+        REQUIRE(std::abs(brightness(0.8f, 1.0f) - brightness(0.8f, 0.0f)) < 0.5); // MIDI rounds 0.8
+        REQUIRE(brightness(1.0f, 1.0f) > brightness(0.8f, 1.0f) + 4.0);
+        REQUIRE(brightness(0.4f, 1.0f) < brightness(0.8f, 1.0f) - 10.0);
+    }
+}
+
+TEST_CASE("Vibrato grows as the note is held, and stays in tune", "[engine][synth]")
+{
+    const auto audio = perform({ { 0, 81, 0.8f, 1900 } }, 2000, { 0.0f, 50.0f, 5.0f });
+    const auto range = [&](int fromMs, int toMs)
+    {
+        double low = 200.0, high = 0.0;
+        for (int ms = fromMs; ms <= toMs; ms += 5)
+        {
+            low  = std::min(low, noteAt(audio, ms, 10));
+            high = std::max(high, noteAt(audio, ms, 10));
+        }
+        return juce::Range<double>(low, high);
+    };
+    const auto settled = range(1000, 1800);
+    INFO(settled.getStart() << " to " << settled.getEnd());
+    REQUIRE(std::abs(settled.getEnd() - 81.5) < 0.05);
+    REQUIRE(std::abs(settled.getStart() - 80.5) < 0.05);
+    REQUIRE(range(10, 90).getLength() < 0.2);
+}
+
+TEST_CASE("The filter wobbles at the rate asked for", "[engine][synth]")
+{
+    for (const auto& setUp : { filteredSaw, withSub })
+    {
+        // Four a second opens it at 1/16s into each quarter and shuts it at 3/16s.
+        const auto audio = perform({ { 0, 57, 0.8f, 1900 } }, 2000, { 0.0f, 0.0f, 5.5f, 0.6f, 4.0f }, setUp);
+        const auto high  = [&](int ms) { return strengthAt(audio, 2200.0, ms * 441 / 10 - 1000, 2000); };
+        for (const int start : { 500, 750, 1000, 1500 })
+            REQUIRE(decibels(high(start + 62) / high(start + 187)) > 12.0);
+        REQUIRE(std::abs(decibels(high(562) / high(1562))) < 1.0);
+    }
+}
+
+TEST_CASE("Notes slide from the one before", "[engine][synth]")
+{
+    const engine::SynthMovement slide { 0.0f, 0.0f, 5.5f, 0.0f, 2.0f, 200.0f };
+    const auto audio = perform({ { 0, 69, 0.8f, 490 }, { 500, 81, 0.8f, 490 } }, 1000, slide);
+
+    REQUIRE(std::abs(noteAt(audio, 30) - 69.0) < 0.05); // nothing to slide from
+    REQUIRE(std::abs(noteAt(audio, 600) - 75.0) < 0.3); // half way
+    REQUIRE(std::abs(noteAt(audio, 750) - 81.0) < 0.02);
+
+    const auto off = perform({ { 0, 69, 0.8f, 490 }, { 500, 81, 0.8f, 490 } }, 1000, {});
+    REQUIRE(std::abs(noteAt(off, 530) - 81.0) < 0.05);
+
+    // After a real silence it starts afresh.
+    const auto later = perform({ { 0, 69, 0.8f, 100 }, { 800, 81, 0.8f, 190 } }, 1000, slide);
+    REQUIRE(std::abs(noteAt(later, 830) - 81.0) < 0.05);
+}
+
+TEST_CASE("The notes of a chord do not slide from each other", "[engine][synth]")
+{
+    // The same note twice, then a loosely played chord that includes it: that
+    // note has nowhere to slide, so it is at full strength from the start.
+    const engine::SynthMovement slide { 0.0f, 0.0f, 5.5f, 0.0f, 2.0f, 400.0f };
+    const auto audio  = perform({ { 0, 69, 0.8f, 490 }, { 500, 88, 0.8f, 490 }, { 520, 69, 0.8f, 470 } }, 1000, slide);
+    const auto steady = perform({ { 0, 69, 0.8f, 490 }, { 500, 88, 0.8f, 490 }, { 520, 69, 0.8f, 470 } }, 1000, {});
+    const int  from   = 540 * 441 / 10;
+    REQUIRE(std::abs(decibels(strengthAt(audio, 440.0, from, 4000) / strengthAt(steady, 440.0, from, 4000))) < 2.0);
 }
 
 TEST_CASE("Changing the reverb type while it rings does not click", "[engine][reverb]")

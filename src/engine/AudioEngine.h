@@ -468,6 +468,7 @@ public:
     void setTrackSynthUnisonVoices(int index, int voices);
     void setTrackSynthUnisonDetuneCents(int index, float cents);
     void setTrackSynthCharacter(int index, float unisonWidth, float analog, float filterKeyTrack, bool filterSteep);
+    void setTrackSynthMovement(int index, const SynthMovement& movement);
 
     /** Replaces a track's insert chain with nodes of these kinds, in order.
         Structural only: rebuilding allocates (on this thread) and resets every

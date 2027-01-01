@@ -2992,6 +2992,7 @@ int main(int argc, char** argv)
                 track.synth.setUnisonVoices(s.unisonVoices);
                 track.synth.setUnisonDetuneCents(s.unisonDetuneCents);
                 track.synth.setCharacter(s.unisonWidth, s.analog, s.filterKeyTrack, s.filterSteep);
+                track.synth.setMovement({ s.filterVelocity, s.vibratoCents, s.vibratoHz, s.wobble, s.wobbleHz, s.slideMs });
 
                 auto chain = std::make_unique<EffectChain>();
                 for (const auto& slot : preset.effectChain)

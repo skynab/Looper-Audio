@@ -130,8 +130,10 @@ namespace looper::model
           MIDI controller's knobs move.
       54  A file beneath the project's own folder is written relative to it.
           No record changes, but an older build would look for it in the wrong
-          place. Older files hold full paths, which are still read. */
-inline constexpr int kFormatVersion = 54;
+          place. Older files hold full paths, which are still read.
+      55  SYNTH gains velocity to filter, vibrato, wobble and slide. Older files
+          have none of them, so their synths sound as they did. */
+inline constexpr int kFormatVersion = 55;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -369,7 +371,13 @@ inline std::string serialize(const Song& song)
             << detail::num((double) synth.unisonWidth) << " "
             << detail::num((double) synth.analog) << " "
             << detail::num((double) synth.filterKeyTrack) << " "
-            << (synth.filterSteep ? 1 : 0) << "\n";
+            << (synth.filterSteep ? 1 : 0) << " "
+            << detail::num((double) synth.filterVelocity) << " "
+            << detail::num((double) synth.vibratoCents) << " "
+            << detail::num((double) synth.vibratoHz) << " "
+            << detail::num((double) synth.wobble) << " "
+            << detail::num((double) synth.wobbleHz) << " "
+            << detail::num((double) synth.slideMs) << "\n";
 
         const auto& guitar = track.guitarSettings;
         out << "GUITAR";
@@ -1079,11 +1087,14 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double unisonDetuneCents = 12.0;
             double unisonWidth = 0.0, analog = 0.0, filterKeyTrack = 0.0; // absent before these existed
             int    filterSteep = 0;
+            double filterVelocity = 0.0, vibratoCents = 0.0, vibratoHz = 5.5; // nor these
+            double wobble = 0.0, wobbleHz = 2.0, slideMs = 0.0;
             ss >> waveform >> attackMs >> decayMs >> sustain >> releaseMs
                >> filterEnabled >> filterMode >> filterCutoff >> filterResonance >> gainDb
                >> filterEnvAmount >> filterEnvAttackMs >> filterEnvDecayMs >> filterEnvSustain >> filterEnvReleaseMs
                >> subOscEnabled >> subOscLevel >> unisonVoices >> unisonDetuneCents
-               >> unisonWidth >> analog >> filterKeyTrack >> filterSteep;
+               >> unisonWidth >> analog >> filterKeyTrack >> filterSteep
+               >> filterVelocity >> vibratoCents >> vibratoHz >> wobble >> wobbleHz >> slideMs;
             track.synthSettings.waveform        = waveform;
             track.synthSettings.attackMs        = (float) attackMs;
             track.synthSettings.decayMs         = (float) decayMs;
@@ -1107,6 +1118,12 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             track.synthSettings.analog = (float) analog;
             track.synthSettings.filterKeyTrack = (float) filterKeyTrack;
             track.synthSettings.filterSteep = filterSteep != 0;
+            track.synthSettings.filterVelocity = (float) filterVelocity;
+            track.synthSettings.vibratoCents = (float) vibratoCents;
+            track.synthSettings.vibratoHz = (float) vibratoHz;
+            track.synthSettings.wobble = (float) wobble;
+            track.synthSettings.wobbleHz = (float) wobbleHz;
+            track.synthSettings.slideMs = (float) slideMs;
         }
 
         if (readTagged("GUITAR", rest)) // added in v19; older files keep the defaults

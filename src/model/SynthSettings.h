@@ -57,6 +57,15 @@ struct SynthSettings
     float filterKeyTrack = 0.0f;  // 0..1: how far the cutoff follows the note; 1 = octave for octave
     bool  filterSteep    = false; // 24dB an octave rather than 12
 
+    // How it responds to playing, and moves while a note is held. Off by default
+    // for the same reason. The rates do nothing until their depth is turned up.
+    float filterVelocity = 0.0f; // 0..1: how far playing harder opens the filter; a drawn note (0.8) leaves it be
+    float vibratoCents   = 0.0f; // pitch wobble either way, eased in over each note
+    float vibratoHz      = 5.5f;
+    float wobble         = 0.0f; // 0..1: how far the cutoff swings, up to 2.5 octaves either way
+    float wobbleHz       = 2.0f;
+    float slideMs        = 0.0f; // how long a note takes to slide from the last one; 0 = it doesn't
+
     bool operator==(const SynthSettings&) const = default;
 };
 

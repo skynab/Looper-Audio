@@ -273,8 +273,6 @@ public:
         layoutRows(Section::Oscillator, left, lineHeight);
         ampHeader_.setBounds(left.removeFromTop(lineHeight));
         layoutRows(Section::Amp, left, lineHeight);
-        outputHeader_.setBounds(left.removeFromTop(lineHeight));
-        layoutRows(Section::Output, left, lineHeight);
 
         filterHeader_.setBounds(right.removeFromTop(lineHeight));
         auto      filterRow = right.removeFromTop(lineHeight);
@@ -285,6 +283,8 @@ public:
         layoutRows(Section::Filter, right, lineHeight);
         filterEnvHeader_.setBounds(right.removeFromTop(lineHeight));
         layoutRows(Section::FilterEnvelope, right, lineHeight);
+        outputHeader_.setBounds(right.removeFromTop(lineHeight));
+        layoutRows(Section::Output, right, lineHeight);
     }
 
 private:
@@ -322,7 +322,7 @@ private:
         s.subOscLevel   = (float) value;
     }
 
-    static constexpr std::array<Row, 18> kRows {{
+    static constexpr std::array<Row, 24> kRows {{
         { Section::Oscillator, "Voices", "Copies of the oscillator on every note - more is thicker",
           1.0, 7.0, 1.0, 1.0, 0.0, "", getVoices, setVoices },
         { Section::Oscillator, "Detune", "How far apart the copies are tuned (needs two or more voices)",
@@ -333,6 +333,12 @@ private:
           0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::analog>, setField<&S::analog> },
         { Section::Oscillator, "Sub", "A pure tone an octave below, for weight",
           0.0, 100.0, 1.0, 100.0, 0.0, " %", getSub, setSub },
+        { Section::Oscillator, "Slide", "How long each note takes to slide from the one before - 0 is off",
+          0.0, 1000.0, 1.0, 1.0, 150.0, " ms", getField<&S::slideMs>, setField<&S::slideMs> },
+        { Section::Oscillator, "Vibrato", "How far the pitch wavers, growing as the note is held",
+          0.0, 100.0, 1.0, 1.0, 25.0, " cents", getField<&S::vibratoCents>, setField<&S::vibratoCents> },
+        { Section::Oscillator, "Vib rate", "How fast the vibrato is",
+          0.1, 12.0, 0.1, 1.0, 0.0, " Hz", getField<&S::vibratoHz>, setField<&S::vibratoHz> },
 
         { Section::Amp, "Attack", "How long the note takes to reach full volume",
           0.0, 2000.0, 1.0, 1.0, 200.0, " ms", getField<&S::attackMs>, setField<&S::attackMs> },
@@ -352,6 +358,12 @@ private:
           0.1, 5.0, 0.01, 1.0, 0.0, " Q", getField<&S::filterResonance>, setField<&S::filterResonance> },
         { Section::Filter, "Key track", "How far the cutoff follows the note, so high notes stay as bright as low ones",
           0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::filterKeyTrack>, setField<&S::filterKeyTrack> },
+        { Section::Filter, "Velocity", "How much playing harder opens the filter, and softer closes it",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::filterVelocity>, setField<&S::filterVelocity> },
+        { Section::Filter, "Wobble", "How far the cutoff swings up and down while a note is held",
+          0.0, 100.0, 1.0, 100.0, 0.0, " %", getField<&S::wobble>, setField<&S::wobble> },
+        { Section::Filter, "Wob rate", "How fast the wobble is",
+          0.1, 20.0, 0.1, 1.0, 4.0, " Hz", getField<&S::wobbleHz>, setField<&S::wobbleHz> },
 
         { Section::FilterEnvelope, "Amount", "How far each note sweeps the cutoff, up or down",
           -10000.0, 10000.0, 10.0, 1.0, 0.0, " Hz", getField<&S::filterEnvAmount>, setField<&S::filterEnvAmount> },
@@ -366,8 +378,8 @@ private:
     }};
 
     // Lines in each column: headers and dropdowns, plus that column's sliders.
-    static constexpr int kLeftLines  = 4 + 10;
-    static constexpr int kRightLines = 3 + 8;
+    static constexpr int kLeftLines  = 3 + 12;
+    static constexpr int kRightLines = 4 + 12;
 
     void setupSectionHeader(juce::Label& label, const juce::String& text)
     {
@@ -507,8 +519,8 @@ private:
 
     juce::Label       outputHeader_;
 
-    std::array<juce::Slider, 18> sliders_;
-    std::array<juce::Label, 18>  labels_;
+    std::array<juce::Slider, kRows.size()> sliders_;
+    std::array<juce::Label, kRows.size()>  labels_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SynthEditor)
 };

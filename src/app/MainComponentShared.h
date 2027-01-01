@@ -45,6 +45,12 @@ inline constexpr int kNumTimeSignatures = (int) (sizeof(kTimeSignatures) / sizeo
 
 using Cmd = engine::EngineCommand::Type;
 
+/** The engine's half of a synth's settings for velocity, vibrato, wobble and slide. */
+inline engine::SynthMovement movementOf(const model::SynthSettings& s)
+{
+    return { s.filterVelocity, s.vibratoCents, s.vibratoHz, s.wobble, s.wobbleHz, s.slideMs };
+}
+
 /** Which of the piano roll's lanes do anything on a track of @p type. */
 inline std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
 {

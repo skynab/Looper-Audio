@@ -42,7 +42,7 @@ public:
     void prepare(double sampleRate, int /*maxBlockSize*/) override
     {
         synth_.setCurrentPlaybackSampleRate(sampleRate);
-        synth_.performance = {};
+        synth_.resetPerformance();
     }
 
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, const ProcessContext& /*context*/) override
@@ -82,6 +82,16 @@ public:
         filterSteep_.store(filterSteep, std::memory_order_relaxed);
     }
 
+    void setMovement(const SynthMovement& m)
+    {
+        filterVelocity_.store(m.filterVelocity, std::memory_order_relaxed);
+        vibratoCents_.store(m.vibratoCents, std::memory_order_relaxed);
+        vibratoHz_.store(m.vibratoHz, std::memory_order_relaxed);
+        wobble_.store(m.wobble, std::memory_order_relaxed);
+        wobbleHz_.store(m.wobbleHz, std::memory_order_relaxed);
+        slideMs_.store(m.slideMs, std::memory_order_relaxed);
+    }
+
 private:
     void refreshVoiceSettings()
     {
@@ -114,6 +124,13 @@ private:
         settings.filterKeyTrack = filterKeyTrack_.load(std::memory_order_relaxed);
         settings.filterSteep    = filterSteep_.load(std::memory_order_relaxed);
 
+        settings.movement = { filterVelocity_.load(std::memory_order_relaxed),
+                              vibratoCents_.load(std::memory_order_relaxed),
+                              vibratoHz_.load(std::memory_order_relaxed),
+                              wobble_.load(std::memory_order_relaxed),
+                              wobbleHz_.load(std::memory_order_relaxed),
+                              slideMs_.load(std::memory_order_relaxed) };
+
         settings.outputGain = juce::Decibels::decibelsToGain(gainDb_.load(std::memory_order_relaxed));
 
         for (int i = 0; i < synth_.getNumVoices(); ++i)
@@ -127,6 +144,42 @@ private:
     struct BendableSynthesiser final : juce::Synthesiser
     {
         SynthPerformance performance;
+
+        void resetPerformance() noexcept
+        {
+            performance = {};
+            latestNote_ = -1;
+        }
+
+        void noteOn(int midiChannel, int midiNoteNumber, float velocity) override
+        {
+            // The notes of a chord all slide from what came before it, not
+            // from each other, even when they aren't played quite together.
+            if (secondsSinceNote_ > kChordSeconds)
+                performance.slideFromNote = latestNote_;
+            juce::Synthesiser::noteOn(midiChannel, midiNoteNumber, velocity);
+            latestNote_       = midiNoteNumber;
+            secondsSinceNote_ = 0.0;
+        }
+
+        using juce::Synthesiser::renderVoices;
+        void renderVoices(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) override
+        {
+            bool sounding = false;
+            for (auto* voice : voices)
+                sounding = sounding || voice->isVoiceActive();
+
+            const double seconds = numSamples / getSampleRate();
+            secondsSinceNote_ += seconds;
+            silentSeconds_ = sounding ? 0.0 : silentSeconds_ + seconds;
+
+            // After a real gap a note starts afresh, so a song doesn't open by
+            // sliding from wherever it was last stopped.
+            if (silentSeconds_ > kForgetSeconds)
+                latestNote_ = -1;
+
+            juce::Synthesiser::renderVoices(buffer, startSample, numSamples);
+        }
 
         void handlePitchWheel(int, int wheelValue) override
         {
@@ -144,6 +197,13 @@ private:
             }
             juce::Synthesiser::handleController(midiChannel, controllerNumber, controllerValue);
         }
+
+    private:
+        static constexpr double kChordSeconds  = 0.03;
+        static constexpr double kForgetSeconds = 0.5;
+        int    latestNote_       = -1;
+        double secondsSinceNote_ = 1.0;
+        double silentSeconds_    = 0.0;
     };
 
     // Notes in their release count too, so chords on a slow pad add up fast.
@@ -174,6 +234,12 @@ private:
     std::atomic<float> analog_             { 0.0f };
     std::atomic<float> filterKeyTrack_     { 0.0f };
     std::atomic<bool>  filterSteep_        { false };
+    std::atomic<float> filterVelocity_     { 0.0f };
+    std::atomic<float> vibratoCents_       { 0.0f };
+    std::atomic<float> vibratoHz_          { 5.5f };
+    std::atomic<float> wobble_             { 0.0f };
+    std::atomic<float> wobbleHz_           { 2.0f };
+    std::atomic<float> slideMs_            { 0.0f };
 };
 
 } // namespace looper::engine

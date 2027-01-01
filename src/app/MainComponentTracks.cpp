@@ -991,6 +991,7 @@ void MainComponent::setTrackSynthSettings(const model::SynthSettings& settings)
     engine_.setTrackSynthUnisonVoices(index, settings.unisonVoices);
     engine_.setTrackSynthUnisonDetuneCents(index, settings.unisonDetuneCents);
     engine_.setTrackSynthCharacter(index, settings.unisonWidth, settings.analog, settings.filterKeyTrack, settings.filterSteep);
+    engine_.setTrackSynthMovement(index, movementOf(settings));
 }
 
 /** Briefly sounds @p noteNumber through whichever track is currently armed —

@@ -769,6 +769,12 @@ void AudioEngine::setTrackSynthCharacter(int index, float unisonWidth, float ana
         tracks_[(size_t) index].synth.setCharacter(unisonWidth, analog, filterKeyTrack, filterSteep);
 }
 
+void AudioEngine::setTrackSynthMovement(int index, const SynthMovement& movement)
+{
+    if (index >= 0 && index < kMaxTracks)
+        tracks_[(size_t) index].synth.setMovement(movement);
+}
+
 void AudioEngine::rebuildTrackEffectChain(int index, bool keepPluginSettings)
 {
     if (index < 0 || index >= kMaxTracks)

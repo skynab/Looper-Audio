@@ -21,6 +21,12 @@ namespace
         preset.synth.filterCutoff    = 2500.0f;
         preset.synth.filterResonance = 1.2f;
         preset.synth.gainDb          = -3.0f;
+        preset.synth.filterVelocity  = 0.6f;
+        preset.synth.vibratoCents    = 20.0f;
+        preset.synth.vibratoHz       = 6.5f;
+        preset.synth.wobble          = 0.4f;
+        preset.synth.wobbleHz        = 3.0f;
+        preset.synth.slideMs         = 90.0f;
 
         EffectSlot drive;
         drive.kind           = EffectKind::Drive;
