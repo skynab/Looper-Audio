@@ -411,6 +411,13 @@ public:
             return;
         }
 
+        if (techniquesOffered_ && e.mods.isPopupMenu())
+        {
+            if (const int clicked = onGrid ? noteIndexAtCell(row, step) : -1; clicked >= 0)
+                showTechniqueMenu(clicked);
+            return;
+        }
+
         clearSelection();
 
         if (! onGrid)
@@ -560,6 +567,12 @@ public:
         if (key.getModifiers().getRawFlags() == 0 && key.getTextCharacter() == 'm')
             return togglePalmMuteOnSelection();
 
+        // And a letter for each of the guitar's other techniques, on a guitar.
+        if (techniquesOffered_ && key.getModifiers().getRawFlags() == 0)
+            for (const auto& technique : kTechniques)
+                if (technique.key != 0 && key.getTextCharacter() == (juce::juce_wchar) technique.key)
+                    return toggleArticulationOnSelection(technique.articulation);
+
         if (! key.isKeyCode(juce::KeyPress::deleteKey)
             && ! key.isKeyCode(juce::KeyPress::backspaceKey))
             return false;
@@ -586,23 +599,34 @@ public:
         one step. Returns false with nothing selected, which leaves the key
         unconsumed rather than silently doing nothing to everything.
     */
-    bool togglePalmMuteOnSelection()
+    bool togglePalmMuteOnSelection() { return toggleArticulationOnSelection(engine::Articulation::PalmMute); }
+
+    /** The same for any technique. */
+    bool toggleArticulationOnSelection(engine::Articulation articulation)
     {
         if (selection_.empty())
             return false;
 
-        bool anyOpen = false;
+        bool anyWithout = false;
         for (int index : selection_)
             if (juce::isPositiveAndBelow(index, (int) pattern_.notes.size())
-                && pattern_.notes[(size_t) index].articulation
-                                          == engine::Articulation::Normal)
-                anyOpen = true;
+                && pattern_.notes[(size_t) index].articulation != articulation)
+                anyWithout = true;
 
-        const auto wanted = anyOpen ? engine::Articulation::PalmMute
-                                    : engine::Articulation::Normal;
+        setArticulation(std::vector<int>(selection_.begin(), selection_.end()),
+                        anyWithout ? articulation : engine::Articulation::Normal);
+        return true;
+    }
 
+    /** Whether the track plays techniques other than palm muting: offers them
+        on the right-click menu of a note, and as keys. */
+    void setTechniquesOffered(bool offered) { techniquesOffered_ = offered; }
+
+    /** Changes how these notes are played, as one edit. */
+    void setArticulation(const std::vector<int>& indices, engine::Articulation wanted)
+    {
         bool changed = false;
-        for (int index : selection_)
+        for (int index : indices)
         {
             if (! juce::isPositiveAndBelow(index, (int) pattern_.notes.size()))
                 continue;
@@ -621,8 +645,6 @@ public:
             if (onChange)
                 onChange(pattern_);
         }
-
-        return true;
     }
 
     /** Fired after a Delete keystroke, with how many notes went — zero
@@ -764,13 +786,14 @@ public:
                                                geometry_.yForRow(row, h) + 1.0f,
                                                (float) spanOf(n) * cw - 2.0f, ch - 2.0f);
             const bool palmMuted = n.articulation == engine::Articulation::PalmMute;
+            const auto* technique = techniqueFor(n.articulation);
 
             // A muted note is a different *colour*, not a dimmer green: green's
             // brightness already carries velocity, so shading it would make a
             // quiet open note and a loud chug look the same. Orange reads as a
             // different kind of note at a glance, which is the whole reason
             // this is a visible flag rather than a velocity trick.
-            g.setColour((palmMuted ? juce::Colours::orange : juce::Colours::limegreen)
+            g.setColour((technique != nullptr ? juce::Colour(technique->colour) : juce::Colours::limegreen)
                             .withAlpha(0.4f + 0.6f * juce::jlimit(0.0f, 1.0f, n.velocity)));
             g.fillRect(block);
 
@@ -780,6 +803,14 @@ public:
                 // without relying on colour alone.
                 g.setColour(juce::Colours::black.withAlpha(0.55f));
                 g.fillRect(block.withSizeKeepingCentre(block.getWidth() * 0.7f, 2.0f));
+            }
+            else if (technique != nullptr && block.getHeight() >= 7.0f)
+            {
+                // The others say which they are by the letter that sets them.
+                g.setColour(juce::Colours::black.withAlpha(0.8f));
+                g.setFont(juce::FontOptions(juce::jmin(13.0f, block.getHeight()), juce::Font::bold));
+                g.drawText(juce::String::charToString((juce::juce_wchar) technique->key).toUpperCase(),
+                           block, juce::Justification::centred, false);
             }
 
             if (isSelected((int) i))
@@ -1033,6 +1064,58 @@ private:
         return false;
     }
 
+    struct Technique
+    {
+        engine::Articulation articulation;
+        const char*          name;
+        char                 key;
+        juce::uint32         colour;
+    };
+
+    static constexpr Technique kTechniques[] = {
+        { engine::Articulation::PalmMute, "Palm mute",           'm', 0xffffa500 },
+        { engine::Articulation::Slide,    "Slide from last note", 's', 0xff4fc3f7 },
+        { engine::Articulation::Bend,     "Bend up to note",     'b', 0xffba68c8 },
+        { engine::Articulation::Vibrato,  "Vibrato",             'v', 0xffff8a80 },
+        { engine::Articulation::Harmonic, "Harmonic",            'h', 0xfffff176 },
+        { engine::Articulation::DeadNote, "Dead note",           'x', 0xffb0bec5 },
+    };
+
+    static const Technique* techniqueFor(engine::Articulation articulation)
+    {
+        for (const auto& technique : kTechniques)
+            if (technique.articulation == articulation)
+                return &technique;
+        return nullptr;
+    }
+
+    /** For the note clicked, or the whole selection if it is part of one. */
+    void showTechniqueMenu(int clicked)
+    {
+        if (! isSelected(clicked))
+        {
+            clearSelection();
+            toggleSelected(clicked);
+            repaint();
+        }
+
+        const auto      now = pattern_.notes[(size_t) clicked].articulation;
+        juce::PopupMenu menu;
+        menu.addItem(1, "Normal", true, now == engine::Articulation::Normal);
+        for (const auto& technique : kTechniques)
+            menu.addItem(1 + (int) technique.articulation,
+                         juce::String(technique.name) + "  (" + juce::String::charToString((juce::juce_wchar) technique.key).toUpperCase() + ")",
+                         true, now == technique.articulation);
+
+        juce::Component::SafePointer<PianoRoll> safeThis(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safeThis](int choice)
+        {
+            if (safeThis != nullptr && choice > 0)
+                safeThis->setArticulation({ safeThis->selection_.begin(), safeThis->selection_.end() },
+                                          engine::articulationFrom(choice - 1));
+        });
+    }
+
     void showLaneMenu()
     {
         juce::PopupMenu menu;
@@ -1059,6 +1142,8 @@ private:
                 safeThis->setLane(safeThis->lanes_[(size_t) (choice - 1)]);
         });
     }
+
+    bool techniquesOffered_ = false;
 
     float laneHeight() const { return (float) getHeight() - (float) kTrackHeaderHeight - velocityLaneTop(); }
 

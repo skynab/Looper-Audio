@@ -134,8 +134,10 @@ namespace looper::model
       55  SYNTH gains velocity to filter, vibrato, wobble and slide. Older files
           have none of them, so their synths sound as they did.
       56  SYNTH gains pulse width, noise, a second oscillator and FM, silent in
-          older files. */
-inline constexpr int kFormatVersion = 56;
+          older files.
+      57  A note's articulation can be a slide, vibrato, harmonic, dead note or
+          bend. No record changes, but an older build would play them plain. */
+inline constexpr int kFormatVersion = 57;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -686,9 +688,7 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             // articulation this build has never heard of, and playing such a
             // note normally is better than playing it as whatever that integer
             // happens to alias to.
-            note.articulation = articulation == (int) engine::Articulation::PalmMute
-                                    ? engine::Articulation::PalmMute
-                                    : engine::Articulation::Normal;
+            note.articulation = engine::articulationFrom(articulation);
 
             clip.pattern.notes.push_back(note);
         }

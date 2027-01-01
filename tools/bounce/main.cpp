@@ -2605,8 +2605,9 @@ int main(int argc, char** argv)
          && stiff.getRMSLevel(0, 0, stiff.getNumSamples()) > 0.001f
          && difference > 1.0;
 
-        // --- Coupling. A struck chord leaves energy circulating between the
-        // strings, so the tail carries more than it does uncoupled.
+        // --- Coupling. Energy passes between the strings, so the tail is
+        // different but holds no more than it did. This once asked for a louder
+        // tail, and so passed for strings that were growing without end.
         const auto coupled   = renderGuitar(1.0f, 0.0f, true);
         const auto uncoupled = renderGuitar(0.0f, 0.0f, true);
 
@@ -2616,8 +2617,16 @@ int main(int argc, char** argv)
         const float coupledTail   = coupled.getRMSLevel(0, tailFrom, tailCount);
         const float uncoupledTail = uncoupled.getRMSLevel(0, tailFrom, tailCount);
 
+        double changed = 0.0;
+        for (int i = tailFrom; i < tailFrom + tailCount; ++i)
+            changed += std::pow((double) coupled.getSample(0, i) - uncoupled.getSample(0, i), 2.0);
+        const double changedRms = std::sqrt(changed / tailCount);
+        std::cout << "guitar coupling: tail " << uncoupledTail << " -> " << coupledTail << ", changed by " << changedRms << "\n";
+
         guitarStringsCouple = uncoupledTail > 1.0e-6f
-                           && coupledTail > uncoupledTail * 1.02f;
+                           && changedRms > uncoupledTail * 0.05f
+                           && coupledTail < uncoupledTail * 1.5f
+                           && coupledTail > uncoupledTail * 0.5f;
     }
 
     // Group bus: a track that receives instead of generating (TrackType::Bus).

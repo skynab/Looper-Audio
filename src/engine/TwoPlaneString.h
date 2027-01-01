@@ -64,10 +64,22 @@ public:
         across_.refret(acrossHz(hz), velocity);
     }
 
+    void slideTo(double hz) noexcept
+    {
+        towards_.slideTo(hz);
+        across_.slideTo(acrossHz(hz));
+    }
+
+    float level() const noexcept { return towards_.level(); }
+
+    void setPickNoise(float amount) noexcept     { both([=](GuitarString& s) { s.setPickNoise(amount); }); }
     void pluck(float velocity) noexcept          { both([=](GuitarString& s) { s.pluck(velocity); }); }
     void setBend(double ratio, int n) noexcept   { both([=](GuitarString& s) { s.setBend(ratio, n); }); }
     void mute(float amount) noexcept             { both([=](GuitarString& s) { s.mute(amount); }); }
     void couple(float bridge) noexcept           { both([=](GuitarString& s) { s.couple(bridge); }); }
+    /** See GuitarString::trade. Only the swing towards the body moves the bridge. */
+    void trade(TwoPlaneString& other, float cosine, float sine) noexcept { towards_.trade(other.towards_, cosine, sine); }
+
     void setNaturalPick(bool natural) noexcept   { both([=](GuitarString& s) { s.setNaturalPick(natural); }); }
     void setStiffness(float value) noexcept      { both([=](GuitarString& s) { s.setStiffness(value); }); }
     void setBrightness(float value) noexcept     { both([=](GuitarString& s) { s.setBrightness(value); }); }

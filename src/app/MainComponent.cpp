@@ -1306,6 +1306,7 @@ void MainComponent::refreshPianoRollForSelected()
         const auto& track = song.tracks[(size_t) selectedTrackIndex_];
         pianoRoll_.setTrackInfo(track.name, track.colour);
         pianoRoll_.setLanes(lanesForTrack(track.type));
+        pianoRoll_.setTechniquesOffered(track.type == model::TrackType::Guitar);
     }
 
     const bool isDrum = selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount()

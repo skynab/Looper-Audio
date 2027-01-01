@@ -73,6 +73,7 @@ This is a living document. As sections mature they should graduate into their ow
 57. [Scanning plugins at arm's length](#57-scanning-plugins-at-arms-length-implemented)
 58. [A synth that answers to playing](#58-a-synth-that-answers-to-playing-implemented)
 59. [More to make a synth note from](#59-more-to-make-a-synth-note-from-implemented)
+60. [More ways to play the guitar](#60-more-ways-to-play-the-guitar-implemented)
 
 ---
 
@@ -3460,7 +3461,7 @@ Project format v45.
 ### Still open
 
 - **The piano and drums ignore bend and volume**, so those lanes are not offered there.
-- **One wheel moves every held guitar string alike.** Bending one note of a held pair against the
+- ~~One wheel moves every held guitar string alike.~~ A note can bend by itself now (§60). Bending one note of a held pair against the
   other needs a bend per note, which a pattern cannot hold.
 - **MIDI files leave out session clips, palm mutes and track names.** Drums carry their notes but not
   their kit, so a kit's own samples have to be loaded again.
@@ -4061,3 +4062,46 @@ where there isn't.
 - **Nothing here says it sounds good**: the tests check pitch, level, overtones and aliasing.
 - **FM bends only the main oscillator**, with one sine. A real FM piano uses several.
 - **The pulse width is still.** Sweeping it slowly is a classic string sound.
+
+## 60. More ways to play the guitar (implemented)
+
+A guitar note could be picked, palm muted, or hammered on when every string was taken. Five more, each a
+choice made for the note (format v57):
+
+- **Slide** takes the string the last note was on to the new one without picking it, over 50 to 180ms by distance. A
+  chord slides as a shape, each note taking the nearest string. If the string has died away, or was dead, it is
+  picked at the old note first so that the slide is heard. With nothing before it, it is a plain note.
+- **Bend** starts a whole step low and is pushed up to the note written.
+- **Vibrato** rocks the string once the note has settled, by up to 40 cents and only upwards, since pushing a string
+  sideways can't lower it.
+- **Harmonic** is nearly a pure tone. The note written is the one heard, and it goes on a long string where it can.
+- **Dead note** is a click with next to no pitch.
+
+They move one string each, on top of the wheel, which still moves every held one. So one note of a pair can bend
+against the other, which §37 could not do.
+
+**In the piano roll** they are on a guitar note's right-click menu, and the keys S, B, V, H and X beside M for palm
+mute. Each has a colour and its letter on the note. They reach the guitar as palm muting always has, on the note's
+MIDI channel: 2 to 7.
+
+**A bug this turned up:** a palm-muted note on a synth track never ended, because it began on channel 2 and was let
+go on channel 1. The synth now takes everything as one channel.
+
+### Strings that grew without end
+
+A stress test of the techniques came back as not-a-number, and the fault was older than they are. Since §33
+the movement of all six strings had been added to each of them, its own included, so a string got back a little more
+than it lost. **At the default setting one held low E was a hundred times too loud after two seconds.** The check
+at the time coupled two strings by hand and not through the guitar.
+
+Neighbouring strings now trade movement as a rotation (`GuitarString::trade`), which cannot change the energy the two
+hold between them, whatever the amount. Notes last as long with it as without, and open strings still answer. Guitar
+tracks with any string coupling will sound different, and the same as they were meant to.
+
+### Still open
+
+- **Nothing here says it sounds good**: the tests measure pitch, level and overtones.
+- **How far and how fast** they go is fixed: no half-step bends, releases, or slow vibrato.
+- **The generated guitar loops don't use them.**
+- **MIDI files still leave out how notes are played.**
+- **A controller that plays on channels 2 to 7** will trigger them.

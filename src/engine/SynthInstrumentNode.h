@@ -174,6 +174,19 @@ private:
             latestNote_ = -1;
         }
 
+        /** All on one channel. A note's articulation arrives as its channel (see
+            PatternPlayback::channelFor) but its end always on the first, and JUCE
+            only ends a note on the channel that began it: a guitar part's palm
+            mutes, copied here, would never stop. */
+        void handleMidiEvent(const juce::MidiMessage& message) override
+        {
+            if (message.getChannel() <= 1)
+                return juce::Synthesiser::handleMidiEvent(message);
+            auto onFirst = message;
+            onFirst.setChannel(1);
+            juce::Synthesiser::handleMidiEvent(onFirst);
+        }
+
         void noteOn(int midiChannel, int midiNoteNumber, float velocity) override
         {
             // The notes of a chord all slide from what came before it, not

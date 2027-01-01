@@ -4,11 +4,13 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 
 #include "engine/TwoPlaneString.h"
 #include "engine/Pickup.h"
 #include "engine/MidiNote.h"
 #include "engine/Node.h"
+#include "engine/PatternPlayback.h"
 #include "engine/PerformanceControls.h"
 
 namespace looper::engine
@@ -60,6 +62,10 @@ inline constexpr int kMaxFret = 24;
     lead can bend over a chord that stays in tune. Volume acts on the guitar's
     output, ahead of the track's effects: as on a real one, turning down also
     cleans up a drive after it.
+
+    A note can also say how it is played: see engine::Articulation, which
+    arrives as the MIDI channel. Slides, bends and vibrato move one string
+    alone, on top of whatever the wheel is doing to all of them.
 */
 class GuitarNode final : public Node
 {
@@ -74,6 +80,7 @@ public:
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         wheel_      = 0.0;
         stringBend_.fill(0.0);
+        playing_.fill({});
         volume_ = targetVolume_ = 1.0f;
         volumeCoeff_ = (float) (1.0 - std::exp(-1.0 / (kVolumeSmoothSeconds * sampleRate_)));
         applySettings();
@@ -93,11 +100,10 @@ public:
     /**
         How much energy crosses between strings at the bridge, 0..1.
 
-        Scaled hard on the way to the strings: this is a feedback path, and the
-        string-to-string-and-back gain goes as the square of the coefficient
-        times the string count. kMaxCoupling keeps that a couple of orders of
-        magnitude below unity even at 1.0, so the "no string may grow" property
-        holds at every setting rather than up to some threshold nobody checks.
+        Each string trades with its neighbours (see GuitarString::trade), which
+        cannot add energy at any setting. It used to be added to every string
+        from the sum of them all, its own movement included, and even the
+        default was enough to make one held note grow without end.
     */
     void setCoupling(float value) { couplingAmount_.store(value, std::memory_order_relaxed); }
 
@@ -156,7 +162,7 @@ public:
             {
                 strings_[(size_t) s].mute(1.0f);
                 sounding_[(size_t) s].store(-1, std::memory_order_relaxed);
-                palmMuted_[(size_t) s] = false;
+                playing_[(size_t) s].how = Articulation::Normal;
             }
 
         wasPlaying_ = context.transport.playing;
@@ -175,7 +181,7 @@ public:
             const auto message = metadata.getMessage();
             if (message.isNoteOn())
                 pluckNote(message.getNoteNumber(), message.getFloatVelocity(),
-                          message.getChannel() == 2); // see PatternPlayback::channelFor
+                          PatternPlayback::articulationForChannel(message.getChannel()));
             else if (message.isNoteOff())
                 releaseNote(message.getNoteNumber());
             else if (message.isPitchWheel())
@@ -210,6 +216,7 @@ private:
             const int piece = std::min(count, kBendStepSamples);
             const int n     = advanceBends(piece) ? piece : count;
             renderPiece(buffer, start, n);
+            clock_ += n;
             start += n;
             count -= n;
         }
@@ -234,30 +241,87 @@ private:
         {
             double&      bend   = stringBend_[(size_t) s];
             const double target = bendTargetFor(s);
-            if (bend == target)
-                continue;
+            const bool   still  = bend == target;
+            if (! still)
+            {
+                bend += (target - bend) * (1.0 - std::exp(-samples / (kBendSmoothSeconds * sampleRate_)));
+                if (std::abs(target - bend) < 0.0005) // a twentieth of a cent
+                    bend = target;
+            }
 
-            bend += (target - bend) * (1.0 - std::exp(-samples / (kBendSmoothSeconds * sampleRate_)));
-            if (std::abs(target - bend) < 0.0005) // a twentieth of a cent
-                bend = target;
-            strings_[(size_t) s].setBend(std::exp2(bend / 12.0), samples);
+            if (! advanceHand(s, samples) && still)
+                continue;
+            strings_[(size_t) s].setBend(std::exp2((bend + playing_[(size_t) s].offset) / 12.0), samples);
             moving = true;
         }
         return moving;
     }
 
-    /** A picked note starts where the wheel already is: a pre-bend. */
+    /** Moves the fretting hand on string @p s: a slide, bend or vibrato. False
+        if it is still, and was. */
+    bool advanceHand(int s, int samples) noexcept
+    {
+        auto&        hand   = playing_[(size_t) s];
+        const double before = hand.offset;
+        hand.seconds += samples / sampleRate_;
+        bool moving = false;
+
+        switch (hand.how)
+        {
+            case Articulation::Slide:
+            case Articulation::Bend:
+            {
+                // A bend waits for the note to be heard before pushing.
+                const bool   bend = hand.how == Articulation::Bend;
+                const double wait = bend ? 0.05 : 0.0;
+                const double take = bend ? 0.16 : std::min(0.18, 0.05 + 0.012 * std::abs(hand.from));
+                const double left = 1.0 - eased((hand.seconds - wait) / take);
+                hand.offset       = hand.from * left;
+                moving            = left > 0.0;
+                break;
+            }
+            case Articulation::Vibrato:
+            {
+                const bool   held = sounding_[(size_t) s].load(std::memory_order_relaxed) >= 0;
+                const double want = held ? eased((hand.seconds - kVibratoWait) / 0.3) : 0.0;
+                hand.depth += (want - hand.depth) * (1.0 - std::exp(-samples / (0.05 * sampleRate_)));
+                moving = held || hand.depth > 0.001;
+
+                // Upwards only. Pushing a string sideways can't lower it.
+                const double swing = 0.5 - 0.5 * std::cos(2.0 * juce::MathConstants<double>::pi * kVibratoHz
+                                                          * (hand.seconds - kVibratoWait));
+                hand.offset = moving ? kVibratoSemitones * hand.depth * swing : 0.0;
+                break;
+            }
+            default:
+                hand.offset = 0.0;
+                break;
+        }
+        return moving || hand.offset != before;
+    }
+
+    /** 0..1 with no corner at either end. */
+    static double eased(double t) noexcept
+    {
+        t = std::clamp(t, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    /** A picked note starts where the wheel already is, a pre-bend, and where
+        the hand is. */
     void startAtWheel(int s) noexcept
     {
         stringBend_[(size_t) s] = wheel_;
-        strings_[(size_t) s].setBend(std::exp2(wheel_ / 12.0), 0);
+        strings_[(size_t) s].setBend(std::exp2((wheel_ + playing_[(size_t) s].offset) / 12.0), 0);
     }
 
     void renderPiece(juce::AudioBuffer<float>& buffer, int start, int count)
     {
 
         const int   channels = buffer.getNumChannels();
-        const float coupling = coupling_;
+        const bool  coupled  = coupling_ > 0.0f;
+        const float sine     = std::sin(coupling_);
+        const float cosine   = std::cos(coupling_);
         const float width    = width_;
 
         for (int i = 0; i < count; ++i)
@@ -269,7 +333,6 @@ private:
             // correctness.
             float left  = 0.0f;
             float right = 0.0f;
-            float bridge = 0.0f;
 
             for (int s = 0; s < kNumGuitarStrings; ++s)
             {
@@ -277,25 +340,20 @@ private:
                 // only start ringing sympathetically if its loop is turning.
                 // That is the entire effect, so the skip-silent-strings
                 // optimisation is conditional rather than removed.
-                if (coupling <= 0.0f && ! strings_[(size_t) s].isRinging())
+                if (! coupled && ! strings_[(size_t) s].isRinging())
                     continue;
 
                 const float value = strings_[(size_t) s].process();
 
-                bridge += value;
                 left   += value * stringGainLeft_[(size_t) s];
                 right  += value * stringGainRight_[(size_t) s];
             }
 
-            // What the bridge passes back to every string. Applied after all
-            // six have been read, so each sees the same bridge state for this
-            // sample rather than a different one depending on its index.
-            if (coupling > 0.0f)
-            {
-                const float injected = bridge * coupling;
-                for (auto& string : strings_)
-                    string.couple(injected);
-            }
+            // Neighbour to neighbour, and the last to the first, so that what
+            // one string gives off can reach them all.
+            if (coupled)
+                for (size_t s = 0; s < strings_.size(); ++s)
+                    strings_[s].trade(strings_[(s + 1) % strings_.size()], cosine, sine);
 
             // Six strings can sum well past unity, so scale to keep a full
             // strum inside range without needing a limiter downstream.
@@ -354,11 +412,21 @@ private:
         Only when no held string can reach the note is one taken from the
         oldest. That isn't voice stealing to save CPU; it's the hand having to
         leave one note to play another.
+
+        Techniques that are in the picking, or need the string struck to be
+        heard at all, always pick.
     */
-    void pluckNote(int midiNote, float velocity, bool palmMuted)
+    void pluckNote(int midiNote, float velocity, Articulation how)
     {
+        if (how == Articulation::Slide && slideNote(midiNote, velocity))
+            return;
+
+        // A bend needs room below it on the neck. A harmonic is touched at least
+        // an octave up, which also puts it on a longer, rounder string.
+        const int leastFret = how == Articulation::Bend ? 2 : how == Articulation::Harmonic ? 12 : 0;
+
         int best       = -1;
-        int bestFret   = kMaxFret + 1;
+        int bestFret   = 1000;
         int hammerOn   = -1;
         int hammerMove = kMaxFret + 1;
         int oldest     = -1;
@@ -373,9 +441,10 @@ private:
 
             if (sounding_[(size_t) s].load(std::memory_order_relaxed) < 0)
             {
-                if (fret < bestFret)
+                const int cost = fret < leastFret ? fret + 100 : fret; // if it must
+                if (cost < bestFret)
                 {
-                    bestFret = fret;
+                    bestFret = cost;
                     best     = s;
                 }
             }
@@ -401,53 +470,123 @@ private:
 
         if (best >= 0)
         {
-            palmMuted_[(size_t) best] = palmMuted;
-
-            auto& string = strings_[(size_t) best];
-            // Applied here, not only from applySettings at the top of the
-            // block: the block's settings were pushed before this note-on was
-            // read, so a note plucked mid-block would otherwise chug from the
-            // *next* block - about 10ms late, on the one articulation whose
-            // whole character is its attack.
-            applyStringSettings(best);
-
-            string.mute(0.0f); // a fresh pluck lifts any damping the last note left
-            startAtWheel(best);
-            string.setFrequency(midiNoteToHertz(midiNote));
-            string.pluck(velocity);
-
-            sounding_[(size_t) best].store(midiNote, std::memory_order_relaxed);
-            pluckedAt_[(size_t) best] = ++pluckCounter_;
+            pick(best, midiNote, velocity, how);
             return;
         }
 
-        if (hammerOn >= 0)
+        const bool picks = how == Articulation::Vibrato || how == Articulation::Harmonic
+                        || how == Articulation::DeadNote || how == Articulation::Bend;
+
+        if (hammerOn >= 0 && ! picks)
         {
             // Hand already on the string: re-fret without picking it again.
             // The picking hand decides palm muting, and it hasn't moved, so a
-            // hammer-on inherits whatever the string was already doing.
+            // hammer-on inherits whatever the string was already doing. What
+            // the fretting hand was doing ends with the note it did it to.
             auto& string = strings_[(size_t) hammerOn];
             string.refret(midiNoteToHertz(midiNote), velocity);
 
-            sounding_[(size_t) hammerOn].store(midiNote, std::memory_order_relaxed);
-            pluckedAt_[(size_t) hammerOn] = ++pluckCounter_;
+            if (playing_[(size_t) hammerOn].how != Articulation::PalmMute)
+                playing_[(size_t) hammerOn].how = Articulation::Normal;
+            nowHolding(hammerOn, midiNote);
             return;
         }
 
-        if (oldest < 0)
-            return; // no string can reach this note at all; better silent than wrong
+        if (picks && hammerOn >= 0)
+            oldest = hammerOn;
+        if (oldest >= 0) // no string can reach this note at all; better silent than wrong
+            pick(oldest, midiNote, velocity, how);
+    }
 
-        palmMuted_[(size_t) oldest] = palmMuted;
+    /** Strikes string @p s, playing @p midiNote on it the way @p how says.
+        @p slideFrom is how far off the hand starts, for a slide. */
+    void pick(int s, int midiNote, float velocity, Articulation how, double slideFrom = 0.0)
+    {
+        auto& hand = playing_[(size_t) s];
+        hand       = {};
+        hand.how   = how;
+        hand.from = hand.offset = how == Articulation::Bend ? -kBendSemitones : slideFrom;
 
-        auto& string = strings_[(size_t) oldest];
-        applyStringSettings(oldest);
-        string.mute(0.0f);
-        startAtWheel(oldest);
+        // Applied here, not only from applySettings at the top of the
+        // block: the block's settings were pushed before this note-on was
+        // read, so a note plucked mid-block would otherwise chug from the
+        // *next* block - about 10ms late, on the one articulation whose
+        // whole character is its attack.
+        applyStringSettings(s);
+
+        auto& string = strings_[(size_t) s];
+        string.mute(0.0f); // a fresh pluck lifts any damping the last note left
+        startAtWheel(s);
         string.setFrequency(midiNoteToHertz(midiNote));
         string.pluck(velocity);
+        nowHolding(s, midiNote);
+    }
 
-        sounding_[(size_t) oldest].store(midiNote, std::memory_order_relaxed);
-        pluckedAt_[(size_t) oldest] = ++pluckCounter_;
+    void nowHolding(int s, int midiNote) noexcept
+    {
+        sounding_[(size_t) s].store(midiNote, std::memory_order_relaxed);
+        lastNote_[(size_t) s]  = midiNote;
+        pluckedAt_[(size_t) s] = ++pluckCounter_;
+        startedAt_[(size_t) s] = clock_;
+    }
+
+    /**
+        Slides to @p midiNote along the string the last note was on. False if
+        there is nothing to slide from.
+
+        Where that was a chord, each note takes the nearest of its strings, so
+        that a whole shape moves together. A string that has all but stopped is
+        picked at the old note first, or the slide would not be heard.
+    */
+    bool slideNote(int midiNote, float velocity)
+    {
+        const auto    together = (int64_t) (0.03 * sampleRate_);
+        const auto    usable   = [&](int s)
+        {
+            const int fret = midiNote - openNotes_[(size_t) s].load(std::memory_order_relaxed);
+            return lastNote_[(size_t) s] >= 0 && fret >= 0 && fret <= kMaxFret
+                && (clock_ - startedAt_[(size_t) s] >= together) // not one that has just been slid
+                && strings_[(size_t) s].isRinging();
+        };
+
+        int64_t latest = -1;
+        for (int s = 0; s < kNumGuitarStrings; ++s)
+            if (usable(s))
+                latest = std::max(latest, startedAt_[(size_t) s]);
+
+        int found = -1, nearest = 1000;
+        for (int s = 0; s < kNumGuitarStrings; ++s)
+        {
+            if (! usable(s) || latest - startedAt_[(size_t) s] > together)
+                continue;
+            const int move = std::abs(midiNote - lastNote_[(size_t) s]);
+            if (move < nearest)
+            {
+                nearest = move;
+                found   = s;
+            }
+        }
+        if (found < 0)
+            return false;
+
+        auto&        string = strings_[(size_t) found];
+        auto&        hand   = playing_[(size_t) found];
+        const double from   = hand.offset + lastNote_[(size_t) found] - midiNote;
+
+        if (string.level() < kSlideNeedsLevel || hand.how == Articulation::DeadNote)
+        {
+            pick(found, midiNote, velocity, Articulation::Slide, from);
+            return true;
+        }
+
+        hand     = {};
+        hand.how = Articulation::Slide;
+        hand.from = hand.offset = from;
+        string.mute(0.0f); // its note may have just ended
+        string.slideTo(midiNoteToHertz(midiNote));
+        applyStringSettings(found);
+        nowHolding(found, midiNote);
+        return true;
     }
 
     /** A note-off frees the string for reuse, and damps it only if the caller
@@ -517,7 +656,10 @@ private:
         if (stringIndex < 0 || stringIndex >= kNumGuitarStrings)
             return;
 
-        const bool muted = palmMuted_[(size_t) stringIndex];
+        const auto how      = playing_[(size_t) stringIndex].how;
+        const bool muted    = how == Articulation::PalmMute;
+        const bool dead     = how == Articulation::DeadNote;
+        const bool harmonic = how == Articulation::Harmonic;
 
         const float palmBright = palmMuteBrightness_.load(std::memory_order_relaxed);
 
@@ -543,10 +685,16 @@ private:
         const float hardness = pickHardness_.load(std::memory_order_relaxed);
 
         auto& string = strings_[(size_t) stringIndex];
-        string.setDecaySeconds(decay, muted);
-        string.setBrightness(bright);
-        string.setPickPosition(pickPosition_.load(std::memory_order_relaxed));
-        string.setPickHardness(muted ? hardness * palmBright : hardness);
+        string.setDecaySeconds(dead ? 0.05f : harmonic ? 1.3f * decay : decay, muted || dead);
+        string.setBrightness(dead ? palmBright : bright);
+
+        // Touching the string where it divides leaves only what has a still
+        // point there, and little of that up high: nearly a pure tone.
+        string.setPickPosition(harmonic ? 0.5f : pickPosition_.load(std::memory_order_relaxed));
+        string.setPickHardness(muted ? hardness * palmBright : harmonic ? 0.3f * hardness : hardness);
+
+        // With hardly any note to hear, the pick's own scrape is most of it.
+        string.setPickNoise(dead ? 6.0f : 1.0f);
     }
 
     std::array<TwoPlaneString, kNumGuitarStrings> strings_;
@@ -556,9 +704,8 @@ private:
         render loop for why two instances are exactly equivalent to one. */
     Pickup                                     pickupRight_;
 
-    /** The largest fraction of the bridge signal a single string ever receives.
-        Deliberately small: six strings each feeding back through the bridge is
-        a loop, and this is what keeps its gain far below one. */
+    /** The most of a string's movement a neighbour receives each time it comes
+        back to the bridge. Small, because a real bridge hardly moves. */
     static constexpr float kMaxCoupling = 0.03f;
 
     std::array<float, kNumGuitarStrings> stringGainLeft_  { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
@@ -590,10 +737,27 @@ private:
     std::array<std::atomic<int>, kNumGuitarStrings> sounding_ { -1, -1, -1, -1, -1, -1 };
     std::array<int, kNumGuitarStrings> pluckedAt_ {};
 
-    // Whether each string is currently holding a palm-muted note. Audio thread
-    // only: written when a note is plucked, read when settings are applied,
-    // both of which happen inside process().
-    std::array<bool, kNumGuitarStrings> palmMuted_ {};
+    /** How a string's note is being played, and where the fretting hand is. */
+    struct Playing
+    {
+        Articulation how     = Articulation::Normal;
+        double       seconds = 0.0; // since it began
+        double       from    = 0.0; // semitones away that a slide or bend starts
+        double       offset  = 0.0; // semitones away now
+        double       depth   = 0.0; // of vibrato, 0..1
+    };
+
+    // Audio thread only, as are the next three.
+    std::array<Playing, kNumGuitarStrings> playing_ {};
+    std::array<int, kNumGuitarStrings>     lastNote_ { -1, -1, -1, -1, -1, -1 }; // even once let go
+    std::array<int64_t, kNumGuitarStrings> startedAt_ {};
+    int64_t                                clock_ = 0; // samples rendered
+
+    static constexpr double kBendSemitones    = 2.0;
+    static constexpr double kVibratoSemitones = 0.4;
+    static constexpr double kVibratoHz        = 5.5;
+    static constexpr double kVibratoWait      = 0.12;
+    static constexpr float  kSlideNeedsLevel  = 0.01f;
 
     // The pitch wheel, in semitones, and how far each string has followed it.
     // Slower than the synth's: a finger pushing a string takes a moment, and

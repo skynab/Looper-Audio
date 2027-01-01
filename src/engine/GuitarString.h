@@ -107,7 +107,7 @@ public:
     */
     void setBend(double ratio, int samples) noexcept
     {
-        bendRatio_      = std::clamp(ratio, 0.5, 2.0);
+        bendRatio_      = std::clamp(ratio, kLeastBend, kMostBend);
         glideRemaining_ = std::max(0, samples);
         updateDamping();
     }
@@ -144,6 +144,24 @@ public:
                                            2.0 * std::abs(sampleRate_ / from - sampleRate_ / frequency_));
         updateDamping();
     }
+
+    /** Becomes a string fretted at @p hz without changing what it sounds like
+        now: it is bent by however far apart the two are, and setBend() can then
+        take it there. For a slide. */
+    void slideTo(double hz) noexcept
+    {
+        const double from = frequency_;
+        frequency_        = std::clamp(hz, 20.0, sampleRate_ * 0.25);
+        bendRatio_        = std::clamp(bendRatio_ * from / frequency_, kLeastBend, kMostBend);
+        glideRemaining_   = kSlideSettleSamples; // in case the stiffness filters come out different
+        updateDamping();
+    }
+
+    /** How far the string is moving, roughly: a slow average of its level. */
+    float level() const noexcept { return energy_; }
+
+    /** How much scrape a natural pick has, as a multiple of the usual. */
+    void setPickNoise(float amount) noexcept { pickNoise_ = std::max(0.0f, amount); }
 
     /** How long the note takes to fall 60dB, in seconds, measured at the
         fundamental. Specified in *time* rather than as a filter coefficient so
@@ -447,6 +465,31 @@ public:
             energy_ = magnitude;
     }
 
+    /**
+        Trades movement with another string, through the bridge they share.
+
+        Call once per sample, after process() on both. What each has just sent
+        back down its length is mixed with the other's as a rotation: @p sine of
+        each goes across and @p cosine stays. A rotation can't change the sum of
+        the squares, so however much is traded, and whatever the two are tuned
+        to, the pair never holds more energy than it did.
+
+        That is the difference from couple(), which only adds. A struck string
+        that keeps all it had and gives some away as well, and gets some of its
+        own back, grows without end.
+    */
+    void trade(GuitarString& other, float cosine, float sine) noexcept
+    {
+        if (buffer_.size() < 4 || other.buffer_.size() < 4)
+            return;
+        float& mine   = buffer_[(size_t) wrap(writeIndex_ - 1)];
+        float& theirs = other.buffer_[(size_t) other.wrap(other.writeIndex_ - 1)];
+
+        const float before = mine;
+        mine   = cosine * before - sine * theirs;
+        theirs = sine * before + cosine * theirs;
+    }
+
     /** Damps the string — palm muting, or a hand laid across it. 0 = open,
         1 = fully stopped. */
     void mute(float amount) noexcept
@@ -604,7 +647,7 @@ private:
         for (int i = 0; i < length; ++i)
         {
             scrape = smoothing * scrape + (1.0f - smoothing) * nextNoise();
-            excitation_[(size_t) i] = scale * excitation_[(size_t) i] + velocity * kPickTexture * scrape;
+            excitation_[(size_t) i] = scale * excitation_[(size_t) i] + velocity * kPickTexture * pickNoise_ * scrape;
         }
     }
 
@@ -864,6 +907,9 @@ private:
     static constexpr float  kPickLevelFall  = 0.18f;
     static constexpr float  kFingerLevel    = 0.3f;
     static constexpr double kRefretSeconds  = 0.002;
+    static constexpr double kLeastBend = 0.2, kMostBend = 5.0; // the length of the neck, and a little
+    static constexpr int    kSlideSettleSamples = 16;
+    float pickNoise_     = 1.0f;
     bool  naturalPick_   = false;
     float lastOut_       = 0.0f;
     float residual_      = 0.0f;

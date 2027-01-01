@@ -23,8 +23,35 @@ enum class Articulation : int
         note is short and dark rather than merely quiet. See engine::GuitarNode
         for what that means in the string model, and model::GuitarSettings for
         the two values that shape it. */
-    PalmMute = 1
+    PalmMute = 1,
+
+    /** Reached by sliding the fretting hand along the string from the note
+        before, without picking again. */
+    Slide = 2,
+
+    /** The fretting finger rocks the string, once the note has settled. */
+    Vibrato = 3,
+
+    /** A chime: the string is touched, not pressed, where it divides evenly.
+        The note written is the one heard. */
+    Harmonic = 4,
+
+    /** The fretting hand lies on the string, leaving a click and next to no
+        pitch. */
+    DeadNote = 5,
+
+    /** Fretted a whole step low and pushed up to the note, on its own string
+        only, so that others held with it stay where they are. */
+    Bend = 6
 };
+
+inline constexpr int kNumArticulations = 7;
+
+/** @p value as an articulation, or Normal if this build has no such thing. */
+inline Articulation articulationFrom(int value) noexcept
+{
+    return value >= 0 && value < kNumArticulations ? (Articulation) value : Articulation::Normal;
+}
 
 struct Note
 {

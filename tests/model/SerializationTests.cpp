@@ -645,6 +645,12 @@ TEST_CASE("Note articulation round-trips", "[model][io]")
     CHECK(back[0].articulation == looper::engine::Articulation::PalmMute);
     CHECK(back[1].articulation == looper::engine::Articulation::Normal);
 
+    // Every one there is, and one there isn't yet.
+    for (int how = 0; how < looper::engine::kNumArticulations; ++how)
+        CHECK((int) looper::engine::articulationFrom(how) == how);
+    CHECK(looper::engine::articulationFrom(looper::engine::kNumArticulations) == looper::engine::Articulation::Normal);
+    CHECK(looper::engine::articulationFrom(-1) == looper::engine::Articulation::Normal);
+
     // And the whole song still compares equal, which is what history dedup
     // relies on — a field that round-trips but breaks operator== would make
     // every save look like an edit.

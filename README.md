@@ -418,6 +418,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **The guitar has more ways to play a note — [§60](docs/PLAN.md).** Right-click a note on a guitar track
+> for **Slide**, **Bend**, **Vibrato**, **Harmonic** or **Dead note**, or select notes and press S, B, V, H or X
+> (M is still palm mute). Each moves one string only, so a note can bend while another holds.
+> Strings ringing in sympathy could also grow louder without end, even at the default setting. They can't now.
+>
 > **The synth has more to make a sound from — [§59](docs/PLAN.md).** A second oscillator, FM, noise and
 > a square whose width can be changed, all in the **Synth** pane and off until turned up. Five new
 > one-click sounds use them: **E-Piano**, **Bells**, **Organ**, **Brass** and **Strings**.

@@ -131,8 +131,10 @@ struct PatternPlayback
         nothing there. */
     static int channelFor(Articulation articulation) noexcept
     {
-        return articulation == Articulation::PalmMute ? 2 : 1;
+        return 1 + (int) articulation;
     }
+
+    static Articulation articulationForChannel(int channel) noexcept { return articulationFrom(channel - 1); }
 
     /** Releases everything currently sounding. Called when playback stops, or
         when a player switches material, so notes can't hang.

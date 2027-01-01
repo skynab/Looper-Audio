@@ -104,6 +104,7 @@ if (LOOPER_BUILD_APP)
     gui/FileBrowserPanelTests.cpp
     gui/ArrangementViewTests.cpp
     gui/ArticulationTests.cpp
+    gui/GuitarTechniqueTests.cpp
     gui/MidiFileTests.cpp
     gui/SynthSoundTests.cpp
     gui/DelayEffectTests.cpp
