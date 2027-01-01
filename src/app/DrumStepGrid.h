@@ -188,7 +188,10 @@ public:
             g.setColour(selected ? juce::Colour(0xff45454e) : juce::Colour(0xff35353a));
             g.fillRect(juce::Rectangle<float>(0.0f, y, gx, ch));
             g.setColour(juce::Colours::white.withAlpha(selected ? 0.95f : 0.8f));
-            g.drawText(labelForRow(r), 4, (int) y, (int) gx - 6, (int) ch, juce::Justification::centredLeft);
+            // On two lines or squeezed rather than cut short: "Ride" and
+            // "Ride Bell" both came out as "Ride".
+            g.drawFittedText(labelForRow(r), 4, (int) y, (int) gx - 6, (int) ch, juce::Justification::centredLeft,
+                             ch >= 24.0f ? 2 : 1, 0.6f);
 
             g.setColour(hovered ? juce::Colours::white.withAlpha(0.10f)
                                 : juce::Colours::white.withAlpha(selected ? 0.07f : 0.04f));

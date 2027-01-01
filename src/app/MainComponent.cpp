@@ -767,6 +767,7 @@ MainComponent::MainComponent()
     // ---- drums pane: the kit's sounds on the left, its rhythm on the right ----
     drumsPane_.connectCallbacks();
     drumsPane_.onSampleAssigned = [this](int padIndex, const juce::File& file) { assignDrumSample(padIndex, file); };
+    drumsPane_.onSoundChosen    = [this](int padIndex, const std::string& id) { assignDrumSound(padIndex, id); };
     drumsPane_.onPadMixChanged  = [this](int padIndex, const model::DrumPad& pad) { setDrumPadMix(padIndex, pad); };
     drumsPane_.onPadAdded       = [this] { addDrumPad(); };
     drumsPane_.onPadRemoved     = [this](int padIndex) { removeDrumPad(padIndex); };

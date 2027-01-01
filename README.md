@@ -418,6 +418,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **The drums have more strokes — [§61](docs/PLAN.md).** Kits now include a side stick, rimshot, half-open and
+> pedal hats and a ride bell, and there is a fifth kit, **Brushes**. Each pad's **Sound...** button picks any built-in
+> sound from any kit. Click a kit button to give an existing track the new pads; until then it is as it was.
+>
 > **The guitar has more ways to play a note — [§60](docs/PLAN.md).** Right-click a note on a guitar track
 > for **Slide**, **Bend**, **Vibrato**, **Harmonic** or **Dead note**, or select notes and press S, B, V, H or X
 > (M is still palm mute). Each moves one string only, so a note can bend while another holds.

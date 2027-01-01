@@ -201,9 +201,12 @@ TEST_CASE("Every built-in pad comes back to itself through the drum map", "[engi
     for (const auto& pad : kit.pads)
     {
         INFO(pad.label);
-        REQUIRE(engine::GeneralMidiDrums::toPad(engine::GeneralMidiDrums::toFile(pad.noteNumber, kit))
-                == pad.noteNumber);
+        const int back = engine::GeneralMidiDrums::toPad(engine::GeneralMidiDrums::toFile(pad.noteNumber, kit));
+        // The map has no half-open hat, and its 40 is as often a plain snare.
+        REQUIRE(back == (pad.noteNumber == 26 ? 46 : pad.noteNumber == 40 ? 38 : pad.noteNumber));
     }
+    REQUIRE(engine::GeneralMidiDrums::toFile(40, kit) == 40);
+    REQUIRE(engine::GeneralMidiDrums::toPad(26) == 26); // an electronic kit's
     REQUIRE(engine::GeneralMidiDrums::toFile(45, kit) == 39); // the clap, not a tom
 
     // A pad of the user's own on 45 is whatever they say it is.

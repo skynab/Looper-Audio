@@ -136,8 +136,10 @@ namespace looper::model
       56  SYNTH gains pulse width, noise, a second oscillator and FM, silent in
           older files.
       57  A note's articulation can be a slide, vibrato, harmonic, dead note or
-          bend. No record changes, but an older build would play them plain. */
-inline constexpr int kFormatVersion = 57;
+          bend. No record changes, but an older build would play them plain.
+      58  A pad can name one of the newer drum strokes. No record changes, but an
+          older build would leave that pad silent. */
+inline constexpr int kFormatVersion = 58;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */

@@ -36,7 +36,21 @@ namespace looper::engine
     from doing it live. JUCE-free, and with its own random generator because the
     standard distributions give different numbers on different platforms.
 */
-enum class DrumModelKind { Kick, Snare, Tom, Clap, Cymbal };
+enum class DrumModelKind
+{
+    Kick, Snare, Tom, Clap, Cymbal,
+    Rimshot,   // stick on the head and the rim at once
+    SideStick, // the stick laid across the drum, its butt knocked on the rim
+    Bell,      // the raised middle of a ride
+    Brush,     // wires tapped on a drum; `attack` is the wires, `noise` the snare's own
+    Sweep      // wires drawn across it
+};
+
+/** Whether @p kind is a plate, rendered as one. */
+inline constexpr bool isCymbalKind(DrumModelKind kind) noexcept
+{
+    return kind == DrumModelKind::Cymbal || kind == DrumModelKind::Bell;
+}
 
 struct DrumModelSpec
 {
@@ -103,6 +117,33 @@ inline const std::vector<DrumModelSpec>& drumModelSpecs()
         { "midtempo-high-tom",    "Midtempo High Tom",    K::Tom,    128.0f, 0.27f,  0.20f, 0.35f, 0.46f, 0.05f, 0.08f, 0.32f, 1.40f, 0.90f, 0,              57 },
         { "midtempo-crash",       "Midtempo Crash",       K::Cymbal, 210.0f, 1.45f,  0.00f, 0.20f, 0.50f, 0.80f, 0.60f, 0.24f, 1.00f, 0.75f, 0,              58 },
         { "midtempo-ride",        "Midtempo Ride",        K::Cymbal, 280.0f, 1.25f,  0.00f, 0.90f, 0.35f, 0.20f, 0.25f, 0.14f, 1.00f, 0.60f, 0,              59 },
+
+        // Other ways of hitting them, for each kit.
+        { "studio-rimshot",        "Studio Rimshot",        K::Rimshot,    201.4f, 0.1f, 0.08f, 0.9f, 0.8f, 0.8f, 0.11f, 0.16f, 1.5f, 1.0f, 0, 111 },
+        { "studio-side-stick",     "Studio Side Stick",     K::SideStick,  513.0f, 0.03f, 0.0f, 0.7f, 0.6f, 0.0f, 0.01f, 0.16f, 1.05f, 0.7f, 0, 112 },
+        { "studio-half-hat",       "Studio Half Hat",       K::Cymbal,     420.0f, 0.15f, 0.0f, 0.45f, 0.85f, 0.8f, 0.11f, 0.108f, 1.0f, 0.72f, kHatChokeGroup, 13 },
+        { "studio-pedal-hat",      "Studio Pedal Hat",      K::Cymbal,     378.0f, 0.03f, 0.0f, 0.08f, 0.6f, 0.9f, 0.022f, 0.108f, 1.0f, 0.6f, kHatChokeGroup, 13 },
+        { "studio-ride-bell",      "Studio Ride Bell",      K::Bell,       330.0f, 0.9f, 0.0f, 0.7f, 0.48f, 0.08f, 0.1f, 0.092f, 1.0f, 0.62f, 0, 19 },
+        { "industrial-rimshot",    "Industrial Rimshot",    K::Rimshot,    249.1f, 0.1f, 0.08f, 0.9f, 1.0f, 0.8f, 0.11f, 0.26f, 4.0f, 1.0f, 0, 131 },
+        { "industrial-side-stick", "Industrial Side Stick", K::SideStick,  634.5f, 0.03f, 0.0f, 0.7f, 0.95f, 0.0f, 0.01f, 0.26f, 2.8f, 0.7f, 0, 132 },
+        { "industrial-half-hat",   "Industrial Half Hat",   K::Cymbal,     900.0f, 0.11f, 0.0f, 0.45f, 1.0f, 0.8f, 0.11f, 0.138f, 2.0f, 0.72f, kHatChokeGroup, 33 },
+        { "industrial-pedal-hat",  "Industrial Pedal Hat",  K::Cymbal,     810.0f, 0.03f, 0.0f, 0.08f, 0.95f, 0.9f, 0.022f, 0.138f, 2.0f, 0.6f, kHatChokeGroup, 33 },
+        { "industrial-ride-bell",  "Industrial Ride Bell",  K::Bell,       620.0f, 0.6f, 0.0f, 0.7f, 0.76f, 0.08f, 0.1f, 0.112f, 2.0f, 0.62f, 0, 39 },
+        { "midtempo-rimshot",      "Midtempo Rimshot",      K::Rimshot,    164.3f, 0.1f, 0.08f, 0.9f, 0.7f, 0.8f, 0.11f, 0.36f, 1.4f, 1.0f, 0, 151 },
+        { "midtempo-side-stick",   "Midtempo Side Stick",   K::SideStick,  418.5f, 0.03f, 0.0f, 0.7f, 0.5f, 0.0f, 0.01f, 0.36f, 1.0f, 0.7f, 0, 152 },
+        { "midtempo-half-hat",     "Midtempo Half Hat",     K::Cymbal,     340.0f, 0.2f, 0.0f, 0.45f, 0.75f, 0.8f, 0.11f, 0.168f, 1.0f, 0.72f, kHatChokeGroup, 53 },
+        { "midtempo-pedal-hat",    "Midtempo Pedal Hat",    K::Cymbal,     306.0f, 0.03f, 0.0f, 0.08f, 0.5f, 0.9f, 0.022f, 0.168f, 1.0f, 0.6f, kHatChokeGroup, 53 },
+        { "midtempo-ride-bell",    "Midtempo Ride Bell",    K::Bell,       280.0f, 1.1f, 0.0f, 0.7f, 0.4f, 0.08f, 0.1f, 0.132f, 1.0f, 0.62f, 0, 59 },
+
+        // Brushes: many thin wires, landing one after another.
+        { "brush-tap",             "Brush Tap",             K::Brush,      182.0f, 0.09f, 0.03f, 0.7f, 0.55f, 0.35f, 0.09f, 0.16f, 1.0f, 0.7f, 0, 171 },
+        { "brush-slap",            "Brush Slap",            K::Brush,      188.0f, 0.12f, 0.06f, 1.0f, 0.85f, 0.75f, 0.13f, 0.2f, 1.2f, 0.95f, 0, 172 },
+        { "brush-sweep",           "Brush Sweep",           K::Sweep,      182.0f, 0.05f, 0.0f, 0.5f, 0.5f, 0.3f, 0.13f, 0.14f, 1.0f, 0.42f, 0, 173 },
+        { "brush-low-tom",         "Brush Low Tom",         K::Brush,      82.0f, 0.24f, 0.1f, 0.45f, 0.45f, 0.0f, 0.05f, 0.18f, 1.0f, 0.8f, 0, 174 },
+        { "brush-mid-tom",         "Brush Mid Tom",         K::Brush,      118.0f, 0.2f, 0.1f, 0.45f, 0.45f, 0.0f, 0.05f, 0.18f, 1.0f, 0.8f, 0, 175 },
+        { "brush-high-tom",        "Brush High Tom",        K::Brush,      160.0f, 0.16f, 0.1f, 0.45f, 0.48f, 0.0f, 0.05f, 0.18f, 1.0f, 0.8f, 0, 176 },
+        { "brush-hat",             "Brush Hat",             K::Cymbal,     420.0f, 0.05f, 0.0f, 0.15f, 0.75f, 0.9f, 0.045f, 0.08f, 1.0f, 0.6f, kHatChokeGroup, 13 },
+        { "brush-ride",            "Brush Ride",            K::Cymbal,     330.0f, 0.8f, 0.0f, 0.12f, 0.4f, 0.5f, 0.16f, 0.08f, 1.0f, 0.45f, 0, 19 },
     };
     return specs;
 }
@@ -296,6 +337,81 @@ namespace drum_model_detail
                  0.0001, 0.0018, 3.0 * spec.attack * lerp(0.2, 1.0, strength));
     }
 
+    inline void renderRimshot(const DrumModelSpec& spec, double strength, Random& random, std::vector<float>& out)
+    {
+        renderSnare(spec, strength, random, out);
+
+        // The hoop is steel and rings like it, briefly, and the shaft drives the
+        // shell from there as well. That crack is what carries over a band.
+        constexpr std::array<double, 5> ratios { 2.7, 4.4, 6.9, 10.3, 14.6 };
+        const double contact = lerp(0.30, 0.10, strength);
+        for (size_t m = 0; m < ratios.size(); ++m)
+        {
+            const double hz   = spec.hz * ratios[m] * (1.0 + 0.006 * random.bipolar());
+            const double gain = contactGain(hz, contact) * (1.0 + 0.25 * random.bipolar());
+            addDrumMode(out.data(), (int) out.size(), hz, 0.0, 0.01, 0.045 / (1.0 + 0.35 * (double) m),
+                        0.55 * spec.attack * gain);
+        }
+    }
+
+    inline void renderSideStick(const DrumModelSpec& spec, double strength, Random& random, std::vector<float>& out)
+    {
+        // Mostly the stick itself: a short wooden bar, so its tones are far apart
+        // and gone at once. The hand on the head leaves only a thud of the drum.
+        const int    length  = (int) out.size();
+        const double tune    = 1.0 + 0.008 * random.bipolar();
+        const double contact = lerp(0.9, 0.25, strength) * lerp(1.3, 0.7, spec.brightness);
+        constexpr std::array<double, 5> ratios { 1.0, 2.1, 3.37, 5.4, 8.2 };
+        constexpr std::array<double, 5> gains  { 0.55, 0.8, 1.0, 0.55, 0.35 };
+        for (size_t m = 0; m < ratios.size(); ++m)
+        {
+            const double hz = spec.hz * tune * ratios[m];
+            addDrumMode(out.data(), length, hz, 0.0, 0.01, spec.decaySeconds / (1.0 + 0.45 * (double) m),
+                        gains[m] * contactGain(hz, contact) / contactGain(spec.hz, contact) * (1.0 + 0.2 * random.bipolar()));
+        }
+        addDrumMode(out.data(), length, spec.hz * 0.37 * tune, 0.0, 0.01, 0.022, 0.3);
+        addNoise(out.data(), length, random, 1500.0, lerp(5000.0, 13000.0, strength), 0.0001, 0.0015,
+                 1.6 * spec.attack * lerp(0.3, 1.0, strength));
+    }
+
+    inline void renderBrush(const DrumModelSpec& spec, double strength, Random& random, std::vector<float>& out)
+    {
+        const int    length  = (int) out.size();
+        const double rate    = (double) kDrumModelSampleRate;
+        const double tune    = 1.0 + 0.004 * random.bipolar();
+        const double contact = lerp(7.0, 3.0, strength); // nothing hard ever touches the head
+        for (size_t m = 0; m < 5; ++m)
+        {
+            const double hz = spec.hz * tune * kMembraneRatios[m];
+            addDrumMode(out.data(), length, hz, spec.glide * strength, 0.03, spec.decaySeconds / (1.0 + 0.8 * (double) m),
+                        0.6 * contactGain(hz, contact) / contactGain(spec.hz, contact) * (1.0 + 0.2 * random.bipolar()));
+        }
+
+        // The wires arrive over a hundredth of a second or two, bunched closer
+        // the harder they are thrown, and each bends as it lands.
+        const double top    = lerp(3500.0, 12000.0, 0.4 * spec.brightness + 0.6 * strength);
+        const double spread = lerp(0.022, 0.012, strength);
+        for (int bunch = 0; bunch < 6; ++bunch)
+            addNoise(out.data(), length, random, 1400.0, top, 0.003, 0.013,
+                     0.9 * spec.attack * (1.0 + 0.5 * random.bipolar()),
+                     (int) (spread * rate * (double) bunch / 5.0 * (0.7 + 0.3 * (double) random.unit())));
+        if (spec.noise > 0.0f)
+            addNoise(out.data(), length, random, 1700.0, top, 0.004, spec.noiseSeconds * 0.6, 0.8 * spec.noise);
+    }
+
+    inline void renderSweep(const DrumModelSpec& spec, double strength, Random& random, std::vector<float>& out)
+    {
+        // No blow at all: it swells and dies as the hand comes round, rougher
+        // and brighter the harder it presses.
+        const int    length = (int) out.size();
+        const double rate   = (double) kDrumModelSampleRate;
+        const double top    = lerp(2800.0, 9000.0, 0.3 * spec.brightness + 0.7 * strength);
+        for (int part = 0; part < 4; ++part)
+            addNoise(out.data(), length, random, lerp(700.0, 1300.0, strength), top, 0.07, spec.noiseSeconds,
+                     1.0 + 0.3 * random.bipolar(), (int) (0.03 * rate * ((double) part + 0.5 * (double) random.unit())));
+        addNoise(out.data(), length, random, 200.0, 700.0, 0.06, spec.noiseSeconds, 0.5 * spec.noise);
+    }
+
     inline void renderTom(const DrumModelSpec& spec, double strength, Random& random, std::vector<float>& out)
     {
         const int    length  = (int) out.size();
@@ -411,7 +527,8 @@ namespace drum_model_detail
         // the sound's own seed. Only how it was struck varies.
         Random metal(spec.seed);
 
-        const bool   ride  = spec.attack >= 0.8f && spec.decaySeconds > 0.5f;
+        const bool   bell  = spec.kind == DrumModelKind::Bell;
+        const bool   ride  = ! bell && spec.attack >= 0.8f && spec.decaySeconds > 0.5f;
         const double width = (kTopHz - (double) spec.hz) / (double) (kGroups * kGroupModes);
 
         std::vector<float> left((size_t) length), right((size_t) length);
@@ -446,7 +563,9 @@ namespace drum_model_detail
                 if (octave < 0.0) // thin out the gong-like bottom
                     db = lerp(4.0, 14.0, spec.brightness) * octave;
 
-                const float gain = (float) std::pow(10.0, db / 20.0);
+                float gain = (float) std::pow(10.0, db / 20.0);
+                if (bell) // thick metal, and little of the rest of the plate joins in
+                    gain *= 0.3f;
                 float*      l    = out[(size_t) s].left.data();
                 float*      r    = out[(size_t) s].right.data();
                 for (int i = 0; i < end; ++i)
@@ -484,6 +603,21 @@ namespace drum_model_detail
                     addDrumMode(hit.left.data(),  length, hz,          0.0, 0.01, 0.20 / ratio, 0.55 * stick / ratio);
                     addDrumMode(hit.right.data(), length, hz * 1.0004, 0.0, 0.01, 0.20 / ratio, 0.55 * stick / ratio);
                 }
+            if (bell)
+            {
+                // A few clear tones, out of step with each other like any bell's.
+                Random where(noiseSeed + 2u);
+                const double base = 980.0 * ((double) spec.hz / 330.0 * 0.4 + 0.6);
+                for (double ratio : { 1.0, 1.52, 2.31, 3.17, 4.46, 5.9 })
+                {
+                    const double hz    = base * ratio;
+                    const double decay = (double) spec.decaySeconds * 0.5 / std::sqrt(ratio);
+                    const double gain  = body * 0.9 / std::pow(ratio, lerp(1.3, 0.45, strength))
+                                       * (1.0 + 0.25 * where.bipolar());
+                    addDrumMode(hit.left.data(),  length, hz,          0.0, 0.01, decay, gain);
+                    addDrumMode(hit.right.data(), length, hz * 1.0003, 0.0, 0.01, decay, gain);
+                }
+            }
             for (size_t i = 0; i < tick.size(); ++i)
             {
                 hit.left[i]  += tick[i];
@@ -594,7 +728,7 @@ namespace drum_model_detail
 /** How long a hit of @p spec is, including its room. */
 inline int drumModelLength(const DrumModelSpec& spec) noexcept
 {
-    const double ring = std::max((double) spec.decaySeconds * (spec.kind == DrumModelKind::Cymbal ? 3.0 : 4.6),
+    const double ring = std::max((double) spec.decaySeconds * (isCymbalKind(spec.kind) ? 3.0 : 4.6),
                                  (double) spec.noiseSeconds * 4.0);
     const double tail = 0.10 + 0.5 * (double) spec.room;
     return (int) (std::min(3.5, ring + tail) * (double) kDrumModelSampleRate);
@@ -606,7 +740,7 @@ inline DrumModelSet renderDrumModel(const DrumModelSpec& spec)
 {
     using namespace drum_model_detail;
 
-    const bool cymbal = spec.kind == DrumModelKind::Cymbal;
+    const bool cymbal = isCymbalKind(spec.kind);
 
     DrumModelSet set;
     // Memory is the limit here: a crash is 3.5 seconds of stereo per hit. So
@@ -651,7 +785,12 @@ inline DrumModelSet renderDrumModel(const DrumModelSpec& spec)
                 case DrumModelKind::Snare:  renderSnare(spec, strength, random, hit.left); break;
                 case DrumModelKind::Tom:    renderTom(spec, strength, random, hit.left);   break;
                 case DrumModelKind::Clap:   renderClap(spec, strength, random, hit.left);  break;
-                case DrumModelKind::Cymbal: break;
+                case DrumModelKind::Rimshot:   renderRimshot(spec, strength, random, hit.left);   break;
+                case DrumModelKind::SideStick: renderSideStick(spec, strength, random, hit.left); break;
+                case DrumModelKind::Brush:     renderBrush(spec, strength, random, hit.left);     break;
+                case DrumModelKind::Sweep:     renderSweep(spec, strength, random, hit.left);     break;
+                case DrumModelKind::Cymbal:
+                case DrumModelKind::Bell:   break;
             }
             hit.right = hit.left;
         }

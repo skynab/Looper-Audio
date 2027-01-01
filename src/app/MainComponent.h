@@ -285,6 +285,8 @@ private:
     bool                   commitStampedNotes(const std::vector<engine::Note>& notes,
                                               const juce::String& what, double atBeats);
     void                   assignDrumSample(int padIndex, const juce::File& file);
+    void                   assignDrumSound(int padIndex, const std::string& id);
+    void                   editDrumPadSound(int padIndex, const std::string& sound, const std::string& samplePath);
     void                   setDrumPadMix(int padIndex, const model::DrumPad& pad);
     void                   addDrumPad();
     void                   removeDrumPad(int padIndex);

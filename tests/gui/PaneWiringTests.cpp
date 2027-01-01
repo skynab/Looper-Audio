@@ -474,6 +474,32 @@ TEST_CASE("The drums pane reports adding and removing a pad", "[gui][wiring]")
     REQUIRE(removed > 0);
 }
 
+TEST_CASE("Any built-in drum sound can be chosen for any pad", "[gui][wiring]")
+{
+    JuceFixture fixture;
+
+    // In the menu once each, under the kit it is named for.
+    size_t listed = 0;
+    for (const auto& group : DrumKitEditor::soundGroups())
+    {
+        INFO(group.name);
+        REQUIRE(group.sounds.size() >= 5);
+        listed += group.sounds.size();
+    }
+    REQUIRE(listed == engine::drumModelSpecs().size());
+    REQUIRE(DrumKitEditor::soundGroups().size() == 4);
+
+    DrumKitEditor editor;
+    editor.setBounds(0, 0, 320, 500);
+    editor.setPads(model::makeDefaultDrumKit().pads);
+
+    std::vector<std::pair<int, std::string>> chosen;
+    editor.onSoundChosen = [&](int pad, const std::string& id) { chosen.push_back({ pad, id }); };
+    editor.chooseSound(2, "brush-hat");
+    editor.chooseSound(99, "brush-hat"); // a pad removed while the menu was open
+    REQUIRE(chosen == std::vector<std::pair<int, std::string>> { { 2, "brush-hat" } });
+}
+
 TEST_CASE("Each piano slider changes one setting, inside one undo bracket", "[gui][wiring]")
 {
     JuceFixture fixture;

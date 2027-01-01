@@ -73,6 +73,7 @@ public:
 
     // Straight pass-throughs to the two halves — see DrumKitEditor/DrumStepGrid.
     std::function<void(int padIndex, const juce::File&)>     onSampleAssigned;
+    std::function<void(int padIndex, const std::string& id)> onSoundChosen;
     std::function<void(int padIndex, const model::DrumPad&)> onPadMixChanged;
     std::function<void()>                                    onPadAdded;
     std::function<void(int padIndex)>                        onPadRemoved;
@@ -135,6 +136,10 @@ public:
         kitEditor_.onSampleAssigned = [this](int padIndex, const juce::File& file)
         {
             if (onSampleAssigned) onSampleAssigned(padIndex, file);
+        };
+        kitEditor_.onSoundChosen = [this](int padIndex, const std::string& id)
+        {
+            if (onSoundChosen) onSoundChosen(padIndex, id);
         };
         kitEditor_.onPadMixChanged = [this](int padIndex, const model::DrumPad& pad)
         {

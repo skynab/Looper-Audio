@@ -16,12 +16,15 @@ namespace looper::engine
 
     The built-in kits nearly follow it. The exception is their clap, on 45: a
     low tom to everything else, and it cannot simply move, because saved clips
-    refer to it by number.
+    refer to it by number. And it has no half-open hat, which electronic kits
+    send as 26.
 */
 struct GeneralMidiDrums
 {
     static constexpr int kPadClap  = 45;
     static constexpr int kFileClap = 39;
+    static constexpr int kHalfHat  = 26;
+    static constexpr int kOpenHat  = 46;
 
     /** The note to write for pad @p note of @p kit. */
     static int toFile(int note, const model::DrumKit& kit)
@@ -34,7 +37,13 @@ struct GeneralMidiDrums
         const auto pad = padAt(note);
         const bool isBuiltInClap = note == kPadClap && pad != kit.pads.end() && pad->label == "Other"
                                 && padAt(kFileClap) == kit.pads.end();
-        return isBuiltInClap ? kFileClap : note;
+        if (isBuiltInClap)
+            return kFileClap;
+
+        // Other programs would play 26 as nothing at all.
+        if (note == kHalfHat && pad != kit.pads.end() && pad->label == "Half Hat")
+            return kOpenHat;
+        return note;
     }
 
     /** The built-in pad nearest to a file's drum, or -1 if none is close. */
@@ -43,15 +52,21 @@ struct GeneralMidiDrums
         switch (note)
         {
             case 35: case 36:                   return 36; // kicks
-            case 37: case 38: case 40:          return 38; // side stick, snares
+            case 37:                            return 37; // side stick
+            // 40 is this app's rimshot, but in most files it is a second snare
+            // and often the main one.
+            case 38: case 40:                   return 38;
             case 39:                            return kPadClap;
             case 41: case 43:                   return 41; // floor toms
             case 45: case 47:                   return 47; // low and low-mid toms
             case 48: case 50:                   return 50; // high-mid and high toms
-            case 42: case 44:                   return 42; // closed and pedal hats
+            case 42:                            return 42;
+            case 44:                            return 44; // pedal hat
+            case kHalfHat:                      return kHalfHat;
             case 46:                            return 46;
             case 49: case 52: case 55: case 57: return 49; // crashes, china, splash
-            case 51: case 53: case 59:          return 51; // rides and ride bell
+            case 51: case 59:                   return 51; // rides
+            case 53:                            return 53; // ride bell
             default:                            return -1;
         }
     }

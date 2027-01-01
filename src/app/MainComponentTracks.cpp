@@ -344,26 +344,36 @@ void MainComponent::setTrackThereminSettings(const model::ThereminSettings& sett
 }
 
 /** Assigns @p file to pad @p padIndex of the currently selected track's drum
-    kit (called from the drum-kit editor's Load... button or a file dropped
+    kit (called from the drum-kit editor's Sound... menu or a file dropped
     onto one of its rows). A real document edit, so it goes through history_
     like any other content change. */
 void MainComponent::assignDrumSample(int padIndex, const juce::File& file)
 {
+    editDrumPadSound(padIndex, {}, file.getFullPathName().toStdString());
+}
+
+/** The same with one of the built-in sounds, from any kit. */
+void MainComponent::assignDrumSound(int padIndex, const std::string& id)
+{
+    editDrumPadSound(padIndex, id, {});
+}
+
+void MainComponent::editDrumPadSound(int padIndex, const std::string& sound, const std::string& samplePath)
+{
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
-    const int  trackIdx = selectedTrackIndex_;
-    const auto path      = file.getFullPathName().toStdString();
+    const int trackIdx = selectedTrackIndex_;
 
-    history_.edit("Assign drum sample", [trackIdx, padIndex, path](model::Song& s)
+    history_.edit("Assign drum sample", [trackIdx, padIndex, sound, samplePath](model::Song& s)
     {
         if (trackIdx < 0 || trackIdx >= (int) s.tracks.size())
             return;
         auto& pads = s.tracks[(size_t) trackIdx].drumKit.pads;
         if (padIndex >= 0 && padIndex < (int) pads.size())
         {
-            pads[(size_t) padIndex].samplePath = path;
-            pads[(size_t) padIndex].sound.clear(); // the file replaces it
+            pads[(size_t) padIndex].samplePath = samplePath; // one replaces the other
+            pads[(size_t) padIndex].sound      = sound;
         }
     });
 

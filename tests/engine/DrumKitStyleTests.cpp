@@ -13,7 +13,8 @@ namespace
     constexpr DrumKitStyle kAllStyles[] = { DrumKitStyle::Studio,
                                             DrumKitStyle::Classic,
                                             DrumKitStyle::Industrial,
-                                            DrumKitStyle::Midtempo };
+                                            DrumKitStyle::Midtempo,
+                                            DrumKitStyle::Brushes };
 }
 
 TEST_CASE("kNumDrumKitStyles covers every style the table handles", "[engine][drumkitstyle]")
@@ -156,7 +157,7 @@ TEST_CASE("The Classic kit keeps the original sounds", "[engine][drumkitstyle]")
 
 TEST_CASE("Open and closed hats cut each other off in every modelled kit", "[engine][drumkitstyle]")
 {
-    for (auto style : { DrumKitStyle::Studio, DrumKitStyle::Industrial, DrumKitStyle::Midtempo })
+    for (auto style : { DrumKitStyle::Studio, DrumKitStyle::Industrial, DrumKitStyle::Midtempo, DrumKitStyle::Brushes })
     {
         INFO(drumKitStyleName(style));
         const auto  pads   = padsForDrumKitStyle(style);
@@ -166,5 +167,7 @@ TEST_CASE("Open and closed hats cut each other off in every modelled kit", "[eng
         REQUIRE(open != nullptr);
         REQUIRE(closed->chokeGroup != 0);
         REQUIRE(closed->chokeGroup == open->chokeGroup);
+        for (int i : { 12, 13 }) // and the half-open and pedal ones
+            REQUIRE(findDrumModelSpec(pads[(size_t) i].sound)->chokeGroup == closed->chokeGroup);
     }
 }

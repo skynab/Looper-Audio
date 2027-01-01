@@ -2,8 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "LayoutHelpers.h"
@@ -61,7 +63,8 @@ public:
         setupMixLabel(pitchLabel_, "Pitch");
     }
 
-    std::function<void(int padIndex, const juce::File&)>       onSampleAssigned; // Load... or drag-drop
+    std::function<void(int padIndex, const juce::File&)>       onSampleAssigned; // a file, or drag-drop
+    std::function<void(int padIndex, const std::string& id)>   onSoundChosen;    // a built-in one
     std::function<void(int padIndex, const model::DrumPad&)>   onPadMixChanged;  // mute/solo/gain/pan/pitch
     std::function<void()>                                      onPadAdded;
     std::function<void(int padIndex)>                          onPadRemoved;
@@ -107,8 +110,9 @@ public:
             solo->setTooltip("Solo this pad - silences every other pad");
             addAndMakeVisible(solo);
 
-            auto* load = loadButtons_.add(new juce::TextButton("Load..."));
-            load->onClick = [this, index] { promptLoadSample(index); };
+            auto* load = loadButtons_.add(new juce::TextButton("Sound..."));
+            load->setTooltip("Choose a built-in sound for this pad, or a file of your own");
+            load->onClick = [this, index] { showSoundMenu(index); };
             addAndMakeVisible(load);
         }
 
@@ -116,6 +120,35 @@ public:
         refreshMixControls();
         resized();
         repaint();
+    }
+
+    /** The built-in sounds by kit, as the menu shows them. */
+    struct SoundGroup
+    {
+        juce::String                              name;
+        std::vector<const engine::DrumModelSpec*> sounds;
+    };
+
+    static std::vector<SoundGroup> soundGroups()
+    {
+        std::vector<SoundGroup> groups;
+        for (const auto& spec : engine::drumModelSpecs())
+        {
+            // Every sound is named for its kit first: "Studio Kick".
+            const auto kit   = juce::String(spec.name).upToFirstOccurrenceOf(" ", false, false);
+            auto       group = std::find_if(groups.begin(), groups.end(), [&](const SoundGroup& g) { return g.name == kit; });
+            if (group == groups.end())
+                group = groups.insert(groups.end(), { kit, {} });
+            group->sounds.push_back(&spec);
+        }
+        return groups;
+    }
+
+    /** What the menu does with an item: @p id is one of drumModelSpecs(). */
+    void chooseSound(int padIndex, const std::string& id)
+    {
+        if (padIndex >= 0 && padIndex < (int) pads_.size() && onSoundChosen)
+            onSoundChosen(padIndex, id);
     }
 
     void setSelectedPad(int padIndex)
@@ -179,7 +212,7 @@ public:
             const int  nameWidth  = juce::jmax(10, row.getRight() - kLoadWidth - 4 - nameX);
             g.setColour(juce::Colours::white.withAlpha(hasSample ? 0.85f : 0.35f));
             g.drawFittedText(sampleName, nameX, row.getY(), nameWidth, row.getHeight(),
-                             juce::Justification::centredLeft, 1);
+                             juce::Justification::centredLeft, 2);
         }
 
         }
@@ -219,9 +252,9 @@ public:
             auto row = rowBounds(i);
 
             // Child components aren't clipped to rowsArea(), so anything
-            // scrolled out of it is hidden rather than left to paint over the
-            // toolbar or the mix strip.
-            const bool onScreen = row.intersects(visible);
+            // scrolled even partly out of it is hidden rather than left to
+            // paint over the toolbar or the mix strip.
+            const bool onScreen = visible.contains(row);
             muteButtons_[i]->setVisible(onScreen);
             soloButtons_[i]->setVisible(onScreen);
             loadButtons_[i]->setVisible(onScreen);
@@ -430,6 +463,42 @@ private:
         if (onPadMixChanged)
             onPadMixChanged(padIndex, pad);
         repaint(); // mute state is part of the row's appearance
+    }
+
+    void showSoundMenu(int index)
+    {
+        if (index < 0 || index >= (int) pads_.size())
+            return;
+
+        const auto& pad    = pads_[(size_t) index];
+        const int   loadId = (int) engine::drumModelSpecs().size() + 1;
+
+        juce::PopupMenu menu;
+        for (const auto& group : soundGroups())
+        {
+            juce::PopupMenu sounds;
+            bool            current = false;
+            for (const auto* spec : group.sounds)
+            {
+                const bool ticked = pad.sound == spec->id;
+                current           = current || ticked;
+                sounds.addItem(1 + (int) (spec - engine::drumModelSpecs().data()), spec->name, true, ticked);
+            }
+            menu.addSubMenu(group.name, sounds, true, nullptr, current);
+        }
+        menu.addSeparator();
+        menu.addItem(loadId, "Load a file...", true, pad.sound.empty() && ! pad.samplePath.empty());
+
+        juce::Component::SafePointer<DrumKitEditor> safeThis(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(loadButtons_[index]), [safeThis, index, loadId](int choice)
+        {
+            if (safeThis == nullptr || choice <= 0)
+                return;
+            if (choice == loadId)
+                safeThis->promptLoadSample(index);
+            else
+                safeThis->chooseSound(index, engine::drumModelSpecs()[(size_t) (choice - 1)].id);
+        });
     }
 
     void promptLoadSample(int index)

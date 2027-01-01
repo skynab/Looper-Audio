@@ -11,10 +11,11 @@ enum class DrumKitStyle
     Studio,     // the starting kit: modelled acoustic drums
     Classic,    // the original one-shot kick/snare/hat/clap, unchanged
     Industrial, // harder and dirtier - the cyberpunk end
-    Midtempo    // deep and slow-decaying, for halftime grooves
+    Midtempo,   // deep and slow-decaying, for halftime grooves
+    Brushes     // wires rather than sticks
 };
 
-constexpr int kNumDrumKitStyles = 4;
+constexpr int kNumDrumKitStyles = 5;
 
 /** Display name for @p style, as shown on the drums pane's kit buttons. */
 inline const char* drumKitStyleName(DrumKitStyle style)
@@ -25,6 +26,7 @@ inline const char* drumKitStyleName(DrumKitStyle style)
         case DrumKitStyle::Classic:    return "Classic";
         case DrumKitStyle::Industrial: return "Industrial";
         case DrumKitStyle::Midtempo:   return "Midtempo";
+        case DrumKitStyle::Brushes:    return "Brushes";
     }
     return "Studio";
 }
@@ -47,7 +49,7 @@ struct DrumKitStylePad
     float       pan;
 };
 
-inline constexpr int kDrumKitStylePads = 10;
+inline constexpr int kDrumKitStylePads = 15;
 
 /**
     The pads for @p style.
@@ -84,6 +86,11 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 50, "High Tom", "studio-high-tom",       "",             0.0f, 0.20f },
                 { 49, "Crash",    "studio-crash",          "",             0.0f, 0.35f },
                 { 51, "Ride",     "studio-ride",           "",             0.0f, -0.40f },
+                { 37, "Side Stick", "studio-side-stick",     "",             0.0f, 0.00f },
+                { 40, "Rimshot",  "studio-rimshot",        "",             0.0f, 0.00f },
+                { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
+                { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
+                { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
             } };
 
         case DrumKitStyle::Classic:
@@ -100,6 +107,11 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 50, "High Tom", "studio-high-tom",       "",             0.0f, 0.20f },
                 { 49, "Crash",    "studio-crash",          "",             0.0f, 0.35f },
                 { 51, "Ride",     "studio-ride",           "",             0.0f, -0.40f },
+                { 37, "Side Stick", "studio-side-stick",     "",             0.0f, 0.00f },
+                { 40, "Rimshot",  "studio-rimshot",        "",             0.0f, 0.00f },
+                { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
+                { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
+                { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
             } };
 
         case DrumKitStyle::Industrial:
@@ -114,6 +126,11 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 50, "High Tom", "industrial-high-tom",   "",             0.0f, 0.20f },
                 { 49, "Crash",    "industrial-crash",      "",             0.0f, 0.35f },
                 { 51, "Ride",     "industrial-ride",       "",             0.0f, -0.40f },
+                { 37, "Side Stick", "industrial-side-stick", "",             0.0f, 0.00f },
+                { 40, "Rimshot",  "industrial-rimshot",    "",             0.0f, 0.00f },
+                { 26, "Half Hat", "industrial-half-hat",   "",             0.0f, 0.25f },
+                { 44, "Pedal Hat", "industrial-pedal-hat",  "",             0.0f, 0.25f },
+                { 53, "Ride Bell", "industrial-ride-bell",  "",             0.0f, -0.40f },
             } };
 
         case DrumKitStyle::Midtempo:
@@ -128,6 +145,32 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 50, "High Tom", "midtempo-high-tom",     "",             0.0f, 0.20f },
                 { 49, "Crash",    "midtempo-crash",        "",             0.0f, 0.35f },
                 { 51, "Ride",     "midtempo-ride",         "",             0.0f, -0.40f },
+                { 37, "Side Stick", "midtempo-side-stick",   "",             0.0f, 0.00f },
+                { 40, "Rimshot",  "midtempo-rimshot",      "",             0.0f, 0.00f },
+                { 26, "Half Hat", "midtempo-half-hat",     "",             0.0f, 0.25f },
+                { 44, "Pedal Hat", "midtempo-pedal-hat",    "",             0.0f, 0.25f },
+                { 53, "Ride Bell", "midtempo-ride-bell",    "",             0.0f, -0.40f },
+            } };
+
+        case DrumKitStyle::Brushes:
+            // The same drums as Studio, played quietly. Its clap is the sweep,
+            // which a brush part needs far more, and its rimshot the slap.
+            return { {
+                { 36, "Kick",     "studio-kick",           "",            -4.0f, 0.00f },
+                { 38, "Snare",    "brush-tap",             "",             0.0f, 0.00f },
+                { 42, "Hat",      "brush-hat",             "",             0.0f, 0.25f },
+                { 45, "Other",    "brush-sweep",           "",             0.0f, 0.00f },
+                { 46, "Open Hat", "studio-open-hat",       "",            -4.0f, 0.25f },
+                { 41, "Low Tom",  "brush-low-tom",         "",             0.0f, -0.30f },
+                { 47, "Mid Tom",  "brush-mid-tom",         "",             0.0f, 0.00f },
+                { 50, "High Tom", "brush-high-tom",        "",             0.0f, 0.20f },
+                { 49, "Crash",    "studio-crash",          "",            -5.0f, 0.35f },
+                { 51, "Ride",     "brush-ride",            "",             0.0f, -0.40f },
+                { 37, "Side Stick", "studio-side-stick",   "",            -2.0f, 0.00f },
+                { 40, "Rimshot",  "brush-slap",            "",             0.0f, 0.00f },
+                { 26, "Half Hat", "studio-half-hat",       "",            -4.0f, 0.25f },
+                { 44, "Pedal Hat", "studio-pedal-hat",     "",            -2.0f, 0.25f },
+                { 53, "Ride Bell", "studio-ride-bell",     "",            -3.0f, -0.40f },
             } };
     }
 

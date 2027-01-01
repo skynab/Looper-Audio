@@ -74,6 +74,7 @@ This is a living document. As sections mature they should graduate into their ow
 58. [A synth that answers to playing](#58-a-synth-that-answers-to-playing-implemented)
 59. [More to make a synth note from](#59-more-to-make-a-synth-note-from-implemented)
 60. [More ways to play the guitar](#60-more-ways-to-play-the-guitar-implemented)
+61. [More drum strokes](#61-more-drum-strokes-implemented)
 
 ---
 
@@ -3413,7 +3414,7 @@ fault are recognised and read correctly.
 
 - **Nothing here says it sounds good.** The tests check brightness, decay, variation and level; the
   tuning was done from measurements, not by ear.
-- **Built-in sounds cannot be chosen pad by pad**, only a kit at a time.
+- ~~Built-in sounds cannot be chosen pad by pad.~~ They can (§61).
 - **The starter song and the drum generator use only kick, snare, hat and clap.**
 
 ## 37. Bend, volume and pedal lanes (implemented)
@@ -4105,3 +4106,31 @@ tracks with any string coupling will sound different, and the same as they were 
 - **The generated guitar loops don't use them.**
 - **MIDI files still leave out how notes are played.**
 - **A controller that plays on channels 2 to 7** will trigger them.
+
+## 61. More drum strokes (implemented)
+
+A kit had one way of hitting each drum. Five more, modelled for each of the Studio, Industrial and Midtempo kits:
+
+- **Side stick**: a short wooden knock, with only a thud of the drum under it.
+- **Rimshot**: the snare, plus the steel hoop ringing for a moment.
+- **Half-open** and **pedal hats**, which join the group that cuts each other off. The pedal one has no stick in it.
+- **Ride bell**: a few clear tones over little of the plate.
+
+**A Brushes kit**, where wires land one after another instead of a stick at once: tap, slap, toms, hat and ride. Its
+clap pad is a sweep, which swells and has no blow at all. What brushes don't change is Studio's, turned down.
+
+**Any sound on any pad.** Load... is now **Sound...**, a menu of every built-in sound by kit, with a file of your
+own at the end.
+
+Kits have fifteen pads, the new ones last, so the first ten keep their numbers, names and order. Saved kits are not
+touched: clicking a kit button gives an existing track the new pads. Project format v58.
+
+**In MIDI files** side stick, pedal hat and ride bell have their own numbers now (37, 44, 53) and were folded into
+other drums before. A half-open hat is written as an open one, as the standard has none. The rimshot is written as 40
+but comes back as a snare, because in most files 40 is a second snare and often the main one.
+
+### Still open
+
+- **Nothing here says it sounds good**: the tests measure length, brightness, tone and attack.
+- **A sweep is one stroke of fixed length**, not a pattern that follows the tempo.
+- **The starter song and the drum generator use only kick, snare, hat and clap.**

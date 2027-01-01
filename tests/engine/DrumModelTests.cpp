@@ -74,7 +74,7 @@ namespace
         for (const auto& entry : cache)
             if (entry.first == id)
                 return entry.second;
-        cache.reserve(64); // references handed out must stay valid
+        cache.reserve(128); // references handed out must stay valid
         const auto* spec = findDrumModelSpec(id);
         REQUIRE(spec != nullptr);
         cache.emplace_back(id, renderDrumModel(*spec));
@@ -83,7 +83,87 @@ namespace
 
     constexpr const char* kStudio[] = { "studio-kick", "studio-snare", "studio-hat", "studio-open-hat", "studio-clap",
                                         "studio-low-tom", "studio-mid-tom", "studio-high-tom", "studio-crash",
-                                        "studio-ride" };
+                                        "studio-ride", "studio-rimshot", "studio-side-stick", "studio-half-hat",
+                                        "studio-pedal-hat", "studio-ride-bell", "industrial-rimshot",
+                                        "industrial-side-stick", "industrial-pedal-hat", "midtempo-rimshot",
+                                        "midtempo-side-stick", "midtempo-pedal-hat", "brush-tap", "brush-slap",
+                                        "brush-sweep", "brush-low-tom", "brush-mid-tom", "brush-high-tom", "brush-hat",
+                                        "brush-ride" };
+
+    /** How much of the first 30ms above 2kHz comes in the first three: how
+        sharply it was struck. The mean of three takes. */
+    double sharpness(const char* id)
+    {
+        const auto&  set = sound(id);
+        const double a   = std::exp(-6.283185307179586 * 2000.0 / (double) kDrumModelSampleRate);
+        double       sum = 0.0;
+        for (int take = 0; take < 3; ++take)
+        {
+            const auto x   = mono(set.hit(set.strengths - 1, take));
+            double     low = 0.0, first = 0.0, all = 0.0;
+            for (size_t i = 0; i < 1440; ++i)
+            {
+                low               = a * low + (1.0 - a) * (double) x[i];
+                const double high = ((double) x[i] - low) * ((double) x[i] - low);
+                all += high;
+                if (i < 144)
+                    first += high;
+            }
+            sum += first / all;
+        }
+        return sum / 3.0;
+    }
+
+    /** The share of the energy a clear tone near @p hz has, over a tenth of a second. */
+    double toneShare(const std::vector<float>& x, double hz)
+    {
+        const int from = 960, count = 4800;
+        double re = 0.0, im = 0.0, all = 0.0;
+        for (int i = 0; i < count; ++i)
+        {
+            const double s = x[(size_t) (from + i)], angle = 6.283185307179586 * hz * i / (double) kDrumModelSampleRate;
+            re += s * std::cos(angle);
+            im += s * std::sin(angle);
+            all += s * s;
+        }
+        return 2.0 * (re * re + im * im) / (count * all);
+    }
+}
+
+TEST_CASE("Each stroke sounds like what it is", "[engine][drummodel]")
+{
+    const auto hard = [](const char* id) { const auto& s = sound(id); return mono(s.hit(s.strengths - 1, 0)); };
+
+    const auto snare = hard("studio-snare"), rim = hard("studio-rimshot"), side = hard("studio-side-stick");
+    INFO("above 3kHz: snare " << shareAbove(snare, 3000.0) << " rimshot " << shareAbove(rim, 3000.0));
+    INFO("rings: snare " << ringSeconds(snare) << " rimshot " << ringSeconds(rim) << " side stick " << ringSeconds(side));
+    CHECK(correlation(snare, rim) < 0.9);
+    CHECK(toneShare(rim, 201.4 * 2.7) > 3.0 * toneShare(snare, 201.4 * 2.7)); // the hoop
+    CHECK(ringSeconds(side) < 0.12);                                       // a knock
+    CHECK(ringSeconds(side) < ringSeconds(snare));
+    CHECK(shareAbove(side, 300.0) > shareAbove(snare, 300.0));             // and no drum under it
+
+    const double closed = ringSeconds(hard("studio-hat")), half = ringSeconds(hard("studio-half-hat")),
+                 open   = ringSeconds(hard("studio-open-hat")), pedal = ringSeconds(hard("studio-pedal-hat"));
+    INFO("hats: pedal " << pedal << " closed " << closed << " half " << half << " open " << open);
+    CHECK(half > 1.7 * closed);
+    CHECK(half < 0.7 * open);
+    CHECK(pedal < 1.3 * closed);
+    CHECK(shareAbove(hard("studio-pedal-hat"), 6000.0) < shareAbove(hard("studio-hat"), 6000.0));
+
+    const auto bell = hard("studio-ride-bell"), ride = hard("studio-ride");
+    INFO("the bell's tone: " << toneShare(bell, 980.0) << " of it, " << toneShare(ride, 980.0) << " of the ride");
+    CHECK(toneShare(bell, 980.0) > 0.05);
+    CHECK(toneShare(bell, 980.0) > 10.0 * toneShare(ride, 980.0));
+    CHECK(ringSeconds(bell) > 0.3);
+
+    INFO("struck: stick " << sharpness("studio-snare") << " rimshot " << sharpness("studio-rimshot") << " brush "
+                          << sharpness("brush-tap") << " sweep " << sharpness("brush-sweep"));
+    CHECK(sharpness("studio-rimshot") > 1.3 * sharpness("studio-snare"));
+    CHECK(sharpness("brush-tap") < 0.8 * sharpness("studio-snare"));
+    CHECK(sharpness("brush-low-tom") < 0.7 * sharpness("studio-low-tom"));
+    CHECK(sharpness("brush-sweep") < 0.01); // it isn't struck at all
+    CHECK(correlation(snare, hard("brush-tap")) < 0.9);
 }
 
 TEST_CASE("Drum model ids are unique and safe to save", "[engine][drummodel]")
