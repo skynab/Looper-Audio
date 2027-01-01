@@ -12,6 +12,7 @@
 #include "app/ExportAudioDialog.h"
 #include "app/RowWrapLayout.h"
 #include "app/OfflineRenderJob.h"
+#include "app/PluginProbe.h"
 #include "app/RenderProgress.h"
 #include "app/StemNaming.h"
 #include "engine/EffectSlotFactory.h"
@@ -1184,11 +1185,13 @@ MainComponent::MainComponent()
     effectChain_.onSlotParamsDragStart  = [this](int i) { beginEffectSlotParamsDrag(i); };
     effectChain_.onSlotParamsDragEnd    = [this](int i) { endEffectSlotParamsDrag(i); };
     effectChain_.onScanRequested        = [this] { scanForPlugins(); };
+    effectChain_.onFailedPluginsRequested = [this] { showFailedPlugins(); };
 
     // A previous scan, so launching doesn't re-probe every plugin on the
     // machine — probing instantiates each one and is slow.
     engine_.pluginHost().restoreScanCache(settings_.getValue("pluginScanCache").toStdString());
-    effectChain_.setAvailablePlugins(engine_.pluginHost().knownPlugins());
+    effectChain_.setAvailablePlugins(engine_.pluginHost().knownPlugins(),
+                                     (int) engine_.pluginHost().failedPlugins().size());
     effectChain_.onPluginEditorRequested = [this](int slot) { openPluginEditor(slot); };
 
     seedFactoryPresets();
@@ -3060,24 +3063,106 @@ void MainComponent::applyMidiMapping(const model::MidiMapping& mapping, float po
         refreshEffectChainForSelected();
 }
 
-/** Probes for plugins and caches the result, so the next launch doesn't
-    re-probe everything. In-process, so a plugin that crashes on probe takes
-    the app with it — the dead man's pedal means it's skipped next time (see
-    engine::PluginHost, and §20 for what's still owed here). */
-void MainComponent::scanForPlugins()
+/** Looks for plugins that are new or have changed. Each is looked into by a
+    process of its own (see PluginProbe.h), one after another, with the app
+    usable again on Cancel; what had been found by then is kept. */
+void MainComponent::scanForPlugins(bool retryFailed)
 {
-    showBusy("Scanning for plugins...");
+    if (fileJob_ != nullptr)
+        return;
 
-    const auto pedal = recordingsDirectory().getParentDirectory().getChildFile("plugin-scan.tmp");
+    const auto candidates = engine_.pluginHost().pluginsToProbe(retryFailed);
 
-    for (const auto& format : engine_.pluginHost().availableFormats())
-        engine_.pluginHost().scanFormat(format, pedal);
+    using Probed = std::vector<std::pair<engine::PluginCandidate, pluginprobe::Result>>;
+    auto       probed    = std::make_shared<Probed>();
+    const auto onScanned = [this, probed]
+    {
+        auto& host = engine_.pluginHost();
+        int   bad = 0, notStarted = 0;
+        for (const auto& [plugin, result] : *probed)
+        {
+            switch (result.outcome)
+            {
+                case pluginprobe::Outcome::Finished:   host.addProbed(plugin, result.found); break;
+                case pluginprobe::Outcome::Crashed:    host.addFailure(plugin, "crashed"); ++bad; break;
+                case pluginprobe::Outcome::TimedOut:   host.addFailure(plugin, "stopped responding"); ++bad; break;
+                case pluginprobe::Outcome::NotStarted: ++notStarted; break;
+                case pluginprobe::Outcome::Cancelled:  break;
+            }
+        }
 
-    settings_.setValue("pluginScanCache", juce::String(engine_.pluginHost().saveScanCache()));
-    settings_.saveIfNeeded();
+        settings_.setValue("pluginScanCache", juce::String::fromUTF8(host.saveScanCache().c_str()));
+        settings_.saveIfNeeded();
+        effectChain_.setAvailablePlugins(host.knownPlugins(), (int) host.failedPlugins().size());
 
-    effectChain_.setAvailablePlugins(engine_.pluginHost().knownPlugins());
-    showStatus("Found " + juce::String((int) engine_.pluginHost().knownPlugins().size()) + " plugin(s)");
+        const auto total = juce::String((int) host.knownPlugins().size()) + " plugin(s) available";
+        if (notStarted > 0)
+            showError("Could not start looking into " + juce::String(notStarted) + " plugin(s) - " + total);
+        else if (bad > 0)
+            showError(juce::String(bad) + " plugin(s) crashed or hung and won't be used - " + total);
+        else
+            showStatus(total);
+    };
+
+    if (candidates.empty())
+    {
+        onScanned(); // some may have been removed
+        return;
+    }
+
+    fileJob_ = app::OfflineRenderJob::launch("Scanning plugins",
+        [candidates, probed](app::OfflineRenderJob& job)
+        {
+            // Long enough for a big one to check its licence, or for its owner to
+            // answer whatever it asks.
+            constexpr int kTimeoutMs = 60000;
+
+            for (size_t i = 0; i < candidates.size() && ! job.shouldAbort(); ++i)
+            {
+                job.report((double) i / (double) candidates.size(),
+                           juce::String::fromUTF8(model::fileNameOf(candidates[i].identifier).c_str()));
+                probed->emplace_back(candidates[i], pluginprobe::probe(candidates[i], pluginprobe::commandForThisApp,
+                                                                       kTimeoutMs, [&job] { return job.shouldAbort(); }));
+            }
+        },
+        [self = juce::Component::SafePointer<MainComponent>(this), onScanned](bool)
+        {
+            if (self == nullptr)
+                return;
+            self->fileJob_.reset();
+            onScanned();
+        });
+}
+
+/** Says which plugins were given up on and why, and offers to try them again. */
+void MainComponent::showFailedPlugins()
+{
+    juce::StringArray lines;
+    for (const auto& failure : engine_.pluginHost().failedPlugins())
+        lines.add(juce::String::fromUTF8(model::fileNameOf(failure.plugin.identifier).c_str()) + "  -  "
+                  + juce::String::fromUTF8(failure.reason.c_str()));
+
+    constexpr int kMostShown = 20;
+    const int     hidden     = lines.size() - kMostShown;
+    if (hidden > 0)
+    {
+        lines.removeRange(kMostShown, hidden);
+        lines.add("and " + juce::String(hidden) + " more");
+    }
+
+    const auto options = juce::MessageBoxOptions()
+                             .withIconType(juce::MessageBoxIconType::InfoIcon)
+                             .withTitle("Plugins that can't be used")
+                             .withMessage("These crashed or stopped responding when they were looked into, so they "
+                                          "are left alone. A new version is tried by itself.\n\n" + lines.joinIntoString("\n"))
+                             .withButton("Try Them Again")
+                             .withButton("Close")
+                             .withAssociatedComponent(this);
+    juce::AlertWindow::showAsync(options, [self = juce::Component::SafePointer<MainComponent>(this)](int result)
+    {
+        if (self != nullptr && result == 1)
+            self->scanForPlugins(true);
+    });
 }
 
 /** Opens a hosted plugin's own editor. */

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +22,22 @@ struct PluginEntry
     int         numOutputs   = 0;
 };
 
+/** Something that may be a plugin and hasn't been looked into. */
+struct PluginCandidate
+{
+    std::string format, identifier;
+
+    bool operator==(const PluginCandidate&) const = default;
+};
+
+/** One that was looked into and is not to be loaded. */
+struct PluginFailure
+{
+    PluginCandidate plugin;
+    std::string     reason; // empty if it is simply not a plugin
+    juce::int64     modified = 0; // the file's time then: a new version gets another chance
+};
+
 /**
     Finding and instantiating plugins. Message thread only — instantiating a
     plugin allocates, loads a binary, and runs third-party initialisation, none
@@ -28,13 +45,11 @@ struct PluginEntry
     an already-constructed instance inside a PluginNode, handed over by the
     same chain swap everything else uses.
 
-    **Scanning is in-process, with crash *recovery* rather than crash
-    *isolation*.** A dead man's pedal file records which plugin is being probed
-    before probing it, so a plugin that brings the app down is skipped on the
-    next run instead of killing it again — but it does bring the app down that
-    first time. True isolation needs the probe to happen in a child process;
-    §20 lists it and it is still outstanding. Saying so is better than implying
-    a safety that isn't there.
+    **The app never loads a plugin just to see what it is.** That runs
+    third-party code that can crash or hang, so it happens in another process
+    (see app/PluginProbe.h), and what this class does is decide what needs
+    looking at and remember what was found. scanFormat is the in-process way,
+    for the bounce tool, which has nothing to lose.
 
     Note this deliberately keeps its own list of descriptions rather than using
     juce::KnownPluginList: that class (and PluginDirectoryScanner) live only in
@@ -64,6 +79,81 @@ public:
         for (auto* format : formatManager_.getFormats())
             names.push_back(format->getName().toStdString());
         return names;
+    }
+
+    /** What is installed and not yet known, or known in another version. Forgets
+        plugins that have been removed. Those that failed are left out until
+        their file changes, unless @p retryFailed. Loads nothing. */
+    std::vector<PluginCandidate> pluginsToProbe(bool retryFailed = false)
+    {
+        if (retryFailed)
+            failures_.clear();
+
+        std::vector<PluginCandidate> candidates;
+        for (auto* format : formatManager_.getFormats())
+        {
+            if (! format->canScanForPlugins())
+                continue;
+
+            const auto name = format->getName().toStdString();
+            descriptions_.erase(std::remove_if(descriptions_.begin(), descriptions_.end(), [&](const auto& d)
+            {
+                return d.pluginFormatName == format->getName() && ! format->doesPluginStillExist(d);
+            }), descriptions_.end());
+
+            for (const auto& found : format->searchPathsForPlugins(format->getDefaultLocationsToSearch(), true, true))
+            {
+                const PluginCandidate candidate { name, found.toStdString() };
+                const auto known = std::find_if(descriptions_.begin(), descriptions_.end(), [&](const auto& d)
+                {
+                    return d.pluginFormatName == format->getName() && d.fileOrIdentifier == found;
+                });
+                const bool upToDate = known != descriptions_.end() && ! format->pluginNeedsRescanning(*known);
+                if (! upToDate && ! hasFailed(candidate))
+                    candidates.push_back(candidate);
+            }
+        }
+        return candidates;
+    }
+
+    /** Records what a probe of @p plugin found, in place of anything known of it. */
+    void addProbed(const PluginCandidate& plugin, const std::vector<juce::PluginDescription>& found)
+    {
+        forget(plugin);
+        if (found.empty())
+            failures_.push_back({ plugin, {}, modificationTime(plugin) });
+        descriptions_.insert(descriptions_.end(), found.begin(), found.end());
+    }
+
+    void addFailure(const PluginCandidate& plugin, const std::string& reason)
+    {
+        forget(plugin);
+        failures_.push_back({ plugin, reason, modificationTime(plugin) });
+    }
+
+    /** Those that crashed or hung, and not the files that weren't plugins. */
+    std::vector<PluginFailure> failedPlugins() const
+    {
+        std::vector<PluginFailure> failed;
+        for (const auto& failure : failures_)
+            if (! failure.reason.empty())
+                failed.push_back(failure);
+        return failed;
+    }
+
+    /** Loads @p plugin's file and returns what is in it. Runs its code: only for a
+        process that can afford to be brought down. */
+    std::vector<juce::PluginDescription> examine(const PluginCandidate& plugin)
+    {
+        std::vector<juce::PluginDescription> descriptions;
+        if (auto* format = findFormat(plugin.format))
+        {
+            juce::OwnedArray<juce::PluginDescription> found;
+            format->findAllTypesForFile(found, juce::String::fromUTF8(plugin.identifier.c_str()));
+            for (auto* description : found)
+                descriptions.push_back(*description);
+        }
+        return descriptions;
     }
 
     /** Probes plugins of @p formatName, adding what it finds to the known
@@ -129,8 +219,18 @@ public:
             return;
 
         descriptions_.clear();
+        failures_.clear();
         for (auto* child : parsed->getChildIterator())
         {
+            if (child->hasTagName("FAILED"))
+            {
+                failures_.push_back({ { child->getStringAttribute("format").toStdString(),
+                                        child->getStringAttribute("identifier").toStdString() },
+                                      child->getStringAttribute("reason").toStdString(),
+                                      child->getStringAttribute("modified").getLargeIntValue() });
+                continue;
+            }
+
             juce::PluginDescription description;
             if (description.loadFromXml(*child))
                 descriptions_.push_back(description);
@@ -142,6 +242,14 @@ public:
         juce::XmlElement root("KNOWNPLUGINS");
         for (const auto& description : descriptions_)
             root.addChildElement(description.createXml().release());
+        for (const auto& failure : failures_)
+        {
+            auto* xml = root.createNewChildElement("FAILED");
+            xml->setAttribute("format", juce::String::fromUTF8(failure.plugin.format.c_str()));
+            xml->setAttribute("identifier", juce::String::fromUTF8(failure.plugin.identifier.c_str()));
+            xml->setAttribute("reason", juce::String::fromUTF8(failure.reason.c_str()));
+            xml->setAttribute("modified", juce::String(failure.modified));
+        }
         return root.toString().toStdString();
     }
 
@@ -170,6 +278,31 @@ public:
     }
 
 private:
+    /** When a plugin's file was last changed, or 0 for one that isn't a file. */
+    static juce::int64 modificationTime(const PluginCandidate& plugin)
+    {
+        const auto path = juce::String::fromUTF8(plugin.identifier.c_str());
+        return juce::File::isAbsolutePath(path) ? juce::File(path).getLastModificationTime().toMilliseconds() : 0;
+    }
+
+    bool hasFailed(const PluginCandidate& plugin) const
+    {
+        for (const auto& failure : failures_)
+            if (failure.plugin == plugin)
+                return failure.modified == modificationTime(plugin);
+        return false;
+    }
+
+    void forget(const PluginCandidate& plugin)
+    {
+        failures_.erase(std::remove_if(failures_.begin(), failures_.end(),
+                                       [&](const PluginFailure& f) { return f.plugin == plugin; }), failures_.end());
+        descriptions_.erase(std::remove_if(descriptions_.begin(), descriptions_.end(), [&](const auto& d)
+        {
+            return d.pluginFormatName.toStdString() == plugin.format && d.fileOrIdentifier.toStdString() == plugin.identifier;
+        }), descriptions_.end());
+    }
+
     juce::AudioPluginFormat* findFormat(const std::string& name) const
     {
         for (auto* format : formatManager_.getFormats())
@@ -207,6 +340,7 @@ private:
 
     juce::AudioPluginFormatManager        formatManager_;
     std::vector<juce::PluginDescription>  descriptions_;
+    std::vector<PluginFailure>            failures_;
 };
 
 } // namespace looper::engine

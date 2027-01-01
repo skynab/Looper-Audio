@@ -434,6 +434,9 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > brighter as well as louder, and repeated hits vary. **Industrial** and **Midtempo** are modelled
 > too; **Classic** keeps the original sounds.
 >
+> **A bad plugin can't crash a scan — [§57](docs/PLAN.md).** Each is looked into by a separate process.
+> Those that crash or hang are skipped, and listed so you can try them again.
+>
 > **Plugins that add delay no longer play late — [§56](docs/PLAN.md).** The other tracks wait for them,
 > and exports line up to the sample. **File > Compensate for Plugin Delay** turns it off for playing
 > live.

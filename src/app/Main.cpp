@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "MainComponent.h"
+#include "PluginProbe.h"
 
 namespace looper
 {
@@ -14,6 +15,17 @@ public:
 
     void initialise(const juce::String&) override
     {
+        // Started by another copy of the app, to look into a plugin for it. Before
+        // anything else, so that it touches neither the log nor the settings.
+        const auto arguments = getCommandLineParameterArray();
+        if (arguments.size() >= 2 && arguments[0] == pluginprobe::kArgument)
+        {
+           #if JUCE_MAC
+            juce::Process::setDockIconVisible(false);
+           #endif
+            pluginprobe::runAndExit(juce::File(arguments[1].unquoted()));
+        }
+
         logger.reset(juce::FileLogger::createDefaultAppLogger(
             "Looper-Audio", "Looper-Audio.log",
             "Looper-Audio " + getApplicationVersion() + " starting up"));

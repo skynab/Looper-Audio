@@ -22,6 +22,7 @@ juce_add_gui_app(LooperAudio
 target_sources(LooperAudio PRIVATE
   Main.cpp
   MainComponent.cpp
+  PluginProbe.cpp
   ${PROJECT_SOURCE_DIR}/src/engine/AudioEngine.cpp
   ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)
 

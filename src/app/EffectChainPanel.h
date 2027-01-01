@@ -37,6 +37,7 @@ public:
     std::function<void(const engine::PluginEntry&)>                 onPluginAdded;
     std::function<void(int slotIndex)>                              onPluginEditorRequested;
     std::function<void()>                                           onScanRequested;
+    std::function<void()> onFailedPluginsRequested;
     std::function<void(const model::EffectSlot& slot, int slotIndex)> onSlotParamsChanged;
 
     /** Brackets a change to the selected slot's parameters, so the owner can
@@ -219,7 +220,12 @@ public:
     }
 
     /** The scanned plugins offered by the Add menu. */
-    void setAvailablePlugins(std::vector<engine::PluginEntry> plugins) { plugins_ = std::move(plugins); }
+    /** @p failed is how many more were found that can't be used. */
+    void setAvailablePlugins(std::vector<engine::PluginEntry> plugins, int failed = 0)
+    {
+        plugins_       = std::move(plugins);
+        failedPlugins_ = failed;
+    }
 
     /**
         The tracks a compressor here can take its detector from: (id, name)
@@ -519,6 +525,8 @@ private:
                 menu.addSubMenu("Plugin Effects", effectMenu);
             menu.addItem(4, "Rescan plugins...");
         }
+        if (failedPlugins_ > 0)
+            menu.addItem(12, juce::String(failedPlugins_) + " plugin(s) can't be used...");
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addButton_),
                            [this](int result)
@@ -536,6 +544,7 @@ private:
             else if (result == 10 && onBuiltInAdded) onBuiltInAdded(model::EffectKind::Gate);
             else if (result == 11 && onBuiltInAdded) onBuiltInAdded(model::EffectKind::Eq);
             else if (result == 4 && onScanRequested) onScanRequested();
+            else if (result == 12 && onFailedPluginsRequested) onFailedPluginsRequested();
             else if (result >= 100)
             {
                 const size_t index = (size_t) (result - 100);
@@ -838,6 +847,7 @@ private:
 
     std::vector<model::EffectSlot>   chain_;
     std::vector<engine::PluginEntry> plugins_;
+    int                              failedPlugins_ = 0;
     int                              selected_       = 0;
     bool                             contentVisible_ = false;
     bool                             updating_       = false;

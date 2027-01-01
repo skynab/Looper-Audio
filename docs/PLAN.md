@@ -70,6 +70,7 @@ This is a living document. As sections mature they should graduate into their ow
 54. [MIDI learn](#54-midi-learn-implemented)
 55. [Projects that keep hold of their files](#55-projects-that-keep-hold-of-their-files-implemented)
 56. [Making up for plugins that are late](#56-making-up-for-plugins-that-are-late-implemented)
+57. [Scanning plugins at arm's length](#57-scanning-plugins-at-arms-length-implemented)
 
 ---
 
@@ -1100,11 +1101,8 @@ of weight:
 
 ### Recorded now so it isn't rediscovered
 
-- **Scanning is in-process, and that is still outstanding.** Stage 2 shipped crash
-  *recovery* (a dead man's pedal file records the plugin being probed, so one that kills
-  the app is skipped next run) but not crash *isolation* — the first crash still takes the
-  app down. Real isolation needs the probe in a child process. §15 lists plugin stability
-  as a risk and this is the unpaid part of it.
+- ~~Scanning is in-process, and that is still outstanding.~~ Each plugin is now looked into by a process of
+  its own, §57.
 - **`KnownPluginList` and `PluginDirectoryScanner` are GUI-module only.** `PluginHost` keeps
   its own list of descriptions instead, which is what lets the headless bounce tool scan and
   instantiate — and therefore verify hosting against a real plugin rather than a mock.
@@ -3988,3 +3986,28 @@ the sample. The built-in effects delay nothing. The mastering limiter does, but 
 - **The playhead and meters** run ahead of the sound by as much as it is late.
 - **Past one second** a plugin is late by the rest.
 - **Not checked with a real plugin.**
+
+## 57. Scanning plugins at arm's length (implemented)
+
+To see what is in a plugin's file it has to be loaded, and its code run. The app did that itself, so a plugin that
+crashed took the song with it, and one that hung froze the window for good.
+
+- **Each plugin is looked into by a process of its own** (`app/PluginProbe.h`): the same app, started with
+  `--probe-plugin` and no window. What comes back is a small file of results, or nothing.
+- **One that hangs is stopped after a minute**, long enough to check a licence. The process also ends itself
+  after two, in case the app that started it has gone.
+- **It is the results that count, not how the process ended.** Some plugins crash only on the way out, and work.
+- **The window stays alive**, with progress and a Cancel button. What was found before cancelling is kept.
+- **Plugins that crashed or hung are remembered** with the time their file was changed, and left alone until it
+  changes again. **+ Add > ... can't be used** in Track FX lists them, and can try them again.
+- **Only what is new or changed is looked into**, and plugins that have been removed are forgotten.
+- **All of them are scanned.** It used to stop at 64 without a word.
+
+`tests/gui/PluginProbeTests.cpp` uses real processes that really crash and hang.
+
+### Still open
+
+- **Using a plugin is still in-process.** One that passes the scan and crashes later takes the app with it, though
+  autosave (§48) limits what that costs.
+- **One at a time.** Several at once would be faster, for those with hundreds.
+- **Not tried with a real plugin**, there being none on the machine this was written on.

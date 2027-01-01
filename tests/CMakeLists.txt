@@ -128,9 +128,11 @@ if (LOOPER_BUILD_APP)
     gui/AudioEngineTests.cpp
     gui/ProjectFilesTests.cpp
     gui/LatencyTests.cpp
+    gui/PluginProbeTests.cpp
     gui/EffectAutomationTests.cpp
     gui/PluginInstrumentTests.cpp
     gui/PaneWiringTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PluginProbe.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/AudioEngine.cpp
     ${PROJECT_SOURCE_DIR}/src/engine/Mp3Encoder.cpp)
 

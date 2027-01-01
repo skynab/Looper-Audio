@@ -378,7 +378,8 @@ private:
     void                   moveEffectSlot(int slotIndex, int delta);
     void                   setEffectSlotBypass(int slotIndex, bool enabled);
     void                   setEffectSlotParams(const model::EffectSlot& slot, int slotIndex);
-    void                   scanForPlugins();
+    void                   scanForPlugins(bool retryFailed = false);
+    void                   showFailedPlugins();
     void                   openPluginEditor(int slotIndex);
     void                   closePluginEditors();
     void                   refreshSessionView();
