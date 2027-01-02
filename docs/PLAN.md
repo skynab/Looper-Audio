@@ -76,6 +76,7 @@ This is a living document. As sections mature they should graduate into their ow
 60. [More ways to play the guitar](#60-more-ways-to-play-the-guitar-implemented)
 61. [More drum strokes](#61-more-drum-strokes-implemented)
 62. [Loosening a part](#62-loosening-a-part-implemented)
+63. [Acoustic guitars and basses](#63-acoustic-guitars-and-basses-implemented)
 
 ---
 
@@ -4177,3 +4178,36 @@ really starts, always inside its own column, so clicking what you see is what re
 - **Every note is as likely to be early as late.** A player who leans behind the beat, or accents the first one, is not
   modelled.
 - **Pedal, bend and volume curves stay where they were.**
+
+## 63. Acoustic guitars and basses (implemented)
+
+Every guitar was a solid electric. Six more one-click tones, on the same strings and the same kind of track:
+**Steel String**, **Nylon String**, **Finger Bass**, **Pick Bass**, **Slap Bass** and **Upright Bass**. They come from
+four settings, in the fretboard pane for any tone to use (format v59). Older projects have none of them and sound as
+they did.
+
+- **Body** is the wooden box (`GuitarBody`), a guitar's or a double bass's. Its three lowest resonances, the air, the
+  top and the back, are placed by hand, because they are heard one by one; the rest are scattered from a fixed seed.
+  Turning it up changes the tone and not the level. The bank of resonances is the piano soundboard's, moved to
+  `ModalBody` for the two to share, and the piano is unchanged.
+- **Magnetic pickup** can be off, as on an acoustic.
+- **Slap** is the string meeting the frets: a ceiling on how far it can swing, inside the string itself. Hard notes hit
+  it and clack, soft ones don't reach it, and it can only take energy away.
+- **The tuning boxes** go down to B0.
+
+**The basses have six strings**, B0 E1 A1 D2 G2 C3, so that everything made for six strings works. The middle four are
+an ordinary bass's. Choosing a tone has always set the tuning, and it matters more here: notes off the end of the neck
+are silent, which on a bass means above about C5.
+
+**Chord shapes are greyed out on a bass.** They rely on the one narrower gap between a guitar's strings, so an E shape
+on a bass is not an E. Power chords and octaves work anywhere.
+
+**MIDI files** name these instruments and bring them back. A bass part in someone else's file now opens as one of these
+basses, where it used to be a synth; synth basses still are.
+
+### Still open
+
+- **Nothing here says it sounds good**: the tests measure tuning, tone and level.
+- **There is no fretless bass**, no 12-string, and no thumb and pop as separate strokes: slap is for the whole track.
+- **Slides and palm mutes work on a bass**, but have no string noise of their own, as on the guitar.
+- **A track is still called Guitar** in the mixer and when it is added, whatever it is set to.

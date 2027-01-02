@@ -348,6 +348,9 @@ void AudioEngine::setTrackGuitarSettings(int index, const model::GuitarSettings&
     guitar.setWidth(settings.stereoWidth);
     guitar.setPickupResonanceHz(settings.pickupResonanceHz);
     guitar.setPickupQ(settings.pickupQ);
+    guitar.setMagneticPickup(settings.magneticPickup);
+    guitar.setBody((GuitarBodyKind) settings.bodyKind, settings.body);
+    guitar.setSlap(settings.slap);
     guitar.setPalmMuteDecaySeconds(settings.palmMuteDecaySeconds);
     guitar.setPalmMuteBrightness(settings.palmMuteBrightness);
 }

@@ -794,6 +794,36 @@ TEST_CASE("Every fretboard control has room, and the pick can be chosen", "[gui]
         pick->onClick();
         REQUIRE_FALSE(reported.naturalPick);
         REQUIRE((starts == 1 && ends == 1));
+
+        // Shown as saved, and sent back when changed.
+        auto acoustic           = model::GuitarSettings {};
+        acoustic.body           = 0.4f;
+        acoustic.bodyKind       = 1;
+        acoustic.slap           = 0.3f;
+        acoustic.magneticPickup = false;
+        pane.setSettings(acoustic);
+        juce::ToggleButton* magnetic = nullptr;
+        juce::ComboBox*     body     = nullptr;
+        for (auto* control : controls)
+        {
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*>(control);
+                toggle != nullptr && toggle->getButtonText() == "Magnetic pickup")
+                magnetic = toggle;
+            if (auto* box = dynamic_cast<juce::ComboBox*>(control); box != nullptr && box->getText() == "Double bass")
+                body = box;
+        }
+        REQUIRE(magnetic != nullptr);
+        REQUIRE(body != nullptr);
+        REQUIRE_FALSE(magnetic->getToggleState());
+        magnetic->setToggleState(true, juce::dontSendNotification);
+        magnetic->onClick();
+        acoustic.magneticPickup = true;
+        REQUIRE(std::abs(reported.body - acoustic.body) < 1.0e-4f);
+        REQUIRE(std::abs(reported.slap - acoustic.slap) < 1.0e-4f);
+        REQUIRE(reported.magneticPickup);
+        REQUIRE(reported.bodyKind == 1);
+        body->setSelectedId(1, juce::sendNotificationSync);
+        REQUIRE(reported.bodyKind == 0);
     }
 }
 

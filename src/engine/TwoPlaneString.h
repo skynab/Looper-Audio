@@ -73,6 +73,7 @@ public:
     float level() const noexcept { return towards_.level(); }
 
     void setPickNoise(float amount) noexcept     { both([=](GuitarString& s) { s.setPickNoise(amount); }); }
+    void setSlap(float amount) noexcept          { both([=](GuitarString& s) { s.setSlap(amount); }); }
     void pluck(float velocity) noexcept          { both([=](GuitarString& s) { s.pluck(velocity); }); }
     void setBend(double ratio, int n) noexcept   { both([=](GuitarString& s) { s.setBend(ratio, n); }); }
     void mute(float amount) noexcept             { both([=](GuitarString& s) { s.mute(amount); }); }

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <limits>
 #include <string>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "engine/Pattern.h"
 #include "engine/PatternPlayback.h"
 #include "engine/PerformanceControls.h"
+#include "model/GuitarTonePresets.h"
 #include "model/Song.h"
 
 namespace looper::engine
@@ -71,18 +73,46 @@ struct MidiFileRules
     }
 
     /** General MIDI's number for an instrument, or -1 where none is close. */
-    static int programFor(model::TrackType type) noexcept
+    static int programFor(const model::Track& track) noexcept
     {
-        if (type == model::TrackType::Piano)  return 0;  // acoustic grand
-        if (type == model::TrackType::Guitar) return 27; // clean electric
-        return -1;
+        if (track.type == model::TrackType::Piano)
+            return 0; // acoustic grand
+        if (track.type != model::TrackType::Guitar)
+            return -1;
+
+        const auto& guitar   = track.guitarSettings;
+        const bool  acoustic = ! guitar.magneticPickup && guitar.body > 0.0f;
+        if (guitar.tuning[0] < 30) // below anything a guitar is tuned down to
+            return acoustic ? 32 : guitar.slap > 0.0f ? 36 : guitar.pickHardness > 0.6f ? 34 : 33;
+        if (acoustic)
+            return guitar.pickHardness < 0.45f ? 24 : 25; // nylon, steel
+        return 27;                                        // clean electric
+    }
+
+    /** What a guitar track should sound like for @p program, where it says more
+        than "a guitar". For a bass it matters which notes there are, too: most
+        of a bass part is below a guitar's lowest string. */
+    static std::optional<GuitarTone> toneFor(int program) noexcept
+    {
+        switch (program)
+        {
+            case 24: return GuitarTone::NylonString;
+            case 25: return GuitarTone::SteelString;
+            case 32: return GuitarTone::UprightBass;
+            case 33:
+            case 35: return GuitarTone::FingerBass; // 35 is fretless
+            case 34: return GuitarTone::PickBass;
+            case 36:
+            case 37: return GuitarTone::SlapBass;
+            default: return {};
+        }
     }
 
     /** The reverse, by General MIDI's families of eight. */
     static model::TrackType typeFor(int program) noexcept
     {
         if (program >= 0 && program <= 7)   return model::TrackType::Piano;
-        if (program >= 24 && program <= 31) return model::TrackType::Guitar;
+        if (program >= 24 && program <= 37) return model::TrackType::Guitar; // 38 and 39 are synth basses
         return model::TrackType::Instrument;
     }
 };
@@ -192,6 +222,12 @@ public:
         auto&      track = model::addTrack(song, type, name.toStdString());
         if (type == model::TrackType::Drum)
             track.drumKit = std::move(kit);
+        if (const auto tone = MidiFileRules::toneFor(program_); tone && type == model::TrackType::Guitar)
+        {
+            auto preset          = model::presetForGuitarTone(*tone);
+            track.guitarSettings = preset.guitar;
+            track.effectChain    = std::move(preset.effectChain);
+        }
         if (fixed < 1.0f)
             track.gainDb = std::max(-60.0f, 40.0f * std::log10(std::max(fixed, 1.0e-3f))); // MIDI's curve
 
@@ -603,7 +639,7 @@ inline bool exportMidiFile(const juce::File& file, const model::Song& song)
                          { return a.getTimeStamp() < b.getTimeStamp(); });
 
         juce::MidiMessageSequence seq;
-        if (const int program = MidiFileRules::programFor(track.type); program >= 0)
+        if (const int program = MidiFileRules::programFor(track); program >= 0)
             seq.addEvent(juce::MidiMessage::programChange(channel, program));
 
         // How far the wheel reaches. Two semitones is what a file means if it

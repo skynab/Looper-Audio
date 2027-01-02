@@ -138,8 +138,11 @@ namespace looper::model
       57  A note's articulation can be a slide, vibrato, harmonic, dead note or
           bend. No record changes, but an older build would play them plain.
       58  A pad can name one of the newer drum strokes. No record changes, but an
-          older build would leave that pad silent. */
-inline constexpr int kFormatVersion = 58;
+          older build would leave that pad silent.
+      59  + a guitar's body, which body, whether it has a magnetic pickup, and
+          slap, at the end of GUITAR. Older files have a pickup and none of the
+          rest. */
+inline constexpr int kFormatVersion = 59;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -415,7 +418,11 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) guitar.stereoWidth)
             << " " << detail::num((double) guitar.stiffness)
             << " " << (guitar.naturalPick ? 1 : 0)
-            << " " << detail::num((double) guitar.bloom) << "\n";
+            << " " << detail::num((double) guitar.bloom)
+            << " " << detail::num((double) guitar.body)
+            << " " << guitar.bodyKind
+            << " " << (guitar.magneticPickup ? 1 : 0)
+            << " " << detail::num((double) guitar.slap) << "\n";
 
         const auto& piano = track.pianoSettings;
         out << "PIANO " << detail::num((double) piano.decaySeconds)
@@ -1181,10 +1188,24 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
             double stiffness     = (double) fallback.stiffness;
             int    naturalPick   = 0; // not the default: absent before v51, which had only the burst
             double bloom         = 0.0; // likewise, before v52
+            double body          = 0.0; // the next four are since v59
+            int    bodyKind      = 0;
+            int    magnetic      = 1;
+            double slap          = 0.0;
 
             gs >> decay >> brightness >> position >> hardness >> mute
                >> resonanceHz >> pickupQ >> palmDecay >> palmBright
                >> velocitySense >> coupling >> width >> stiffness >> naturalPick >> bloom;
+
+            // All or none: an older line ends before these, and a read that
+            // finds nothing leaves a zero, which would take its pickup away.
+            if (gs >> body >> bodyKind >> magnetic >> slap)
+            {
+                track.guitarSettings.body           = (float) body;
+                track.guitarSettings.bodyKind       = bodyKind == 1 ? 1 : 0;
+                track.guitarSettings.magneticPickup = magnetic != 0;
+                track.guitarSettings.slap           = (float) slap;
+            }
 
             track.guitarSettings.bloom       = (float) bloom;
             track.guitarSettings.naturalPick = naturalPick != 0;

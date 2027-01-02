@@ -6,6 +6,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <optional>
+#include <utility>
 
 #include "engine/GuitarChords.h"
 #include "engine/GuitarTone.h"
@@ -135,6 +136,26 @@ public:
         setupSlider(muteOnRelease_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
         setupSlider(pickupHz_, 500.0, 8000.0, 10.0, " Hz", [this] { pushSettings(); });
         setupSlider(pickupQ_, 0.5, 4.0, 0.05, "", [this] { pushSettings(); });
+        setupSlider(body_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
+        body_.setTooltip("How much of an acoustic's wooden body is heard. 0 is a solid electric");
+        setupSlider(slap_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
+        slap_.setTooltip("The string clacks against the frets when played hard, as on a slapped bass");
+        setupLabel(bodyLabel_, "Body");
+        setupLabel(slapLabel_, "Slap");
+        setupLabel(bodyKindLabel_, "Body type");
+        bodyKind_.addItem("Guitar", 1);
+        bodyKind_.addItem("Double bass", 2);
+        bodyKind_.setTooltip("Whose body the strings are on");
+        bodyKind_.onChange = [this] { reportInstantEdit(); };
+
+        magnetic_.setButtonText("Magnetic pickup");
+        magnetic_.setTooltip("Heard through an electric guitar's pickup. Off for an acoustic");
+        magnetic_.onClick = [this]
+        {
+            reportInstantEdit();
+            refreshEnablement();
+        };
+
         setupSlider(palmDecay_, 0.05, 1.0, 0.01, " s", [this] { pushSettings(); });
         palmDecay_.setTooltip("How long a palm-muted note rings - the length of a chug");
         setupSlider(palmBright_, 0.0, 100.0, 1.0, " %", [this] { pushSettings(); });
@@ -163,10 +184,7 @@ public:
         setupLabel(palmBrightLabel_, "Mute tone");
 
         // Tone templates: one button per engine::GuitarTone, each applying
-        // its whole GuitarSettings + effect chain in one click. Laid out as
-        // one row, same "divide what's actually there" technique as
-        // chordButtons_ above, rather than stacked - five buttons stacked
-        // would nearly double kToneHeight for no benefit over a row.
+        // its whole GuitarSettings + effect chain in one click.
         for (int i = 0; i < engine::kNumGuitarTones; ++i)
         {
             const auto tone   = (engine::GuitarTone) i;
@@ -207,10 +225,15 @@ public:
         muteOnRelease_.setValue(settings.muteOnNoteOff * 100.0, juce::dontSendNotification);
         pickupHz_.setValue(settings.pickupResonanceHz, juce::dontSendNotification);
         pickupQ_.setValue(settings.pickupQ, juce::dontSendNotification);
+        body_.setValue(settings.body * 100.0, juce::dontSendNotification);
+        bodyKind_.setSelectedId(settings.bodyKind + 1, juce::dontSendNotification);
+        slap_.setValue(settings.slap * 100.0, juce::dontSendNotification);
+        magnetic_.setToggleState(settings.magneticPickup, juce::dontSendNotification);
         palmDecay_.setValue(settings.palmMuteDecaySeconds, juce::dontSendNotification);
         palmBright_.setValue(settings.palmMuteBrightness * 100.0, juce::dontSendNotification);
 
         updating_ = false;
+        refreshEnablement();
         setContentVisible(true);
     }
 
@@ -416,51 +439,72 @@ public:
             }
         }
 
-        auto tone = area.removeFromBottom(kToneHeight);
+        // Guitars on the first row, acoustics and basses on the second.
+        auto      tone   = area.removeFromBottom(toneHeight());
+        const int perRow = (toneButtons_.size() + 1) / 2;
+        for (int first = 0; first < toneButtons_.size(); first += perRow)
         {
-            auto toneRow = tone.removeFromTop(22);
-            for (int i = 0; i < toneButtons_.size(); ++i)
+            auto      toneRow = tone.removeFromTop(22);
+            const int end     = juce::jmin(first + perRow, toneButtons_.size());
+            for (int i = first; i < end; ++i)
+                toneButtons_[i]->setBounds(toneRow.removeFromLeft(juce::jmax(1, toneRow.getWidth() / (end - i))).reduced(1));
+        }
+
+        // Down one column and then the next. A list, so that the height kept
+        // for it and what goes in it can be checked against each other: one
+        // column was once taller than its space, and the sliders that didn't
+        // fit had no height at all.
+        const std::array<std::pair<juce::Label*, juce::Component*>, kNumToneControls> rows { {
+            { &decayLabel_, &decay_ },
+            { &bloomLabel_, &bloom_ },
+            { &brightnessLabel_, &brightness_ },
+            { &pickPositionLabel_, &pickPosition_ },
+            { &pickHardnessLabel_, &pickHardness_ },
+            { nullptr, &naturalPick_ },
+            { &velocitySenseLabel_, &velocitySense_ },
+            { &slapLabel_, &slap_ },
+            { &couplingLabel_, &coupling_ },
+            { &stiffnessLabel_, &stiffness_ },
+            { &muteOnReleaseLabel_, &muteOnRelease_ },
+            { &palmDecayLabel_, &palmDecay_ },
+            { &palmBrightLabel_, &palmBright_ },
+            { &bodyLabel_, &body_ },
+            { &bodyKindLabel_, &bodyKind_ },
+            { nullptr, &magnetic_ },
+            { &pickupHzLabel_, &pickupHz_ },
+            { &pickupQLabel_, &pickupQ_ },
+            { &widthLabel_, &width_ },
+        } };
+        const int perColumn = toneRows();
+        for (int c = 0; c < toneColumns(); ++c)
+        {
+            auto column = tone.removeFromLeft(tone.getWidth() / (toneColumns() - c));
+            for (int i = c * perColumn; i < juce::jmin((c + 1) * perColumn, kNumToneControls); ++i)
             {
-                const int remaining = toneButtons_.size() - i;
-                const int width     = juce::jmax(1, toneRow.getWidth() / remaining);
-                toneButtons_[i]->setBounds(toneRow.removeFromLeft(width).reduced(1));
+                auto [label, control] = rows[(size_t) i];
+                auto r = column.removeFromTop(22);
+                if (label != nullptr)
+                    label->setBounds(r.removeFromLeft(64));
+                control->setBounds(r.reduced(2, 1));
             }
         }
-        // Two columns: one was taller than the space kept for it, and the
-        // sliders that didn't fit had no height at all.
-        auto right  = tone.removeFromRight(tone.getWidth() / 2);
-        auto* column = &tone;
-        auto row  = [&column](juce::Label& label, juce::Slider& slider)
-        {
-            auto r = column->removeFromTop(22);
-            label.setBounds(r.removeFromLeft(64));
-            slider.setBounds(r.reduced(2, 1));
-        };
-        row(decayLabel_, decay_);
-        row(bloomLabel_, bloom_);
-        row(brightnessLabel_, brightness_);
-        row(pickPositionLabel_, pickPosition_);
-        row(pickHardnessLabel_, pickHardness_);
-        row(velocitySenseLabel_, velocitySense_);
-        row(couplingLabel_, coupling_);
-        row(stiffnessLabel_, stiffness_);
-        column = &right;
-        row(widthLabel_, width_);
-        row(muteOnReleaseLabel_, muteOnRelease_);
-        row(pickupHzLabel_, pickupHz_);
-        row(pickupQLabel_, pickupQ_);
-        row(palmDecayLabel_, palmDecay_);
-        row(palmBrightLabel_, palmBright_);
-        naturalPick_.setBounds(right.removeFromTop(22).reduced(2, 1));
     }
 
 private:
     static constexpr int kNumFrets      = 22; // 0 (open) through 22
     static constexpr int kTuningHeight  = 26;
-    static constexpr int kToneHeight    = 9 * 22; // the tone-template button row + 8 rows of settings, in two columns
+    static constexpr int kNumToneControls = 19;
+
+    /** Three columns where there is room, so that the neck keeps its height. */
+    int toneColumns() const { return getWidth() >= 660 ? 3 : 2; }
+
+    /** Two rows of tone buttons, then the settings. */
+    int toneHeight() const { return (2 + toneRows()) * 22; }
+    int toneRows() const { return (kNumToneControls + toneColumns() - 1) / toneColumns(); }
+
     // A row of open-shape buttons, the strum controls, and the chord-mode row.
     static constexpr int kChordHeight   = 26 + 22 + 22;
-    static constexpr int kLowestTuning  = 28; // E1, low enough for any drop tuning
+    static constexpr int kLowestTuning  = 23; // B0, a bass's lowest string
     static constexpr int kHighestTuning = 67;
 
     /** Lower strings are drawn thicker, as on the instrument. */
@@ -472,7 +516,7 @@ private:
         area.removeFromTop(kTrackHeaderHeight); // matches the untransformed strip paint() draws into
         area = area.reduced(6);
         area.removeFromTop(kTuningHeight);
-        area.removeFromBottom(kToneHeight);
+        area.removeFromBottom(toneHeight());
         area.removeFromBottom(kChordHeight);
         return area;
     }
@@ -569,11 +613,36 @@ private:
         settings_.muteOnNoteOff = (float) (muteOnRelease_.getValue() / 100.0);
         settings_.pickupResonanceHz = (float) pickupHz_.getValue();
         settings_.pickupQ           = (float) pickupQ_.getValue();
+        settings_.body           = (float) (body_.getValue() / 100.0);
+        settings_.bodyKind       = bodyKind_.getSelectedId() == 2 ? 1 : 0;
+        settings_.slap           = (float) (slap_.getValue() / 100.0);
+        settings_.magneticPickup = magnetic_.getToggleState();
         settings_.palmMuteDecaySeconds = (float) palmDecay_.getValue();
         settings_.palmMuteBrightness   = (float) (palmBright_.getValue() / 100.0);
 
         onSettingsChanged(settings_);
+        refreshEnablement();
         repaint(); // a tuning change relabels the whole board
+    }
+
+    /** Greys out what does nothing as things stand: a pickup's tone without a
+        pickup, and chord shapes on strings tuned for something else. */
+    void refreshEnablement()
+    {
+        pickupHz_.setEnabled(settings_.magneticPickup);
+        pickupQ_.setEnabled(settings_.magneticPickup);
+
+        const bool fits = engine::GuitarChords::shapesFit(settings_.tuning.data());
+        for (auto* button : chordButtons_)
+        {
+            button->setEnabled(fits);
+            button->setTooltip(fits ? "" : "These chord shapes are for a guitar's tuning");
+        }
+        for (int i = 0; i < engine::kNumMovableShapes; ++i)
+            if (! engine::isIntervalStack((engine::MovableShape) i))
+                chordMode_.setItemEnabled(i + 2, fits);
+        if (const auto shape = selectedShape(); ! fits && shape && ! engine::isIntervalStack(*shape))
+            chordMode_.setSelectedId(1, juce::dontSendNotification);
     }
 
     /** Every control this pane shows and hides, in one place — see the same
@@ -588,6 +657,7 @@ private:
             &widthLabel_, &width_,
             &muteOnReleaseLabel_, &muteOnRelease_,
             &pickupHzLabel_, &pickupHz_, &pickupQLabel_, &pickupQ_,
+            &bodyLabel_, &body_, &bodyKindLabel_, &bodyKind_, &magnetic_, &slapLabel_, &slap_,
             &palmDecayLabel_, &palmDecay_, &palmBrightLabel_, &palmBright_,
             &strumDirection_, &strumSpread_, &strumHumanise_,
             &strumSpreadLabel_, &strumHumaniseLabel_,
@@ -641,7 +711,10 @@ private:
 
     juce::OwnedArray<juce::TextButton> chordButtons_;
     juce::ComboBox     chordMode_;
-    juce::ToggleButton writeToClip_, naturalPick_;
+    juce::ToggleButton writeToClip_, naturalPick_, magnetic_;
+    juce::Label     bodyLabel_, bodyKindLabel_, slapLabel_; // §63
+    juce::Slider    body_, slap_;
+    juce::ComboBox  bodyKind_;
     juce::ComboBox  strumDirection_;
     juce::Label     strumSpreadLabel_, strumHumaniseLabel_;
     juce::Slider    strumSpread_, strumHumanise_;

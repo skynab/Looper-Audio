@@ -160,6 +160,20 @@ public:
     /** How far the string is moving, roughly: a slow average of its level. */
     float level() const noexcept { return energy_; }
 
+    /**
+        How close the frets are, 0..1: what a slapped string rattles against.
+
+        A string can't swing further than the fretboard lets it, so what would
+        have is turned into a clack of harmonics, and only on notes played hard
+        enough to reach. It is a ceiling on the loop, which can only ever take
+        energy out. 0 is a string that touches nothing, as it always was.
+    */
+    void setSlap(float amount) noexcept
+    {
+        const float slap = std::clamp(amount, 0.0f, 1.0f);
+        fretHeight_ = slap <= 0.0f ? 0.0f : kHighFrets * std::pow(kLowFrets / kHighFrets, slap);
+    }
+
     /** How much scrape a natural pick has, as a multiple of the usual. */
     void setPickNoise(float amount) noexcept { pickNoise_ = std::max(0.0f, amount); }
 
@@ -566,7 +580,9 @@ public:
 
         // One-zero lowpass, unity gain at DC, so the decay rate is set by
         // loopGain_ alone and the filter only shapes the tail's brightness.
-        const float filtered = loopGain_ * ((1.0f - damping_) * dispersed + damping_ * lastFilterIn_);
+        float filtered = loopGain_ * ((1.0f - damping_) * dispersed + damping_ * lastFilterIn_);
+        if (fretHeight_ > 0.0f)
+            filtered = std::clamp(filtered, -fretHeight_, fretHeight_);
         lastFilterIn_ = dispersed;
 
         // Whatever arrived through the bridge since the last sample joins the
@@ -909,6 +925,8 @@ private:
     static constexpr double kRefretSeconds  = 0.002;
     static constexpr double kLeastBend = 0.2, kMostBend = 5.0; // the length of the neck, and a little
     static constexpr int    kSlideSettleSamples = 16;
+    static constexpr float  kHighFrets = 1.6f, kLowFrets = 0.45f; // for setSlap
+    float fretHeight_    = 0.0f; // 0 = none to hit
     float pickNoise_     = 1.0f;
     bool  naturalPick_   = false;
     float lastOut_       = 0.0f;

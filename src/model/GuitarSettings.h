@@ -78,6 +78,20 @@ struct GuitarSettings
         engine::TwoPlaneString. Projects older than v52 have none. */
     float bloom = 0.6f;
 
+    /** How much of a wooden body is heard, 0..1, and which: an
+        engine::GuitarBodyKind by number, a guitar's or a double bass's. A solid
+        electric has none, which is what every guitar had before v59. */
+    float body     = 0.0f;
+    int   bodyKind = 0;
+
+    /** Heard through a magnetic pickup, as an electric is. Off for an acoustic,
+        and then the two pickup settings above do nothing. */
+    bool magneticPickup = true;
+
+    /** How hard the string is thrown against the frets, 0..1: a slapped bass -
+        see engine::GuitarString::setSlap. */
+    float slap = 0.0f;
+
     float palmMuteDecaySeconds = 0.18f;
     float palmMuteBrightness   = 0.25f;
 

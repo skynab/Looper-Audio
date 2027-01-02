@@ -102,6 +102,12 @@ struct StrumSettings
 */
 struct GuitarChords
 {
+    /** Whether the named shapes spell their names on @p tuning. They rely on the
+        one pair of strings a guitar has that is closer together than the rest,
+        whatever the whole is tuned down to. A bass is in fourths throughout, and
+        an E shape on one is not an E. */
+    static bool shapesFit(const int* tuning) { return tuning[4] - tuning[3] == 4; }
+
     /** The MIDI notes a shape produces on a given tuning, low string to high,
         skipping strings that aren't played. @p fretOffset slides the shape up
         the neck, which is what makes a barre chord out of an open one. */

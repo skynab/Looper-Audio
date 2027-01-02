@@ -418,6 +418,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **There are acoustic guitars and basses — [§63](docs/PLAN.md).** A guitar track's fretboard pane has six more
+> one-click tones: **Steel String**, **Nylon String**, **Finger Bass**, **Pick Bass**, **Slap Bass** and
+> **Upright Bass**. New **Body**, **Slap** and **Magnetic pickup** controls work with any tone. Basses in MIDI
+> files now open as basses. Projects saved in this version won't open in older ones.
+>
 > **Parts can be loosened — [§62](docs/PLAN.md).** **Edit → Humanize** gives the selected notes, or the whole clip,
 > small differences in timing and loudness. Light is Ctrl/Cmd+Shift+U. Chords, strums and repeated notes hold
 > together, and it is one step to undo. Clicking a drum hit that isn't exactly on the grid now removes it.

@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "engine/GuitarBody.h"
 #include "engine/GuitarTone.h"
 #include "model/Effects.h"
 #include "model/GuitarSettings.h"
@@ -14,6 +15,69 @@ struct GuitarTonePreset
     GuitarSettings           guitar;
     std::vector<EffectSlot>  effectChain;
 };
+
+/** What the basses share: a six-string's tuning, in fourths from a low B (B0 E1
+    A1 D2 G2 C3). The middle four are a bass's usual ones, and the two outside
+    them only add notes below and above. */
+inline GuitarSettings bassStrings()
+{
+    GuitarSettings guitar;
+    guitar.tuning         = { 23, 28, 33, 38, 43, 48 };
+    guitar.decaySeconds   = 4.0f;
+    guitar.stiffness      = 0.35f;
+    guitar.stringCoupling = 0.1f;
+    guitar.stereoWidth    = 0.0f; // low notes belong in the middle
+    guitar.bloom          = 0.4f;
+
+    // A bass line is made of where notes stop as much as where they start.
+    guitar.muteOnNoteOff        = 0.8f;
+    guitar.palmMuteDecaySeconds = 0.25f;
+    return guitar;
+}
+
+inline EffectSlot compressorFor(float thresholdDb, float ratio, float attackMs, float releaseMs, float makeUpDb)
+{
+    EffectSlot slot;
+    slot.kind                   = EffectKind::Compressor;
+    slot.enabled                = true;
+    slot.compressor.enabled     = true;
+    slot.compressor.thresholdDb = thresholdDb;
+    slot.compressor.ratio       = ratio;
+    slot.compressor.attackMs    = attackMs;
+    slot.compressor.releaseMs   = releaseMs;
+    slot.compressor.makeUpDb    = makeUpDb;
+    return slot;
+}
+
+inline EffectSlot roomFor(float size, float mix)
+{
+    EffectSlot slot;
+    slot.kind            = EffectKind::Reverb;
+    slot.enabled         = true;
+    slot.reverb.enabled  = true;
+    slot.reverb.style    = ReverbStyle::Room;
+    slot.reverb.roomSize = size;
+    slot.reverb.damping  = 0.5f;
+    slot.reverb.mix      = mix;
+    return slot;
+}
+
+/** An amp hardly working. A low note struck hard begins with a spike too short
+    for a compressor to catch, and this rounds it off, as a bass amp does. */
+inline EffectSlot bassAmp(float drive)
+{
+    EffectSlot slot;
+    slot.kind             = EffectKind::Drive;
+    slot.enabled          = true;
+    slot.drive.enabled    = true;
+    slot.drive.drive      = drive;
+    slot.drive.tone       = 0.7f;
+    slot.drive.level      = 0.9f;
+    slot.drive.hardClip   = false;
+    slot.drive.cabinet    = false;
+    slot.drive.oversample = true;
+    return slot;
+}
 
 /**
     A guitar sound purpose-tuned for @p tone, for FretboardPane's one-click
@@ -373,6 +437,109 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             gate.gate.releaseMs   = 25.0f;
 
             p.effectChain = { drive, gate, chorus, delay };
+            break;
+        }
+        case engine::GuitarTone::SteelString:
+        {
+            // No pickup: what is heard is the box. Bright strings, a pick, and
+            // an open chord that is left to ring into itself.
+            p.guitar.decaySeconds   = 3.2f;
+            p.guitar.brightness     = 0.82f;
+            p.guitar.pickPosition   = 0.2f; // over the soundhole's edge
+            p.guitar.pickHardness   = 0.72f;
+            p.guitar.stringCoupling = 0.5f;
+            p.guitar.stereoWidth    = 0.35f;
+            p.guitar.magneticPickup = false;
+            p.guitar.body           = 0.8f;
+
+            p.effectChain = { compressorFor(-20.0f, 2.0f, 15.0f, 150.0f, 2.0f), roomFor(0.45f, 0.14f) };
+            break;
+        }
+        case engine::GuitarTone::NylonString:
+        {
+            // The same box with softer strings and a fingertip: rounder, and
+            // gone sooner.
+            p.guitar.decaySeconds   = 2.0f;
+            p.guitar.brightness     = 0.5f;
+            p.guitar.pickPosition   = 0.27f;
+            p.guitar.pickHardness   = 0.22f;
+            p.guitar.stiffness      = 0.12f; // nylon bends far more easily than steel
+            p.guitar.stringCoupling = 0.4f;
+            p.guitar.stereoWidth    = 0.3f;
+            p.guitar.magneticPickup = false;
+            p.guitar.body           = 0.9f;
+
+            p.effectChain = { roomFor(0.5f, 0.18f) };
+            break;
+        }
+        case engine::GuitarTone::FingerBass:
+        {
+            p.guitar                   = bassStrings();
+            p.guitar.brightness        = 0.5f;
+            p.guitar.pickPosition      = 0.2f;
+            p.guitar.pickHardness      = 0.3f;
+            p.guitar.pickupResonanceHz = 2000.0f;
+            p.guitar.pickupQ           = 1.0f;
+
+            p.effectChain = { compressorFor(-20.0f, 3.0f, 15.0f, 120.0f, 1.0f) };
+            break;
+        }
+        case engine::GuitarTone::PickBass:
+        {
+            p.guitar                   = bassStrings();
+            p.guitar.brightness        = 0.68f;
+            p.guitar.pickPosition      = 0.15f; // near the bridge, where a pick clatters
+            p.guitar.pickHardness      = 0.8f;
+            p.guitar.pickupResonanceHz = 3200.0f;
+            p.guitar.pickupQ           = 1.4f;
+
+            p.effectChain = { compressorFor(-20.0f, 4.0f, 2.0f, 100.0f, 2.0f), bassAmp(1.5f) };
+            break;
+        }
+        case engine::GuitarTone::SlapBass:
+        {
+            // Thumb against the string, string against the frets. Bright, with
+            // the middle scooped out of it, and levelled hard, because a slap
+            // is far louder than what follows it.
+            p.guitar                   = bassStrings();
+            p.guitar.brightness        = 0.82f;
+            p.guitar.pickPosition      = 0.3f; // the end of the neck
+            p.guitar.pickHardness      = 0.8f;
+            p.guitar.slap              = 0.6f;
+            p.guitar.pickupResonanceHz = 4800.0f;
+            p.guitar.pickupQ           = 1.6f;
+
+            EffectSlot eq;
+            eq.kind                = EffectKind::Eq;
+            eq.enabled             = true;
+            eq.eqPedal.enabled     = true;
+            eq.eqPedal.lowShelfHz  = 100.0f;
+            eq.eqPedal.lowShelfDb  = 3.0f;
+            eq.eqPedal.midHz       = 600.0f;
+            eq.eqPedal.midDb       = -4.0f;
+            eq.eqPedal.midQ        = 0.8f;
+            eq.eqPedal.highShelfHz = 3000.0f;
+            eq.eqPedal.highShelfDb = 1.5f;
+
+            p.effectChain = { compressorFor(-22.0f, 4.0f, 1.0f, 100.0f, 1.0f), eq, bassAmp(4.0f) };
+            break;
+        }
+        case engine::GuitarTone::UprightBass:
+        {
+            // Long gut-like strings on a big box, pulled with the side of a
+            // finger: a thump and a short, dark note.
+            p.guitar                = bassStrings();
+            p.guitar.decaySeconds   = 1.3f;
+            p.guitar.brightness     = 0.35f;
+            p.guitar.pickPosition   = 0.3f;
+            p.guitar.pickHardness   = 0.12f;
+            p.guitar.stiffness      = 0.25f;
+            p.guitar.stringCoupling = 0.25f;
+            p.guitar.magneticPickup = false;
+            p.guitar.body           = 0.85f;
+            p.guitar.bodyKind       = (int) engine::GuitarBodyKind::DoubleBass;
+
+            p.effectChain = { compressorFor(-20.0f, 2.5f, 15.0f, 150.0f, 3.0f), roomFor(0.4f, 0.1f) };
             break;
         }
     }

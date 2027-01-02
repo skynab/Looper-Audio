@@ -12,10 +12,16 @@ enum class GuitarTone
     ClassicRockCrunch,
     AmbientShoegaze,
     FunkPercussive,
-    IndustrialCyber
+    IndustrialCyber,
+    SteelString,
+    NylonString,
+    FingerBass,
+    PickBass,
+    SlapBass,
+    UprightBass
 };
 
-constexpr int kNumGuitarTones = 6;
+constexpr int kNumGuitarTones = 12;
 
 /** Display name for @p tone, as shown on the fretboard pane's tone buttons. */
 inline const char* guitarToneName(GuitarTone tone)
@@ -28,6 +34,12 @@ inline const char* guitarToneName(GuitarTone tone)
         case GuitarTone::AmbientShoegaze:    return "Ambient";
         case GuitarTone::FunkPercussive:     return "Funk";
         case GuitarTone::IndustrialCyber:    return "Industrial";
+        case GuitarTone::SteelString:        return "Steel String";
+        case GuitarTone::NylonString:        return "Nylon String";
+        case GuitarTone::FingerBass:         return "Finger Bass";
+        case GuitarTone::PickBass:           return "Pick Bass";
+        case GuitarTone::SlapBass:           return "Slap Bass";
+        case GuitarTone::UprightBass:        return "Upright Bass";
     }
     return "Modern Metal";
 }

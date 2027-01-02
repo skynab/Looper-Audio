@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "engine/GuitarBody.h"
 #include "engine/TwoPlaneString.h"
 #include "engine/Pickup.h"
 #include "engine/MidiNote.h"
@@ -76,6 +77,8 @@ public:
             string.prepare(sampleRate);
         pickup_.prepare(sampleRate);
         pickupRight_.prepare(sampleRate);
+        for (auto& body : bodies_)
+            body.prepare(sampleRate);
 
         sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
         wheel_      = 0.0;
@@ -127,6 +130,20 @@ public:
     /** The pickup's resonant peak - see engine::Pickup. */
     void setPickupResonanceHz(float hz) { pickupResonanceHz_.store(hz, std::memory_order_relaxed); }
     void setPickupQ(float q)            { pickupQ_.store(q, std::memory_order_relaxed); }
+
+    /** Whether the strings are heard through a magnetic pickup at all. An
+        acoustic has none: what is heard is its body, through the air. */
+    void setMagneticPickup(bool on) { magneticPickup_.store(on, std::memory_order_relaxed); }
+
+    /** The wooden body: which, and how much of it - see engine::GuitarBody. */
+    void setBody(GuitarBodyKind kind, float amount)
+    {
+        bodyKind_.store((int) kind, std::memory_order_relaxed);
+        bodyAmount_.store(amount, std::memory_order_relaxed);
+    }
+
+    /** Strings thrown against the frets - see GuitarString::setSlap. */
+    void setSlap(float amount) { slap_.store(amount, std::memory_order_relaxed); }
 
     /** What a palm-muted note sounds like - see model::GuitarSettings. */
     void setPalmMuteDecaySeconds(float seconds) { palmMuteDecay_.store(seconds, std::memory_order_relaxed); }
@@ -359,6 +376,11 @@ private:
             // strum inside range without needing a limiter downstream.
             left  *= 0.4f;
             right *= 0.4f;
+
+            // The bridge drives the body before anything else hears it. Both
+            // pass their input straight through when they are not in use.
+            for (auto& body : bodies_)
+                body.process(left, right);
 
             // One pickup senses the whole instrument, so this is on the sum
             // rather than per string - and it is the last thing in the
@@ -618,6 +640,26 @@ private:
         pickupRight_.setResonanceHz(pickupResonanceHz_.load(std::memory_order_relaxed));
         pickupRight_.setQ(pickupQ_.load(std::memory_order_relaxed));
 
+        const bool magnetic = magneticPickup_.load(std::memory_order_relaxed);
+        if (magnetic && ! pickupWasOn_)
+        {
+            pickup_.reset(); // it has not been listening
+            pickupRight_.reset();
+        }
+        pickupWasOn_ = magnetic;
+        pickup_.setEnabled(magnetic);
+        pickupRight_.setEnabled(magnetic);
+
+        const int   bodyKind   = bodyKind_.load(std::memory_order_relaxed);
+        const float bodyAmount = bodyAmount_.load(std::memory_order_relaxed);
+        for (int b = 0; b < kNumGuitarBodyKinds; ++b)
+        {
+            bodies_[(size_t) b].setAmount(b == bodyKind ? bodyAmount : 0.0f);
+            bodies_[(size_t) b].setWidth(widthAmount_.load(std::memory_order_relaxed));
+        }
+
+        const float slap = slap_.load(std::memory_order_relaxed);
+
         const float velocitySensitivity = velocitySensitivity_.load(std::memory_order_relaxed);
         const float stiffness           = stiffness_.load(std::memory_order_relaxed);
         const float bloom               = bloom_.load(std::memory_order_relaxed);
@@ -628,6 +670,7 @@ private:
             strings_[(size_t) i].setVelocitySensitivity(velocitySensitivity);
             strings_[(size_t) i].setNaturalPick(naturalPick);
             strings_[(size_t) i].setBloom(bloom);
+            strings_[(size_t) i].setSlap(slap);
 
             // Thickest string gets the full amount, thinnest a third of it.
             const float thickness = 1.0f - 0.67f * (float) i / (float) (kNumGuitarStrings - 1);
@@ -694,7 +737,9 @@ private:
         string.setPickHardness(muted ? hardness * palmBright : harmonic ? 0.3f * hardness : hardness);
 
         // With hardly any note to hear, the pick's own scrape is most of it.
-        string.setPickNoise(dead ? 6.0f : 1.0f);
+        // A thumb thrown at the string brings more of its own, too.
+        const float slap = std::clamp(slap_.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        string.setPickNoise(dead ? 6.0f : 1.0f + 2.0f * slap);
     }
 
     std::array<TwoPlaneString, kNumGuitarStrings> strings_;
@@ -703,6 +748,12 @@ private:
     /** The right channel's pickup. Identical settings to pickup_ — see the
         render loop for why two instances are exactly equivalent to one. */
     Pickup                                     pickupRight_;
+
+    /** One of each kind, so that changing between them builds nothing on the
+        audio thread. Only the one in use does any work. */
+    std::array<GuitarBody, kNumGuitarBodyKinds> bodies_ { GuitarBody(GuitarBodyKind::Guitar),
+                                                          GuitarBody(GuitarBodyKind::DoubleBass) };
+    bool pickupWasOn_ = true;
 
     /** The most of a string's movement a neighbour receives each time it comes
         back to the bridge. Small, because a real bridge hardly moves. */
@@ -795,6 +846,10 @@ private:
     std::atomic<float> widthAmount_          { 0.0f };
     std::atomic<bool>  naturalPick_          { false };
     std::atomic<float> bloom_                { 0.0f };
+    std::atomic<bool>  magneticPickup_       { true };
+    std::atomic<int>   bodyKind_             { 0 };
+    std::atomic<float> bodyAmount_           { 0.0f };
+    std::atomic<float> slap_                 { 0.0f };
 
     // Resolved from the atomics above once per block; audio thread only.
     float coupling_ = 0.0f;

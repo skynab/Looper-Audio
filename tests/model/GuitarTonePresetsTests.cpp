@@ -14,7 +14,13 @@ namespace
                                                  engine::GuitarTone::ClassicRockCrunch,
                                                  engine::GuitarTone::AmbientShoegaze,
                                                  engine::GuitarTone::FunkPercussive,
-                                                 engine::GuitarTone::IndustrialCyber };
+                                                 engine::GuitarTone::IndustrialCyber,
+                                                 engine::GuitarTone::SteelString,
+                                                 engine::GuitarTone::NylonString,
+                                                 engine::GuitarTone::FingerBass,
+                                                 engine::GuitarTone::PickBass,
+                                                 engine::GuitarTone::SlapBass,
+                                                 engine::GuitarTone::UprightBass };
 }
 
 TEST_CASE("kNumGuitarTones covers every tone the table handles", "[model][guitartone]")

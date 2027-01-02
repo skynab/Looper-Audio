@@ -131,6 +131,27 @@ TEST_CASE("A chord button is what the pane hit-tests at its own centre", "[gui][
     }
 }
 
+TEST_CASE("Chord shapes are only offered on strings they fit", "[gui][fretboard]")
+{
+    JuceFixture fixture;
+    auto        pane = makeReadyPane(900, 600);
+
+    auto settings   = model::GuitarSettings {};
+    settings.tuning = { 36, 43, 48, 53, 57, 62 }; // drop C: lower, but still a guitar
+    pane->setSettings(settings);
+    for (auto* button : chordButtonsOf(*pane))
+        REQUIRE(button->isEnabled());
+
+    settings.tuning = { 23, 28, 33, 38, 43, 48 }; // a bass, where an E shape is not an E
+    pane->setSettings(settings);
+    for (auto* button : chordButtonsOf(*pane))
+        REQUIRE_FALSE(button->isEnabled());
+
+    pane->setSettings(model::GuitarSettings {});
+    for (auto* button : chordButtonsOf(*pane))
+        REQUIRE(button->isEnabled());
+}
+
 TEST_CASE("The tuning row sits below the track header", "[gui][fretboard]")
 {
     // paintTrackHeader() draws into the pane's own top strip (see paint());

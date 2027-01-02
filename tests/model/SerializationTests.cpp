@@ -231,6 +231,10 @@ static Song makeSampleSong()
     guitar.muteOnNoteOff = 0.25f;
     guitar.pickupResonanceHz = 4200.0f;
     guitar.pickupQ           = 2.25f;
+    guitar.body              = 0.65f;
+    guitar.bodyKind          = 1;
+    guitar.magneticPickup    = false;
+    guitar.slap              = 0.35f;
 
     return s;
 }
@@ -1536,6 +1540,10 @@ TEST_CASE("How a guitar's notes start round-trips, and older songs keep the burs
         const auto end = text.find('\n', text.find("\nGUITAR ") + 1), space = text.rfind(' ', end);
         text.erase(space, end - space);
     };
+    for (int i = 0; i < 4; ++i)
+        cutLast(); // v58 knew nothing of bodies, and everything had a pickup
+    REQUIRE(deserialize(text, restored, &error));
+    REQUIRE(findTrack(restored, trackId)->guitarSettings == GuitarSettings {});
     cutLast(); // v51 knew the pick but not the bloom
     REQUIRE(deserialize(text, restored, &error));
     REQUIRE(findTrack(restored, trackId)->guitarSettings.naturalPick);
