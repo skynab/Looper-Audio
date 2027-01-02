@@ -4226,9 +4226,11 @@ Only the newest chain ever matters, so there is now one place for it instead of 
 replaces any still waiting, and can't be turned away. It was found by running the listening files of §63 through a
 build with AddressSanitizer, which is how to look for the next one.
 
+**Drum kits and audio clips** went through queues of sixteen that a muted track doesn't empty either. Nothing kept hold
+of what was turned away, so they couldn't crash, but after enough edits a track muted since it was opened came back with
+an old kit or old clips, until the next edit. They are handed over the same way now. A track's notes, session clips and
+automation are still queued: a muted track does take those up.
+
 ### Still open
 
-- **Drum kits and audio clips still go through queues of sixteen**, which a muted track doesn't empty either. Nothing
-  keeps hold of what is turned away, so they can't crash, but after enough edits a track muted since it was opened can
-  come back with an old kit or old clips until the next edit. They want the same change.
 - **The automatic checks don't run with AddressSanitizer.**

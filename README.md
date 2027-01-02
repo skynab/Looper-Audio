@@ -420,6 +420,7 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 >
 > **Exporting stems no longer risks a crash — [§64](docs/PLAN.md).** In songs with four or more tracks, the export
 > could go on using effects that had been deleted, and leave tracks ignoring their effect controls afterwards.
+> A muted track also no longer comes back with an old drum kit or old audio clips after many edits.
 >
 > **There are acoustic guitars and basses — [§63](docs/PLAN.md).** A guitar track's fretboard pane has six more
 > one-click tones: **Steel String**, **Nylon String**, **Finger Bass**, **Pick Bass**, **Slap Bass** and

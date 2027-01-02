@@ -1,11 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "engine/AudioClipSlot.h"
 #include "engine/Interpolation.h"
 #include "engine/Node.h"
+#include "rt/LatestHandoff.h"
 #include "rt/SpscRingBuffer.h"
 
 namespace looper::engine
@@ -23,6 +25,7 @@ namespace looper::engine
       - the message thread builds a whole new clip list and submits the
         pointer (see AudioEngine::setTrackAudioClips, which also caches
         decoded audio by file path so resubmitting doesn't mean re-decoding),
+        which takes the place of any list still waiting,
       - the audio thread swaps it in and returns the retired list through a
         second FIFO for the message thread to delete. The audio thread only
         ever reads a slot's ClipData through a raw pointer (never copies the
@@ -39,10 +42,6 @@ public:
     {
         collectRetiredClips();
         delete current_;
-
-        ClipList* straggler = nullptr;
-        while (inbox_.pop(straggler))
-            delete straggler;
     }
 
     void prepare(double sampleRate, int /*maxBlockSize*/) override { deviceSampleRate_ = sampleRate; }
@@ -51,8 +50,8 @@ public:
     /** Hands ownership of @p clips (a whole new clip list for this track) to the audio thread. */
     void submitClips(ClipList* clips)
     {
-        if (! inbox_.push(clips))
-            delete clips;
+        // Whatever this replaces was never heard, so it can go at once.
+        inbox_.submit(std::unique_ptr<ClipList>(clips));
     }
 
     /** Convenience for the common single-clip case (e.g. the global preview
@@ -76,8 +75,7 @@ public:
     // ---- audio thread ----
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& /*midi*/, const ProcessContext& context) override
     {
-        ClipList* incoming = nullptr;
-        while (inbox_.pop(incoming))
+        if (auto* incoming = inbox_.take())
         {
             if (current_ != nullptr)
                 reclaim_.push(current_); // rare drop-on-full leaks until dtor — acceptable here
@@ -166,7 +164,7 @@ private:
     double    deviceSampleRate_ = 0.0;
     ClipList* current_          = nullptr; // audio-thread owned
 
-    rt::SpscRingBuffer<ClipList*> inbox_   { 16 }; // message -> audio
+    rt::LatestHandoff<ClipList>   inbox_;          // message -> audio
     rt::SpscRingBuffer<ClipList*> reclaim_ { 32 }; // audio -> message
 };
 

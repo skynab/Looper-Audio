@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <engine/AudioEngine.h>
+#include <engine/OfflineRenderer.h>
 
 #include <cmath>
 #include <memory>
@@ -223,4 +225,61 @@ TEST_CASE("Every stem of a long song is exported with its effects", "[gui][engin
     engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
     rig.play(20);
     CHECK(level(rig.play(40)) < 0.04); // ten of them; 0.4 with any chain out of reach
+}
+
+TEST_CASE("A muted track comes back with its newest drum kit and audio clips", "[gui][engine]")
+{
+    // Every edit to a song sends these again, and a track that has been muted
+    // since it was opened takes none of them. Past the sixteenth, the newest
+    // was the one turned away.
+    Rig   rig;
+    auto& engine = *rig.engine;
+
+    const juce::TemporaryFile file(".wav");
+    {
+        juce::AudioBuffer<float> tone(1, (int) kRate);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample(0, i, 0.5f * std::sin(0.05f * (float) i));
+        REQUIRE(OfflineRenderer::writeWav(file.getFile(), tone, kRate));
+    }
+
+    const auto sendKit = [&](float gainDb)
+    {
+        DrumPadSpec pad;
+        pad.noteNumber = 60;
+        pad.file       = file.getFile();
+        pad.gainDb     = gainDb;
+        engine.setTrackDrumKit(0, { pad });
+    };
+    const auto sendClip = [&](float gainDb)
+    {
+        AudioClipSpec clip;
+        clip.file        = file.getFile();
+        clip.lengthBeats = 8.0;
+        clip.gainDb      = gainDb;
+        engine.setTrackAudioClips(0, { clip });
+    };
+
+    const bool drums = GENERATE(true, false);
+    const auto send  = [&](float gainDb) { drums ? sendKit(gainDb) : sendClip(gainDb); };
+    INFO((drums ? "drum kit" : "audio clips"));
+    if (drums)
+    {
+        engine.setTrackInstrument(0, TrackInstrument::Drum);
+        engine.setTrackClips(0, { steadyNotes(8.0) });
+    }
+
+    engine.setTrackMuted(0, true);
+    engine.setActiveTrackCount(1);
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+    for (int i = 0; i < 30; ++i)
+    {
+        send(-60.0f);
+        rig.play(1);
+        engine.pump();
+    }
+    send(0.0f);
+
+    engine.setTrackMuted(0, false);
+    CHECK(level(rig.play(60)) > 0.05);
 }

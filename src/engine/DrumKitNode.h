@@ -11,6 +11,7 @@
 #include "engine/DrumSoundBank.h"
 #include "engine/Interpolation.h"
 #include "engine/Node.h"
+#include "rt/LatestHandoff.h"
 #include "rt/SpscRingBuffer.h"
 
 namespace looper::engine
@@ -219,10 +220,6 @@ public:
     {
         collectRetired();
         delete current_;
-
-        DrumPadMap* straggler = nullptr;
-        while (inbox_.pop(straggler))
-            delete straggler;
     }
 
     void prepare(double sampleRate, int /*maxBlockSize*/) override
@@ -236,8 +233,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, const ProcessContext& /*context*/) override
     {
-        DrumPadMap* incoming = nullptr;
-        while (inbox_.pop(incoming))
+        if (auto* incoming = inbox_.take())
         {
             if (current_ != nullptr)
                 reclaim_.push(current_); // rare drop-on-full leaks until dtor — acceptable here
@@ -252,8 +248,8 @@ public:
         audio thread. */
     void setPadMap(DrumPadMap* map)
     {
-        if (! inbox_.push(map))
-            delete map;
+        // Whatever this replaces was never heard, so it can go at once.
+        inbox_.submit(std::unique_ptr<DrumPadMap>(map));
     }
 
     /** Frees pad maps the audio thread has retired. Call periodically from the message thread. */
@@ -319,7 +315,7 @@ private:
     std::uint32_t                             random_ = kRandomSeed;
     DrumPadMap*       current_ = nullptr; // audio-thread owned
 
-    rt::SpscRingBuffer<DrumPadMap*> inbox_   { 16 }; // message -> audio
+    rt::LatestHandoff<DrumPadMap>   inbox_;          // message -> audio
     rt::SpscRingBuffer<DrumPadMap*> reclaim_ { 32 }; // audio -> message
 };
 
