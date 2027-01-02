@@ -110,6 +110,7 @@ if (LOOPER_BUILD_APP)
     gui/GuitarTechniqueTests.cpp
     gui/AcousticAndBassTests.cpp
     gui/SamplerTests.cpp
+    gui/ToneLevelTests.cpp
     gui/MidiFileTests.cpp
     gui/SynthSoundTests.cpp
     gui/DelayEffectTests.cpp

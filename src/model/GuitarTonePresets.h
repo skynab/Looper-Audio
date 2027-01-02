@@ -135,10 +135,13 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             compressor.enabled                = true;
             compressor.compressor.enabled     = true;
             compressor.compressor.thresholdDb = -20.0f;
-            compressor.compressor.ratio       = 4.0f;
+            // Gently, and turned up no further: the amp squashes plenty by
+            // itself, and doing it twice left soft notes exactly as loud as
+            // hard ones.
+            compressor.compressor.ratio       = 2.0f;
             compressor.compressor.attackMs    = 8.0f;
             compressor.compressor.releaseMs   = 100.0f;
-            compressor.compressor.makeUpDb    = 6.0f;
+            compressor.compressor.makeUpDb    = 0.0f;
 
             // Two cascaded gain stages rather than one hard clipper, which is
             // both the real rig (a mid-focused boost pedal into a high-gain
@@ -155,7 +158,7 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             boost.kind           = EffectKind::Drive;
             boost.enabled        = true;
             boost.drive.enabled  = true;
-            boost.drive.drive    = 10.0f;
+            boost.drive.drive    = 4.0f;
             boost.drive.tone     = 0.5f;
             boost.drive.level    = 1.6f;
             boost.drive.hardClip = false;
@@ -172,26 +175,30 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             amp.kind           = EffectKind::Drive;
             amp.enabled        = true;
             amp.drive.enabled  = true;
-            amp.drive.drive    = 22.0f;
+            // Was 22, three times over. That is a gain of nearly a thousand
+            // before anything clips, which brought strings that had all but
+            // stopped back up to full level: notes never faded, and a riff had
+            // no gaps in it.
+            amp.drive.drive    = 8.0f;
             // Was 0.26, pulled down to satisfy the old `growl` figure. The
             // cabinet now has a real 36dB/octave cliff above 5kHz and the
             // boost is a genuine bandpass, so the fizz that tone knob was
             // hiding is no longer generated - and turning it back up buys
             // presence instead of hiss.
-            amp.drive.tone     = 0.42f;
+            amp.drive.tone     = 0.8f; // and up again with less drive, which makes less top
             // Pulled down from 2.0 when the amp became a three-stage
             // cascade: make-up gain falls as 1/sqrt(drive), so lowering the
             // drive to suit the cascade *raised* the output and the preset
             // started clipping (the bounce tool caught it as wetPeak > 1).
-            amp.drive.level    = 1.05f;
+            amp.drive.level    = 0.42f; // about as loud as the other tones are
             amp.drive.hardClip = false;
             amp.drive.cabinet  = true;
-            // Three gain stages rather than one clipper — the amp half of the
+            // Two gain stages rather than one clipper — the amp half of the
             // chain is where an amp's compression and density should come
             // from, and the interstage bass rolloff is what keeps a drop-tuned
             // low string tight instead of turning the chord to mush. The boost
             // in front stays a single stage, because a boost pedal *is* one.
-            amp.drive.stages   = 3;
+            amp.drive.stages   = 2;
             // ...and a convolved cabinet rather than a filtered one: the
             // reflections and cone breakup are what make a mic'd 4x12 sound
             // like a box with a microphone in front of it rather than a
@@ -204,11 +211,13 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             gate.kind             = EffectKind::Gate;
             gate.enabled          = true;
             gate.gate.enabled     = true;
-            gate.gate.thresholdDb = -32.0f;
+            // Ahead of the amp, listening to the guitar. After it, everything
+            // is loud, and it had nothing to go by.
+            gate.gate.thresholdDb = -50.0f;
             gate.gate.rangeDb     = 60.0f;
             gate.gate.attackMs    = 0.5f;
-            gate.gate.holdMs      = 15.0f;
-            gate.gate.releaseMs   = 55.0f;
+            gate.gate.holdMs      = 60.0f;
+            gate.gate.releaseMs   = 250.0f;
 
             // After the amp, because this is the mix decision rather than
             // part of the distortion: a scoop before a clipper changes what
@@ -222,12 +231,12 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             eq.eqPedal.lowShelfHz   = 120.0f;
             eq.eqPedal.lowShelfDb   = -1.0f;  // tighten the chug slightly rather than let it bloom
             eq.eqPedal.midHz        = 1100.0f;
-            eq.eqPedal.midDb        = 3.5f;   // the band that makes a riff audible in a mix
+            eq.eqPedal.midDb        = 2.5f;   // the band that makes a riff audible in a mix
             eq.eqPedal.midQ         = 0.9f;   // broad - a push, not a resonance
             eq.eqPedal.highShelfHz  = 5000.0f;
-            eq.eqPedal.highShelfDb  = 1.5f;
+            eq.eqPedal.highShelfDb  = 5.0f;
 
-            p.effectChain = { compressor, boost, amp, eq, gate };
+            p.effectChain = { compressor, boost, gate, amp, eq };
             break;
         }
         case engine::GuitarTone::CleanJazz:

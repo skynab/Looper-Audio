@@ -51,6 +51,19 @@ struct DrumKitStylePad
 
 inline constexpr int kDrumKitStylePads = 15;
 
+using DrumKitStylePads = std::array<DrumKitStylePad, kDrumKitStylePads>;
+
+/** Turns a whole kit down, its balance unchanged. Every sound is made to reach
+    nearly full level alone, which leaves no room for the next: a kick, a snare
+    and a hat landing together came to about twice what can be played. How far is
+    measured for each kit, so that those three fit at their hardest. */
+constexpr DrumKitStylePads withHeadroom(DrumKitStylePads pads, float db)
+{
+    for (auto& pad : pads)
+        pad.gainDb -= db;
+    return pads;
+}
+
 /**
     The pads for @p style.
 
@@ -68,14 +81,14 @@ inline constexpr int kDrumKitStylePads = 15;
     Both failures are silent, which is why this is pinned by a test rather
     than left to whoever adds the next style.
 */
-inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKitStyle style)
+inline DrumKitStylePads padsForDrumKitStyle(DrumKitStyle style)
 {
     // Panned as an audience sees a right-handed kit: hats to the right, toms
     // running right to left as they get lower, crash and ride at the sides.
     switch (style)
     {
         case DrumKitStyle::Studio:
-            return { {
+            return withHeadroom({ {
                 { 36, "Kick",     "studio-kick",           "",             0.0f, 0.00f },
                 { 38, "Snare",    "studio-snare",          "",             0.0f, 0.00f },
                 { 42, "Hat",      "studio-hat",            "",             0.0f, 0.25f },
@@ -91,12 +104,12 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
-            } };
+            } }, 6.0f);
 
         case DrumKitStyle::Classic:
             // The first four are the sounds every kit had before the drums were
             // modelled, exactly as they were. The rest had no original.
-            return { {
+            return withHeadroom({ {
                 { 36, "Kick",     "",                      "Kick Tight",   0.0f, 0.00f },
                 { 38, "Snare",    "",                      "Snare Crisp",  0.0f, 0.00f },
                 { 42, "Hat",      "",                      "Hat Closed",   0.0f, 0.00f },
@@ -112,10 +125,10 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
-            } };
+            } }, 7.5f);
 
         case DrumKitStyle::Industrial:
-            return { {
+            return withHeadroom({ {
                 { 36, "Kick",     "industrial-kick",       "",             0.0f, 0.00f },
                 { 38, "Snare",    "industrial-snare",      "",             0.0f, 0.00f },
                 { 42, "Hat",      "industrial-hat",        "",             0.0f, 0.25f },
@@ -131,10 +144,10 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 26, "Half Hat", "industrial-half-hat",   "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "industrial-pedal-hat",  "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "industrial-ride-bell",  "",             0.0f, -0.40f },
-            } };
+            } }, 6.5f);
 
         case DrumKitStyle::Midtempo:
-            return { {
+            return withHeadroom({ {
                 { 36, "Kick",     "midtempo-kick",         "",             0.0f, 0.00f },
                 { 38, "Snare",    "midtempo-snare",        "",             0.0f, 0.00f },
                 { 42, "Hat",      "midtempo-hat",          "",             0.0f, 0.25f },
@@ -150,12 +163,12 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 26, "Half Hat", "midtempo-half-hat",     "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "midtempo-pedal-hat",    "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "midtempo-ride-bell",    "",             0.0f, -0.40f },
-            } };
+            } }, 6.0f);
 
         case DrumKitStyle::Brushes:
             // The same drums as Studio, played quietly. Its clap is the sweep,
             // which a brush part needs far more, and its rimshot the slap.
-            return { {
+            return withHeadroom({ {
                 { 36, "Kick",     "studio-kick",           "",            -4.0f, 0.00f },
                 { 38, "Snare",    "brush-tap",             "",             0.0f, 0.00f },
                 { 42, "Hat",      "brush-hat",             "",             0.0f, 0.25f },
@@ -171,7 +184,7 @@ inline std::array<DrumKitStylePad, kDrumKitStylePads> padsForDrumKitStyle(DrumKi
                 { 26, "Half Hat", "studio-half-hat",       "",            -4.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",     "",            -2.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",     "",            -3.0f, -0.40f },
-            } };
+            } }, 3.0f);
     }
 
     return padsForDrumKitStyle(DrumKitStyle::Studio);

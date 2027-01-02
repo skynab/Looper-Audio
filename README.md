@@ -418,6 +418,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **Modern Metal and the drum kits leave more room — [§66](docs/PLAN.md).** The metal tone now answers to how hard you
+> play, and its notes fade. Drums landing together no longer clip, so kits are quieter than before. Existing projects keep
+> their sound: click the tone or kit button again for the new one.
+>
 > **There is a sampler — [§65](docs/PLAN.md).** **Add Sampler** in the mixer, then **Load...** in the **Sampler** pane, plays an
 > SFZ or SF2 instrument, or a single recording across the keyboard. An SF2 can hold many, so the pane has a list to
 > choose from. This is the way to get realistic strings, brass and voices.

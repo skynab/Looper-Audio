@@ -79,6 +79,7 @@ This is a living document. As sections mature they should graduate into their ow
 63. [Acoustic guitars and basses](#63-acoustic-guitars-and-basses-implemented)
 64. [Effects that were deleted while in use](#64-effects-that-were-deleted-while-in-use-fixed)
 65. [Recorded instruments](#65-recorded-instruments-implemented)
+66. [Room in the loud sounds](#66-room-in-the-loud-sounds-implemented)
 
 ---
 
@@ -4271,3 +4272,34 @@ amounts, and settings that change with the key or a controller, are ignored.
   project that uses one needs the instrument on the machine it is opened on.
 - **A deleted sampler track** keeps its instrument in memory until another track takes its slot or the app is closed.
 - **A MIDI file brings its strings and brass in on the synth**, as before.
+
+## 66. Room in the loud sounds (implemented)
+
+Rendering every built-in sound to listen to showed two faults in the one-click sounds.
+
+**Modern Metal had nearly a thousand times gain**, three stages of it after a boost, so anything at all came out at full
+level. A note at a quarter strength was as loud as the hardest, a chord hadn't faded after three seconds, and the gaps
+between palm mutes were 2dB quieter than the mutes. The gate came last, where everything was loud and it had nothing to
+go by. Now:
+
+- The amp has two stages and a good deal less drive, and the boost and compressor do less.
+- The gate is ahead of the amp and listens to the guitar.
+- The amp's tone and the EQ put back the top that less distortion makes less of.
+
+Hard notes are 4dB above soft ones, a chord fades over two seconds or so, and the gaps are silent. It is also about 6dB
+quieter, which is nearer the other tones.
+
+**Drum kits clipped when drums landed together.** Each sound is made to reach nearly full level alone, and a kick, snare
+and hat at once came to between 1.4 and 2.3 times what can be played. Each kit is now turned down as a whole, by 6 to
+7.5dB, and Brushes by 3, so that those three just fit at their hardest (`withHeadroom`). The balance within a kit is as
+it was.
+
+**Existing projects don't change**, since tracks keep their own settings. Click the tone or kit button again for the new
+ones.
+
+### Still open
+
+- **Nobody has listened to it yet.** How heavy the metal tone is, and how long it rings, are matters of taste.
+- **Funk still clips slightly** on its hardest attacks.
+- **The starter song** has the new guitar and drums with the old bass, lead and piano, so those now stand further forward.
+- **A kick, snare, crash and open hat together** can still go over at full strength.
