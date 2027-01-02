@@ -74,6 +74,7 @@ inline const juce::KeyPress copyClip   = detail::with('C', detail::cmd | detail:
 inline const juce::KeyPress pasteClip  = detail::with('V', detail::cmd | detail::shift);
 inline const juce::KeyPress duplicate  = detail::with('D', detail::cmd);
 inline const juce::KeyPress quantize   = detail::with('U', detail::cmd);
+inline const juce::KeyPress humanize   = detail::with('U', detail::cmd | detail::shift);
 inline const juce::KeyPress deleteClip = detail::with(juce::KeyPress::backspaceKey, detail::cmd);
 
 // Track-level copy/paste sits on the alt variants: cmd+C/V are notes and
@@ -132,6 +133,7 @@ inline std::vector<NamedShortcut> all()
         { "Paste Clip",      pasteClip },
         { "Duplicate Clip",  duplicate },
         { "Quantize",        quantize },
+        { "Humanize",        humanize },
         { "Delete Clip",     deleteClip },
 
         { "Copy Track",      copyTrack },

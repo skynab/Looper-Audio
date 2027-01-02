@@ -131,3 +131,44 @@ TEST_CASE("pitchForRow and rowForPitch still agree after scroll and zoom", "[app
     for (int row = 0; row < g.numRows; ++row)
         REQUIRE(g.rowForPitch(g.pitchForRow(row)) == row);
 }
+
+TEST_CASE("A note belongs to the step it was written on, swung or loose", "[app][pianoroll]")
+{
+    const PianoRollGeometry g;
+    for (int step = 0; step < 16; ++step)
+    {
+        INFO("step " << step);
+        REQUIRE(g.stepForBeat(step * 0.25, 4.0) == step);
+        REQUIRE(g.stepForBeat(step * 0.25 + 0.05, 4.0) == step);
+        if (step > 0)
+            REQUIRE(g.stepForBeat(step * 0.25 - 0.05, 4.0) == step); // early
+
+        if (step % 2 == 1)
+            for (double swing : { 0.25, 0.5, 0.66 })
+                REQUIRE(g.stepForBeat((step + swing) * 0.25, 4.0) == step);
+    }
+}
+
+TEST_CASE("Every note that sounds has a step, and one that doesn't has none", "[app][pianoroll]")
+{
+    const PianoRollGeometry g;
+    REQUIRE(g.stepForBeat(3.999, 4.0) == 15); // just ahead of the loop coming round
+    REQUIRE(g.stepForBeat(4.0, 4.0) == 16);   // past the end, so never played
+    REQUIRE(g.stepForBeat(3.99, 8.0) == 16);  // the same place in a longer loop
+}
+
+TEST_CASE("A note is drawn inside its own column", "[app][pianoroll]")
+{
+    const PianoRollGeometry g;
+    const float width = g.gutterWidth + 1600.0f; // a hundred to a step
+    for (int i = 0; i < 4000; ++i)
+    {
+        const double beat = i * 0.001;
+        const int    step = g.stepForBeat(beat, 4.0);
+        const float  x    = g.xForNote(beat, step, width);
+        REQUIRE(x >= g.xForStep(step, width));
+        REQUIRE(x <= g.xForStep(step, width) + 75.1f);
+    }
+    REQUIRE(g.xForNote(0.25, 1, width) == Approx(g.xForStep(1, width)));
+    REQUIRE(g.xForNote(0.375, 1, width) == Approx(g.xForStep(1, width) + 50.0f));
+}

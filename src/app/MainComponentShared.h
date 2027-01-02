@@ -17,6 +17,9 @@ inline constexpr int kFirstPanelMenuId = 100;
     range — the panel list is unbounded above, so this can't sit past it. */
 inline constexpr int kFirstLayoutMenuId = 40;
 
+/** One per engine::kHumanizeAmounts, in the gap below the layouts. */
+inline constexpr int kFirstHumanizeMenuId = 34;
+
 /** The selected clip's takes, up to the panel toggles. */
 inline constexpr int kFirstTakeMenuId = 70;
 inline constexpr int kMaxTakesListed  = kFirstPanelMenuId - kFirstTakeMenuId;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 namespace looper
 {
@@ -56,6 +57,38 @@ struct PianoRollGeometry
     float xForStep(int step, float totalWidth) const
     {
         return gutterWidth + (float) step * colWidth(totalWidth);
+    }
+
+    /** How late in its step a note may start before it counts as the next one. */
+    static constexpr double kLatestOffBeat = 0.75;
+
+    /** The step a note starting at @p beat belongs to, which is the column it
+        is drawn in and the one a click finds it by.
+
+        The nearest, except that every other step keeps notes up to three
+        quarters of the way through: Swing delays those by up to two thirds (see
+        NoteOps::gridPosition), and they are still that step's notes.
+
+        Anything that sounds gets a column. One played just ahead of the loop's
+        end is nearest to a step past it, so it goes in the last. */
+    int stepForBeat(double beat, double patternLengthBeats) const noexcept
+    {
+        const double position = beat / stepBeats;
+        const double whole    = std::floor(position);
+        const bool   offBeat  = std::fmod(std::abs(whole), 2.0) == 1.0;
+        const int    step     = (int) whole + (position - whole >= (offBeat ? kLatestOffBeat : 0.5) ? 1 : 0);
+
+        const int last = (int) std::llround(patternLengthBeats / stepBeats) - 1;
+        return beat < patternLengthBeats && last >= 0 ? std::min(step, last) : step;
+    }
+
+    /** x-coordinate a note starting at @p beat is drawn from: where it really
+        starts if it is late, but never outside its own column, so that what is
+        drawn is always what a click there finds. */
+    float xForNote(double beat, int step, float totalWidth) const
+    {
+        const double late = std::clamp(beat / stepBeats - step, 0.0, kLatestOffBeat);
+        return xForStep(step, totalWidth) + (float) late * colWidth(totalWidth);
     }
 
     /** y-coordinate of a row's top edge. */

@@ -877,6 +877,32 @@ void MainComponent::duplicateClip()
     piano roll's selection, or the whole pattern when nothing is selected. */
 void MainComponent::quantizeNotes(double swingAmount)
 {
+    // The grid the editor draws is 16ths, so that's what notes snap to.
+    const bool swing = swingAmount > 0.0;
+    editOpenNotes(swing ? "Swing" : "Quantize", swing ? "Swung" : "Quantized",
+                  [swingAmount](engine::Pattern& pattern, const std::vector<int>& selection)
+                  { engine::NoteOps::quantizeNotes(pattern.notes, 0.25, swingAmount, selection); });
+}
+
+/** Loosens the open clip's notes, as a player would. Different every time, so
+    that two copies of a bar don't end up loose in the same way. */
+void MainComponent::humanizeNotes(const engine::HumanizeAmount& amount)
+{
+    const auto*  clip = selectedClip();
+    const double bpm  = uiTempoMap_.tempoAtBeat(clip != nullptr ? clip->startBeats : 0.0);
+    const auto   seed = (std::uint32_t) juce::Random::getSystemRandom().nextInt();
+
+    editOpenNotes("Humanize", "Humanized",
+                  [&amount, bpm, seed](engine::Pattern& pattern, const std::vector<int>& selection)
+                  { engine::NoteOps::humanizeNotes(pattern, amount, bpm, selection, seed); });
+}
+
+/** Runs a command that moves the open clip's notes, as one undo step, on the
+    piano roll's selection or on everything if there is none. @p edit must not
+    add, remove or reorder notes. */
+void MainComponent::editOpenNotes(const juce::String& command, const juce::String& done,
+                                  const std::function<void(engine::Pattern&, const std::vector<int>&)>& edit)
+{
     if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
         return;
 
@@ -896,13 +922,11 @@ void MainComponent::quantizeNotes(double swingAmount)
 
     if (affected == 0)
     {
-        showStatus("Nothing to " + juce::String(swingAmount > 0.0 ? "swing" : "quantize")
-                   + " - this clip has no notes");
+        showStatus("Nothing to " + command.toLowerCase() + " - this clip has no notes");
         return;
     }
 
-    history_.edit(swingAmount > 0.0 ? "Swing" : "Quantize",
-                  [trackIdx, clipIdx, swingAmount, &selection](model::Song& s)
+    history_.edit(command.toStdString(), [trackIdx, clipIdx, &edit, &selection](model::Song& s)
     {
         if (trackIdx < 0 || trackIdx >= (int) s.tracks.size())
             return;
@@ -910,8 +934,7 @@ void MainComponent::quantizeNotes(double swingAmount)
         if (clipIdx < 0 || clipIdx >= (int) trackClips.size())
             return;
 
-        // The grid the editor draws is 16ths, so that's what notes snap to.
-        engine::NoteOps::quantizeNotes(trackClips[(size_t) clipIdx].pattern.notes, 0.25, swingAmount, selection);
+        edit(trackClips[(size_t) clipIdx].pattern, selection);
     });
 
     syncEngineTracks();
@@ -926,11 +949,11 @@ void MainComponent::quantizeNotes(double swingAmount)
     refreshSessionView();
 
     // Reloading the pattern clears the selection, which would silently widen
-    // a follow-up Swing to the whole part. Quantizing never adds, removes or
-    // reorders notes, so the same indices still mean the same notes.
+    // a follow-up Swing to the whole part. These commands never add, remove
+    // or reorder notes, so the same indices still mean the same notes.
     pianoRoll_.setSelectedNoteIndices(selection);
 
-    showStatus((swingAmount > 0.0 ? "Swung " : "Quantized ") + juce::String(affected)
+    showStatus(done + " " + juce::String(affected)
                + (affected == 1 ? " note" : " notes"));
 }
 

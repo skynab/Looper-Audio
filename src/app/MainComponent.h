@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "engine/NoteOps.h"
 #include "engine/AudioEngine.h"
 #include "engine/DrumKitStyle.h"
 #include "engine/GuitarTone.h"
@@ -444,6 +445,9 @@ private:
     void                   applyDrumKitStyle(engine::DrumKitStyle style);
     model::DrumKit         kitForDrumKitStyle(engine::DrumKitStyle style) const;
     void                   quantizeNotes(double swingAmount);
+    void                   humanizeNotes(const engine::HumanizeAmount& amount);
+    void                   editOpenNotes(const juce::String& command, const juce::String& done,
+                                         const std::function<void(engine::Pattern&, const std::vector<int>&)>& edit);
     void                   setPatternBars(int bars);
     void                   setTimeSignature(int numerator, int denominator);
     void                   updateTimeSignatureControls();

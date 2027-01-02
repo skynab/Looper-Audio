@@ -75,6 +75,7 @@ This is a living document. As sections mature they should graduate into their ow
 59. [More to make a synth note from](#59-more-to-make-a-synth-note-from-implemented)
 60. [More ways to play the guitar](#60-more-ways-to-play-the-guitar-implemented)
 61. [More drum strokes](#61-more-drum-strokes-implemented)
+62. [Loosening a part](#62-loosening-a-part-implemented)
 
 ---
 
@@ -4134,3 +4135,45 @@ but comes back as a snare, because in most files 40 is a second snare and often 
 - **Nothing here says it sounds good**: the tests measure length, brightness, tone and attack.
 - **A sweep is one stroke of fixed length**, not a pattern that follows the tempo.
 - **The starter song and the drum generator use only kick, snare, hat and clap.**
+
+## 62. Loosening a part (implemented)
+
+Quantize makes a part exact, and nothing did the opposite. **Edit → Humanize** moves each note slightly and makes it a
+little louder or softer, on the selected notes or on the whole clip if none are selected:
+
+| | Timing, either side | Loudness, either side |
+|---|---|---|
+| **Light** (Ctrl/Cmd+Shift+U) | up to 6 ms | up to 7% |
+| **Medium** | up to 12 ms | up to 14% |
+| **Heavy** | up to 22 ms | up to 24% |
+
+Most notes move much less than that. Like Swing (§18), it rewrites the notes, so it is one undo step and the engine
+knows nothing about it. It is different every time, so two copies of a bar are not loose in the same way.
+
+Moving notes at random breaks things, so some are kept (`NoteOps::humanizeNotes`):
+
+- **Order.** No note goes half way to another, so a strum still crosses the strings in turn.
+- **Chords.** What is struck within 35 ms moves together, each note differing only a little from the rest.
+- **Repeated notes.** A release ends whatever sounds at that pitch, so each is let go before the next one starts.
+- **Joined notes** stay joined, so slides and glides still have something to come from.
+
+It works from where the notes are and not from the grid, so it can follow Swing, and a part that was played in isn't
+straightened first.
+
+**The drum grid only removed hits exactly on a step.** Clicking one that was played in, swung or humanized put a second
+hit on top of it. It now removes whatever is drawn in the cell.
+
+**Swung notes were drawn a step late, or not at all.** Both grids put a note in the nearest column. Medium and Heavy
+Swing delay off-beats by half a step or more, so those went in the next one, and the last of a loop went off the grid:
+heard, but impossible to see or remove. An off-beat now keeps its notes until three quarters of the way through
+(`PianoRollGeometry::stepForBeat`), and nothing that sounds is without a column. A late note is drawn from where it
+really starts, always inside its own column, so clicking what you see is what removes it.
+
+### Still open
+
+- **Nothing here says it feels good**: the tests measure how far notes move and that none are cut short.
+- **The note grids show a late note as late but an early one as on time**, and loudness shows only in the piano roll.
+- **Heavy Swing and then Heavy Humanize** can push an off-beat past three quarters, and so into the next column.
+- **Every note is as likely to be early as late.** A player who leans behind the beat, or accents the first one, is not
+  modelled.
+- **Pedal, bend and volume curves stay where they were.**

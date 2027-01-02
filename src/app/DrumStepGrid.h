@@ -116,18 +116,12 @@ public:
         const int    noteNumber = pads_[(size_t) row].noteNumber;
         const double start      = step * geometry_.stepBeats;
 
-        auto it = std::find_if(pattern_.notes.begin(), pattern_.notes.end(),
-                               [&](const engine::Note& n)
-                               {
-                                   return n.noteNumber == noteNumber
-                                       && std::abs(n.startBeats - start) < 1.0e-6;
-                               });
+        // Whatever is drawn in the cell, and not only what is exactly on the
+        // step: a hit that was played in, swung or humanized is not.
+        const auto inCell = [&](const engine::Note& n)
+        { return n.noteNumber == noteNumber && stepOf(n) == step; };
 
-        if (it != pattern_.notes.end())
-        {
-            pattern_.notes.erase(it);
-        }
-        else
+        if (std::erase_if(pattern_.notes, inCell) == 0)
         {
             pattern_.notes.push_back({ start, geometry_.stepBeats, noteNumber, 0.8f });
             if (onNotePreview)
@@ -218,7 +212,7 @@ public:
 
         for (const auto& n : pattern_.notes)
         {
-            const int step = (int) std::llround(n.startBeats / geometry_.stepBeats);
+            const int step = stepOf(n);
             const int row  = rowForNote(n.noteNumber);
             if (row < 0 || row >= geometry_.numRows || step < 0 || step >= geometry_.numSteps)
                 continue; // a hit on a pad this kit no longer has, or past the pattern's end
@@ -227,14 +221,18 @@ public:
             // worth seeing even when you can't currently hear it.
             const bool dim = pads_[(size_t) row].muted;
             g.setColour(dim ? juce::Colours::limegreen.withAlpha(0.35f) : juce::Colours::limegreen);
-            g.fillRect(juce::Rectangle<float>(geometry_.xForStep(step, w) + 1.0f,
-                                              geometry_.yForRow(row, h) + 1.0f,
-                                              cw - 2.0f, ch - 2.0f));
+            const float left = geometry_.xForNote(n.startBeats, step, w);
+            g.fillRect(juce::Rectangle<float>(left + 1.0f, geometry_.yForRow(row, h) + 1.0f,
+                                              juce::jmax(1.0f, geometry_.xForStep(step + 1, w) - left - 2.0f),
+                                              ch - 2.0f));
         }
     }
 
 private:
     static constexpr int kMaxSteps = 64;
+
+    /** The column a hit is drawn in, and so the one that removes it. */
+    int stepOf(const engine::Note& n) const { return geometry_.stepForBeat(n.startBeats, pattern_.lengthBeats); }
 
     double wrapped(double beats) const
     {

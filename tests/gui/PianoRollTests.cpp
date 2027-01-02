@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <app/PianoRoll.h>
+#include <engine/NoteOps.h>
 
 #include <cmath>
 #include <vector>
@@ -634,4 +635,41 @@ TEST_CASE("Clearing notes clears what the lanes hold too", "[gui][pianoroll]")
     REQUIRE_FALSE(roll.pattern().bend.empty());
     roll.clear();
     REQUIRE(roll.pattern().bend.empty());
+}
+
+TEST_CASE("Every swung note is drawn in its own step, and a click there removes it", "[gui][pianoroll]")
+{
+    // Swing delays every other 16th by up to two thirds of a step. Rounding put
+    // those a column late, and the last one off the grid: heard, and out of reach.
+    JuceFixture fixture;
+
+    for (double swing : { 0.25, 0.5, 0.66 })
+        for (int step = 0; step < 16; ++step)
+        {
+            INFO("swing " << swing << ", step " << step);
+            PianoRoll roll;
+            roll.setSize((int) kWidth, 400);
+
+            engine::Pattern pattern;
+            pattern.notes = { { step * 0.25, 0.25, PianoRoll::kDefaultLowPitch + PianoRoll::kDefaultNumRows - 1, 1.0f } };
+            engine::NoteOps::quantizeNotes(pattern.notes, 0.25, swing);
+            roll.setPattern(pattern);
+
+            const float gutter = roll.gutterWidthForTesting();
+            const float column = (kWidth - gutter) / 16.0f;
+            const float y      = (float) kTrackHeaderHeight + roll.rowHeightForTesting(roll.gridHeightForTesting()) * 0.5f;
+
+            const auto picture = roll.createComponentSnapshot(roll.getLocalBounds(), true, 1.0f);
+            const auto isNote  = [&](int col, float across)
+            {
+                const auto colour = picture.getPixelAt((int) (gutter + ((float) col + across) * column), (int) y);
+                return colour.getGreen() > 150 && colour.getRed() < 120;
+            };
+            REQUIRE(isNote(step, 0.85f));
+            if (step < 15)
+                REQUIRE_FALSE(isNote(step + 1, 0.5f));
+
+            roll.mouseDown(clickAt(roll, { gutter + ((float) step + 0.85f) * column, y }));
+            REQUIRE(roll.pattern().notes.empty());
+        }
 }

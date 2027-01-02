@@ -418,6 +418,11 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **Parts can be loosened — [§62](docs/PLAN.md).** **Edit → Humanize** gives the selected notes, or the whole clip,
+> small differences in timing and loudness. Light is Ctrl/Cmd+Shift+U. Chords, strums and repeated notes hold
+> together, and it is one step to undo. Clicking a drum hit that isn't exactly on the grid now removes it.
+> Swung notes now show in their own step in both note grids; the last one could vanish while still playing.
+>
 > **The drums have more strokes — [§61](docs/PLAN.md).** Kits now include a side stick, rimshot, half-open and
 > pedal hats and a ride bell, and there is a fifth kit, **Brushes**. Each pad's **Sound...** button picks any built-in
 > sound from any kit. Click a kit button to give an existing track the new pads; until then it is as it was.

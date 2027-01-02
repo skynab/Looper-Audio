@@ -10,6 +10,8 @@
 #include <app/DelayOptionsRow.h>
 #include <app/MasteringPane.h>
 #include <app/DrumsPane.h>
+#include <engine/NoteOps.h>
+#include <engine/PatternPlayback.h>
 #include <app/EffectChainPanel.h>
 #include <app/FileBrowserPanel.h>
 #include <app/FretboardPane.h>
@@ -831,4 +833,124 @@ TEST_CASE("The drive's stages and speaker can be seen and chosen", "[gui][wiring
     REQUIRE((reported.drive.cabinet && ! reported.drive.cabinetIr));
     speaker->setSelectedId(1, juce::sendNotificationSync);
     REQUIRE_FALSE(reported.drive.cabinet);
+}
+
+TEST_CASE("Clicking a drum hit that is off the step removes it", "[gui][wiring]")
+{
+    // Played in, swung or humanized. It is drawn in the cell, so clicking the
+    // cell has to take it away and not put a second one on top.
+    JuceFixture fixture;
+
+    DrumStepGrid grid;
+    grid.setSize(800, 400);
+    const auto kit = model::makeDefaultDrumKit();
+    grid.setPads(kit.pads);
+
+    const int       pad = kit.pads.front().noteNumber;
+    engine::Pattern pattern;
+    pattern.notes = { { 0.02, 0.25, pad, 0.8f }, { 0.48, 0.25, pad, 0.8f } };
+    grid.setPattern(pattern);
+
+    int changes = 0;
+    grid.onChange = [&](const engine::Pattern& changed) { pattern = changed; ++changes; };
+
+    const auto click = [&grid](float x, float y)
+    {
+        const juce::Point<float> at(x, y);
+        const auto now = juce::Time::getCurrentTime();
+        grid.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                        juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                        &grid, &grid, now, at, now, 1, false));
+    };
+
+    click(45.0f, 5.0f); // the first pad's first step
+    REQUIRE(changes == 1);
+    REQUIRE(pattern.notes.size() == 1);
+    REQUIRE(pattern.notes.front().startBeats == 0.48);
+
+    click(45.0f, 5.0f); // and adds one again, on the step
+    REQUIRE(pattern.notes.size() == 2);
+    REQUIRE(pattern.notes.back().startBeats == 0.0);
+}
+
+TEST_CASE("Every note of a humanized part is played, and none is cut short", "[gui][wiring]")
+{
+    // Through the sequencer's own player, since a release sent a moment after
+    // the next note starts would end that one instead.
+    for (std::uint32_t seed = 1; seed <= 20; ++seed)
+    {
+        engine::Pattern pattern;
+        pattern.lengthBeats = 4.0;
+        for (int i = 0; i < 16; ++i)
+            pattern.notes.push_back({ i * 0.25, 0.25, 60, 0.8f });
+        engine::NoteOps::humanizeNotes(pattern, engine::kHumanizeAmounts[2], 120.0, {}, seed);
+
+        constexpr int    kBlock = 480; // a whole number to the loop, so that it is played just once
+        constexpr double kBeatsPerSample = 120.0 / 60.0 / 48000.0;
+        engine::ActiveNotes active;
+        int  started = 0, shortest = 1 << 30, startedAt = -1;
+
+        for (int at = 0; at < (int) (4.0 / kBeatsPerSample); at += kBlock)
+        {
+            juce::MidiBuffer midi;
+            engine::PatternPlayback::emitBlock(midi, pattern, at * kBeatsPerSample, kBlock * kBeatsPerSample, kBlock, active);
+            for (const auto event : midi)
+            {
+                const auto message = event.getMessage();
+                if (message.isNoteOn())
+                {
+                    REQUIRE(startedAt < 0); // the last one has been let go
+                    startedAt = at + event.samplePosition;
+                    ++started;
+                }
+                else if (message.isNoteOff() && startedAt >= 0)
+                {
+                    shortest  = std::min(shortest, at + event.samplePosition - startedAt);
+                    startedAt = -1;
+                }
+            }
+        }
+
+        REQUIRE(started == 16);
+        REQUIRE(shortest > 3000); // a 16th is 6000 samples
+    }
+}
+
+TEST_CASE("Every swung drum hit is drawn in its own step, and a click there removes it", "[gui][wiring]")
+{
+    JuceFixture fixture;
+    const auto  kit = model::makeDefaultDrumKit();
+
+    for (double swing : { 0.25, 0.5, 0.66 })
+        for (int step = 0; step < 16; ++step)
+        {
+            INFO("swing " << swing << ", step " << step);
+            DrumStepGrid grid;
+            grid.setSize(840, 400);
+            grid.setPads(kit.pads);
+
+            engine::Pattern pattern;
+            pattern.notes = { { step * 0.25, 0.25, kit.pads.front().noteNumber, 0.8f } };
+            engine::NoteOps::quantizeNotes(pattern.notes, 0.25, swing);
+            grid.setPattern(pattern);
+            grid.onChange = [&](const engine::Pattern& changed) { pattern = changed; };
+
+            constexpr float gutter = 40.0f, column = 800.0f / 16.0f, y = 12.0f;
+            const auto picture = grid.createComponentSnapshot(grid.getLocalBounds(), true, 1.0f);
+            const auto isHit   = [&](int col, float across)
+            {
+                const auto colour = picture.getPixelAt((int) (gutter + ((float) col + across) * column), (int) y);
+                return colour.getGreen() > 150 && colour.getRed() < 120;
+            };
+            REQUIRE(isHit(step, 0.85f));
+            if (step < 15)
+                REQUIRE_FALSE(isHit(step + 1, 0.5f));
+
+            const juce::Point<float> at(gutter + ((float) step + 0.85f) * column, y);
+            const auto now = juce::Time::getCurrentTime();
+            grid.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                            juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                            &grid, &grid, now, at, now, 1, false));
+            REQUIRE(pattern.notes.empty());
+        }
 }

@@ -782,9 +782,10 @@ public:
 
             // Brightness carries velocity, so the grid alone tells you which
             // hits are accented without reading the lane below.
-            const juce::Rectangle<float> block(geometry_.xForStep(step, w) + 1.0f,
-                                               geometry_.yForRow(row, h) + 1.0f,
-                                               (float) spanOf(n) * cw - 2.0f, ch - 2.0f);
+            const float left = geometry_.xForNote(n.startBeats, step, w);
+            const juce::Rectangle<float> block(left + 1.0f, geometry_.yForRow(row, h) + 1.0f,
+                                               juce::jmax(1.0f, geometry_.xForStep(step + spanOf(n), w) - left - 2.0f),
+                                               ch - 2.0f);
             const bool palmMuted = n.articulation == engine::Articulation::PalmMute;
             const auto* technique = techniqueFor(n.articulation);
 
@@ -921,7 +922,6 @@ private:
 
         const float w  = (float) getWidth();
         const float h  = gridHeight();
-        const float cw = geometry_.colWidth(w);
         const float ch = geometry_.rowHeight(h);
 
         for (size_t i = 0; i < pattern_.notes.size(); ++i)
@@ -932,14 +932,15 @@ private:
             if (row < 0 || step < 0 || step >= geometry_.numSteps)
                 continue;
 
-            const juce::Rectangle<float> block(geometry_.xForStep(step, w), geometry_.yForRow(row, h),
-                                               (float) spanOf(n) * cw, ch);
+            const float left = geometry_.xForNote(n.startBeats, step, w);
+            const juce::Rectangle<float> block(left, geometry_.yForRow(row, h),
+                                               geometry_.xForStep(step + spanOf(n), w) - left, ch);
             if (area.intersects(block))
                 selection_.push_back((int) i);
         }
     }
 
-    int stepOf(const engine::Note& n) const { return (int) std::llround(n.startBeats / geometry_.stepBeats); }
+    int stepOf(const engine::Note& n) const { return geometry_.stepForBeat(n.startBeats, patternLengthBeats()); }
     int spanOf(const engine::Note& n) const
     {
         return juce::jmax(1, (int) std::llround(n.lengthBeats / geometry_.stepBeats));

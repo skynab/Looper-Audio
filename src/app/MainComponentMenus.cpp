@@ -138,6 +138,9 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
         menu.addItem(21, "Swing - Light");
         menu.addItem(22, "Swing - Medium");
         menu.addItem(23, "Swing - Heavy");
+        addItem(menu, kFirstHumanizeMenuId, "Humanize - Light", keys::humanize);
+        menu.addItem(kFirstHumanizeMenuId + 1, "Humanize - Medium");
+        menu.addItem(kFirstHumanizeMenuId + 2, "Humanize - Heavy");
     }
     else if (topLevelMenuIndex == 2) // View
     {
@@ -264,6 +267,11 @@ void MainComponent::menuItemSelected(int menuItemID, int)
         case 21: quantizeNotes(0.25); break;
         case 22: quantizeNotes(0.5); break;
         case 23: quantizeNotes(0.66); break;
+        case kFirstHumanizeMenuId:
+        case kFirstHumanizeMenuId + 1:
+        case kFirstHumanizeMenuId + 2:
+            humanizeNotes(engine::kHumanizeAmounts[menuItemID - kFirstHumanizeMenuId]);
+            break;
 
         // A View-menu panel entry. Opening an already-open pane would be a
         // no-op the user would read as broken, so togglePanel reveals a buried
@@ -355,6 +363,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     if (key == keys::pasteClip)  { pasteClip();        return true; }
     if (key == keys::duplicate)  { duplicateClip();    return true; }
     if (key == keys::quantize)   { quantizeNotes(0.0); return true; }
+    if (key == keys::humanize)   { humanizeNotes(engine::kHumanizeAmounts[0]); return true; }
     if (key == keys::deleteClip) { deleteSelectedClip(); return true; }
 
     if (key == keys::copyTrack)      { copyTrack();  return true; }
