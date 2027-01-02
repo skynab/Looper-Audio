@@ -191,7 +191,7 @@ TEST_CASE("A kick, snare and hat struck together fit, in every kit", "[drums][le
             loudest = juce::jmax(loudest, audio.getMagnitude(0, audio.getNumSamples()));
         }
         INFO(drumKitStyleName((DrumKitStyle) style) << " reaches " << loudest); // 1.4 to 2.3, before
-        CHECK(loudest < 1.0f);
+        CHECK(loudest < 0.97f); // a Mac's came to 5% more than these do on Windows
         CHECK(loudest > 0.6f);
     }
 }

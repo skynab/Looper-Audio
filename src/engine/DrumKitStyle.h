@@ -56,7 +56,8 @@ using DrumKitStylePads = std::array<DrumKitStylePad, kDrumKitStylePads>;
 /** Turns a whole kit down, its balance unchanged. Every sound is made to reach
     nearly full level alone, which leaves no room for the next: a kick, a snare
     and a hat landing together came to about twice what can be played. How far is
-    measured for each kit, so that those three fit at their hardest. */
+    measured for each kit, so that those three fit at their hardest, with a little to
+    spare: the sounds come out slightly different on each system. */
 constexpr DrumKitStylePads withHeadroom(DrumKitStylePads pads, float db)
 {
     for (auto& pad : pads)
@@ -104,7 +105,7 @@ inline DrumKitStylePads padsForDrumKitStyle(DrumKitStyle style)
                 { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
-            } }, 6.0f);
+            } }, 6.5f);
 
         case DrumKitStyle::Classic:
             // The first four are the sounds every kit had before the drums were
@@ -125,7 +126,7 @@ inline DrumKitStylePads padsForDrumKitStyle(DrumKitStyle style)
                 { 26, "Half Hat", "studio-half-hat",       "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",      "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",      "",             0.0f, -0.40f },
-            } }, 7.5f);
+            } }, 8.0f);
 
         case DrumKitStyle::Industrial:
             return withHeadroom({ {
@@ -144,7 +145,7 @@ inline DrumKitStylePads padsForDrumKitStyle(DrumKitStyle style)
                 { 26, "Half Hat", "industrial-half-hat",   "",             0.0f, 0.25f },
                 { 44, "Pedal Hat", "industrial-pedal-hat",  "",             0.0f, 0.25f },
                 { 53, "Ride Bell", "industrial-ride-bell",  "",             0.0f, -0.40f },
-            } }, 6.5f);
+            } }, 7.0f);
 
         case DrumKitStyle::Midtempo:
             return withHeadroom({ {
@@ -184,7 +185,7 @@ inline DrumKitStylePads padsForDrumKitStyle(DrumKitStyle style)
                 { 26, "Half Hat", "studio-half-hat",       "",            -4.0f, 0.25f },
                 { 44, "Pedal Hat", "studio-pedal-hat",     "",            -2.0f, 0.25f },
                 { 53, "Ride Bell", "studio-ride-bell",     "",            -3.0f, -0.40f },
-            } }, 3.0f);
+            } }, 4.0f);
     }
 
     return padsForDrumKitStyle(DrumKitStyle::Studio);

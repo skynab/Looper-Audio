@@ -4291,7 +4291,8 @@ quieter, which is nearer the other tones.
 
 **Drum kits clipped when drums landed together.** Each sound is made to reach nearly full level alone, and a kick, snare
 and hat at once came to between 1.4 and 2.3 times what can be played. Each kit is now turned down as a whole, by 6 to
-7.5dB, and Brushes by 3, so that those three just fit at their hardest (`withHeadroom`). The balance within a kit is as
+8dB, and Brushes by 4, so that those three fit at their hardest (`withHeadroom`). There is a little to spare, because the
+sounds come out slightly different on each system: with none, a Mac's Brushes went over. The balance within a kit is as
 it was.
 
 **Funk** reached 1.7 times full level on its hardest notes, in a spike too short for its compressor. The gentle amp the
