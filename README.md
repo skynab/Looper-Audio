@@ -418,6 +418,9 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **Exporting stems no longer risks a crash — [§64](docs/PLAN.md).** In songs with four or more tracks, the export
+> could go on using effects that had been deleted, and leave tracks ignoring their effect controls afterwards.
+>
 > **There are acoustic guitars and basses — [§63](docs/PLAN.md).** A guitar track's fretboard pane has six more
 > one-click tones: **Steel String**, **Nylon String**, **Finger Bass**, **Pick Bass**, **Slap Bass** and
 > **Upright Bass**. New **Body**, **Slap** and **Magnetic pickup** controls work with any tone. Basses in MIDI

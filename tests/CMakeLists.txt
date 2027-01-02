@@ -3,6 +3,7 @@
 # test-only loop that doesn't pull JUCE.
 add_executable(looper_tests
   rt/SpscRingBufferTests.cpp
+  rt/LatestHandoffTests.cpp
   engine/TempoMapTests.cpp
   engine/TransportTests.cpp
   engine/InterpolationTests.cpp

@@ -77,6 +77,7 @@ This is a living document. As sections mature they should graduate into their ow
 61. [More drum strokes](#61-more-drum-strokes-implemented)
 62. [Loosening a part](#62-loosening-a-part-implemented)
 63. [Acoustic guitars and basses](#63-acoustic-guitars-and-basses-implemented)
+64. [Effects that were deleted while in use](#64-effects-that-were-deleted-while-in-use-fixed)
 
 ---
 
@@ -4211,3 +4212,23 @@ basses, where it used to be a synth; synth basses still are.
 - **There is no fretless bass**, no 12-string, and no thumb and pop as separate strokes: slap is for the whole track.
 - **Slides and palm mutes work on a bass**, but have no string noise of their own, as on the guitar.
 - **A track is still called Guitar** in the mixer and when it is added, whatever it is set to.
+
+## 64. Effects that were deleted while in use (fixed)
+
+Exporting stems could crash. A rebuilt effect chain went to the audio thread through a queue of eight, and a track that
+isn't heard takes nothing from it. Each stem rebuilds every track's chain twice and plays only one, so the fourth stem
+filled it. The ninth chain was deleted for want of room, while the engine went on using it. Several ordinary exports in
+a row did the same to unused tracks, and so did changing the effects on a muted track enough times.
+
+It didn't always crash. Otherwise, the track was left playing an old chain that its controls no longer reached.
+
+Only the newest chain ever matters, so there is now one place for it instead of a queue (`rt::LatestHandoff`): a new one
+replaces any still waiting, and can't be turned away. It was found by running the listening files of §63 through a
+build with AddressSanitizer, which is how to look for the next one.
+
+### Still open
+
+- **Drum kits and audio clips still go through queues of sixteen**, which a muted track doesn't empty either. Nothing
+  keeps hold of what is turned away, so they can't crash, but after enough edits a track muted since it was opened can
+  come back with an old kit or old clips until the next edit. They want the same change.
+- **The automatic checks don't run with AddressSanitizer.**

@@ -158,3 +158,69 @@ TEST_CASE("A loop that ends inside a block sounds the same every time round", "[
     for (int pass = 1; pass < 4; ++pass)
         CHECK(std::abs(start(pass) - start(0)) < start(0) * 0.1);
 }
+
+TEST_CASE("Effects changed many times on a silent track are right when it is heard", "[gui][engine]")
+{
+    // A track that is muted takes nothing up, so its new chains pile up. Past
+    // the eighth, the newest was deleted and then written to.
+    Rig   rig;
+    auto& engine = *rig.engine;
+    engine.setTrackClips(0, { steadyNotes(8.0) });
+    engine.setActiveTrackCount(1);
+
+    AudioEngine::OfflineRenderOptions options;
+    options.lengthBeats = 4.0;
+    const double open = level(engine.renderOffline(options));
+    REQUIRE(open > 0.01);
+
+    engine.setTrackMuted(0, true);
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+    for (int i = 0; i < 20; ++i)
+    {
+        engine.setTrackEffectChain(0, std::vector<EffectSlotSpec>((size_t) (1 + i % 2), { EffectNodeKind::Chorus, {}, {}, {} }));
+        rig.play(1);
+        engine.pump();
+    }
+    engine.setTrackEffectChain(0, { { EffectNodeKind::Filter, {}, {}, {} } });
+    engine.setTrackEffectSlotParams(0, 0, shut());
+
+    engine.setTrackMuted(0, false);
+    rig.play(20);
+    CHECK(level(rig.play(100)) < open * 0.05);
+}
+
+TEST_CASE("Every stem of a long song is exported with its effects", "[gui][engine][export]")
+{
+    // Each stem prepares every track's chain twice, and only its own track
+    // plays. The fourth stem used chains that had been deleted.
+    Rig           rig;
+    auto&         engine = *rig.engine;
+    constexpr int kTracks = 10;
+    for (int i = 0; i < kTracks; ++i)
+    {
+        engine.setTrackClips(i, { steadyNotes(4.0) });
+        engine.setTrackEffectChain(i, { { EffectNodeKind::Filter, {}, {}, {} } });
+        if (i % 2 == 1)
+            engine.setTrackEffectSlotParams(i, 0, shut());
+    }
+    engine.setActiveTrackCount(kTracks);
+
+    AudioEngine::OfflineRenderOptions options;
+    options.lengthBeats    = 2.0;
+    options.applyMasterBus = false;
+    for (int i = 0; i < kTracks; ++i)
+    {
+        options.soloTrack = i;
+        const double stem = level(engine.renderOffline(options));
+        INFO("stem " << i << " " << stem);
+        CHECK((stem < 0.002) == (i % 2 == 1));
+    }
+
+    // What the settings reach afterwards is what is playing.
+    engine.pump();
+    for (int i = 0; i < kTracks; ++i)
+        engine.setTrackEffectSlotParams(i, 0, shut());
+    engine.postCommand({ EngineCommand::Type::SetPlaying, 1.0, 0.0 });
+    rig.play(20);
+    CHECK(level(rig.play(40)) < 0.04); // ten of them; 0.4 with any chain out of reach
+}

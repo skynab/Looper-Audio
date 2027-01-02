@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <memory>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -20,6 +21,7 @@
 #include "engine/SessionPlayer.h"
 #include "engine/SynthInstrumentNode.h"
 #include "engine/ThereminNode.h"
+#include "rt/LatestHandoff.h"
 
 namespace looper::engine
 {
@@ -71,7 +73,8 @@ struct InstrumentTrack
     // sound — the usual behaviour). Owned by the audio thread and replaced
     // whole; see setEffectChain.
     EffectChain*                     effectChain_ = nullptr;
-    rt::SpscRingBuffer<EffectChain*> effectChainInbox_   { 8 };
+    rt::LatestHandoff<EffectChain>   effectChainInbox_;
+    std::unique_ptr<EffectChain>     unheardChain_; // message thread; see setEffectChain
     rt::SpscRingBuffer<EffectChain*> effectChainReclaim_ { 16 };
     std::atomic<bool>        active      { false };
     std::atomic<bool>        muted       { false };
@@ -113,18 +116,22 @@ struct InstrumentTrack
 
         collectRetiredEffectChain();
         delete effectChain_;
-
-        EffectChain* chainStraggler = nullptr;
-        while (effectChainInbox_.pop(chainStraggler))
-            delete chainStraggler;
     }
 
     /** Hands ownership of a rebuilt chain to the audio thread. Structural
-        changes only — parameters are set on the live nodes' atomics. */
+        changes only — parameters are set on the live nodes' atomics.
+
+        It always arrives, which the engine relies on: it goes on setting the
+        newest chain's parameters. This was a queue of eight, and a track that
+        isn't heard takes nothing from it, so four stems were enough to fill it.
+        The ninth chain was then deleted while the engine still had hold of it.
+
+        One that is replaced before it was heard is kept until the next
+        collection, as one that was heard would be, because a plugin's window
+        may still be open on it. */
     void setEffectChain(EffectChain* chain)
     {
-        if (! effectChainInbox_.push(chain))
-            delete chain;
+        unheardChain_ = effectChainInbox_.submit(std::unique_ptr<EffectChain>(chain));
     }
 
     void collectRetiredEffectChain()
@@ -132,6 +139,7 @@ struct InstrumentTrack
         EffectChain* retired = nullptr;
         while (effectChainReclaim_.pop(retired))
             delete retired;
+        unheardChain_.reset();
     }
 
     // ---- message thread ----
@@ -467,18 +475,11 @@ public:
 
         // A new chain is taken up before anything makes a sound, because it may
         // bring an instrument of its own.
-        EffectChain* incomingChain = nullptr;
-        EffectChain* leavingChain  = nullptr;
-        bool         chainChanged  = false;
-        while (effectChainInbox_.pop(incomingChain))
-        {
-            if (! chainChanged)
-                leavingChain = effectChain_;
-            else if (effectChain_ != nullptr)
-                effectChainReclaim_.push(effectChain_);
+        EffectChain* const incomingChain = effectChainInbox_.take();
+        EffectChain* const leavingChain  = incomingChain != nullptr ? effectChain_ : nullptr;
+        const bool         chainChanged  = incomingChain != nullptr;
+        if (chainChanged)
             effectChain_ = incomingChain;
-            chainChanged = true;
-        }
 
         // The track's own instrument rests while a plugin plays its notes. It
         // still plays the block in which one takes over from the other, for the
