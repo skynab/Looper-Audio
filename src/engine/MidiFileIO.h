@@ -58,18 +58,20 @@ struct MidiFileRules
     {
         return type == model::TrackType::Instrument || type == model::TrackType::Guitar
             || type == model::TrackType::Piano || type == model::TrackType::Theremin
+            || type == model::TrackType::Sampler
             || type == model::TrackType::Drum;
     }
 
     static bool followsCurves(model::TrackType type) noexcept
     {
         return type == model::TrackType::Instrument || type == model::TrackType::Guitar
-            || type == model::TrackType::Theremin;
+            || type == model::TrackType::Theremin || type == model::TrackType::Sampler;
     }
 
     static bool followsPedal(model::TrackType type) noexcept
     {
-        return type == model::TrackType::Instrument || type == model::TrackType::Piano;
+        return type == model::TrackType::Instrument || type == model::TrackType::Piano
+            || type == model::TrackType::Sampler;
     }
 
     /** General MIDI's number for an instrument, or -1 where none is close. */
@@ -585,7 +587,7 @@ inline void appendClipAsMidi(std::vector<juce::MidiMessage>& out, const model::C
     if (pedalDown) add(pedalMessage(false), clipEnd);
 }
 
-/** Exports every synth, guitar, piano, theremin and drum track's clips to @p file
+/** Exports every synth, guitar, piano, theremin, sampler and drum track's clips to @p file
     as a Type-1 Standard MIDI File: one MidiMessageSequence per track, each on a
     channel of its own so that one track's bends don't reach another (drums all
     share theirs, and have none), with the whole arrangement laid out as it

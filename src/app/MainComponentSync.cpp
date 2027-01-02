@@ -202,6 +202,7 @@ void MainComponent::syncEngineTracks()
                                     : track.type == model::TrackType::Guitar ? engine::TrackInstrument::Guitar
                                     : track.type == model::TrackType::Piano  ? engine::TrackInstrument::Piano
                                     : track.type == model::TrackType::Theremin ? engine::TrackInstrument::Theremin
+                                    : track.type == model::TrackType::Sampler ? engine::TrackInstrument::Sampler
                                                                              : engine::TrackInstrument::Synth);
 
         if (track.type == model::TrackType::Guitar)
@@ -214,6 +215,10 @@ void MainComponent::syncEngineTracks()
             engine_.setTrackPianoSettings(i, track.pianoSettings);
         if (track.type == model::TrackType::Theremin)
             engine_.setTrackThereminSettings(i, track.thereminSettings);
+        // Given nothing by a track of another kind, so that it doesn't keep
+        // hundreds of megabytes it isn't playing.
+        engine_.setTrackSamplerSettings(i, track.type == model::TrackType::Sampler ? track.samplerSettings
+                                                                                   : model::SamplerSettings {});
         if (track.type == model::TrackType::Drum)
         {
             // Pad solo is resolved here rather than on the audio thread: the

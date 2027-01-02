@@ -219,7 +219,7 @@ TEST_CASE("Every track type has a tag, and they are distinct", "[gui][arrangemen
     const model::TrackType types[] = { model::TrackType::Instrument, model::TrackType::Audio,
                                        model::TrackType::Drum, model::TrackType::Guitar,
                                        model::TrackType::Bus, model::TrackType::Piano,
-                                       model::TrackType::Theremin };
+                                       model::TrackType::Theremin, model::TrackType::Sampler };
 
     std::vector<std::string> tags;
     for (auto type : types)

@@ -753,6 +753,7 @@ void MainComponent::commitMidiTake(int targetTrack, int64_t startSample, int64_t
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();

@@ -78,6 +78,7 @@ This is a living document. As sections mature they should graduate into their ow
 62. [Loosening a part](#62-loosening-a-part-implemented)
 63. [Acoustic guitars and basses](#63-acoustic-guitars-and-basses-implemented)
 64. [Effects that were deleted while in use](#64-effects-that-were-deleted-while-in-use-fixed)
+65. [Recorded instruments](#65-recorded-instruments-implemented)
 
 ---
 
@@ -4234,3 +4235,33 @@ automation are still queued: a muted track does take those up.
 ### Still open
 
 - **The automatic checks don't run with AddressSanitizer.**
+
+## 65. Recorded instruments (implemented)
+
+Everything else here makes its sound. That suits strings and drums, and is hopeless for a violin section or a choir. A
+**Sampler** track plays recordings: an **SFZ** instrument, which is a text file and a folder of recordings beside it, or
+a single recording spread over the keyboard (format v60).
+
+- **Reading SFZ** (`SfzParser`): which recording plays for which key and velocity, its pitch, level, pan, loop and
+  envelope; takes that go round in turn or by chance; recordings that fade into each other by velocity, and that cut
+  each other off; `#include` and `#define`.
+- **Loading** (`SampleLibrary`) is in the background, since one can be hundreds of megabytes, and the pane says how it
+  is getting on. All tracks share one copy. An export waits for it.
+- **Playing** (`SamplerNode`): 64 recordings at once, then the oldest fade. It follows the sustain pedal, the wheel and
+  volume. Level, Transpose, Attack, Release and Dynamics are in the **Sampler** pane.
+
+**What SFZ asks for that isn't done** is left out and never guessed at: filters, LFOs, and sounds made by the player are
+ignored, and recordings meant for letting go of a key, or for a control that hasn't moved, don't play. Where keys at the
+end of the keyboard choose between ways of playing, only the one it starts with is heard.
+
+**No instruments come with it.** They are large, and each has its own licence.
+
+### Still open
+
+- **No SF2 files**, which is how many free instruments are shared.
+- **No real instrument has been tried**: the tests make their own out of plain tones.
+- **All of it is held in memory**, up to 1.5 GB each, with nothing read from disk as it plays.
+- **Collect Files leaves SFZ instruments where they are**, since the file is no use without the recordings beside it. A
+  project that uses one needs the instrument on the machine it is opened on.
+- **A deleted sampler track** keeps its instrument in memory until another track takes its slot or the app is closed.
+- **A MIDI file brings its strings and brass in on the synth**, as before.

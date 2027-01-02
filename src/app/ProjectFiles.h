@@ -139,7 +139,7 @@ inline Moves alongside(const std::string& oldPath, const juce::File& newFile, co
 
 /** Which files must be copied, and where to, for all of @p song's to be beneath
     @p projectFolder. New ones go in @p into, under a name nothing else has.
-    Missing ones are left out. */
+    Missing ones are left out, and so are .sfz instruments. */
 inline Moves planCollection(const model::Song& song, const juce::File& projectFolder, const juce::File& into)
 {
     Moves                  moves;
@@ -148,6 +148,8 @@ inline Moves planCollection(const model::Song& song, const juce::File& projectFo
     {
         const auto file = fileAt(path);
         if (moves.count(path) != 0 || ! file.existsAsFile() || file.isAChildOf(projectFolder))
+            return;
+        if (file.hasFileExtension("sfz")) // no use without the recordings beside it, which can be gigabytes
             return;
 
         auto target = into.getChildFile(file.getFileName());

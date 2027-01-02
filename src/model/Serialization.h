@@ -141,8 +141,10 @@ namespace looper::model
           older build would leave that pad silent.
       59  + a guitar's body, which body, whether it has a magnetic pickup, and
           slap, at the end of GUITAR. Older files have a pickup and none of the
-          rest. */
-inline constexpr int kFormatVersion = 59;
+          rest.
+      60  + SAMPLER (per-track model::SamplerSettings), and TrackType gains
+          Sampler. Absent in older files, which keep the defaults. */
+inline constexpr int kFormatVersion = 60;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -444,6 +446,15 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) theremin.vibratoCents)
             << " " << detail::num((double) theremin.reverbMix)
             << " " << detail::num((double) theremin.reverbSeconds) << "\n";
+
+        // The file is last, to the end of the line: paths have spaces in them.
+        const auto& sampler = track.samplerSettings;
+        out << "SAMPLER " << detail::num((double) sampler.gainDb)
+            << " " << detail::num((double) sampler.transpose)
+            << " " << detail::num((double) sampler.attackMs)
+            << " " << detail::num((double) sampler.releaseMs)
+            << " " << detail::num((double) sampler.dynamics)
+            << " " << sampler.file << "\n";
 
         // The effect chain, in order. A slot carries every built-in's settings
         // regardless of its kind, so switching kind doesn't lose the others.
@@ -1259,6 +1270,19 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
                 if (! (ts >> value))
                     break;
                 *field = (float) value;
+            }
+        }
+
+        if (readTagged("SAMPLER", rest)) // added in v60; older files keep the defaults
+        {
+            std::istringstream ss(rest);
+            double gainDb = 0.0, transpose = 0.0, attackMs = 0.0, releaseMs = 0.0, dynamics = 0.0;
+            if (ss >> gainDb >> transpose >> attackMs >> releaseMs >> dynamics)
+            {
+                std::string file;
+                std::getline(ss, file);
+                track.samplerSettings = { detail::trimLeadingSpace(std::move(file)), (float) gainDb, (float) transpose,
+                                          (float) attackMs, (float) releaseMs, (float) dynamics };
             }
         }
 

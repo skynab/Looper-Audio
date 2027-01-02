@@ -418,6 +418,10 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > called **Classic**, on tracks, the master and the send bus. They have none of its metallic ring and
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
+> **There is a sampler — [§65](docs/PLAN.md).** **Add Sampler** in the mixer, then **Load...** in the **Sampler** pane, plays an
+> SFZ instrument or a single recording across the keyboard. This is the way to get realistic strings, brass and voices.
+> No instruments are included. Projects saved in this version won't open in older ones.
+>
 > **Exporting stems no longer risks a crash — [§64](docs/PLAN.md).** In songs with four or more tracks, the export
 > could go on using effects that had been deleted, and leave tracks ignoring their effect controls afterwards.
 > A muted track also no longer comes back with an old drum kit or old audio clips after many edits.

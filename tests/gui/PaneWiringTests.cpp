@@ -19,6 +19,7 @@
 #include <app/PianoPane.h>
 #include <app/SessionView.h>
 #include <app/SynthEditor.h>
+#include <app/SamplerPane.h>
 #include <app/ThereminPane.h>
 
 using namespace looper;
@@ -74,6 +75,9 @@ TEST_CASE("Every pane's controls have something listening to them", "[gui][wirin
 
     ThereminPane theremin;
     paneaudit::requireWired(theremin, "ThereminPane");
+
+    SamplerPane sampler;
+    paneaudit::requireWired(sampler, "SamplerPane");
 
     SynthEditor synth;
     paneaudit::requireWired(synth, "SynthEditor");

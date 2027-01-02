@@ -118,6 +118,7 @@ bool MainComponent::commitStampedNotes(const std::vector<engine::Note>& notes,
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 
@@ -290,6 +291,7 @@ void MainComponent::addClipToSelectedTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -493,6 +495,7 @@ void MainComponent::showGenerateLoopDialog()
                 self->refreshFretboardForSelected();
                 self->refreshPianoPaneForSelected();
                 self->refreshThereminPaneForSelected();
+                self->refreshSamplerPaneForSelected();
                 self->refreshAudioEditorForSelected();
                 self->refreshSessionView();
                 self->arrangementView_.setSong(self->history_.current());
@@ -635,6 +638,7 @@ void MainComponent::pasteNotes()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -691,6 +695,7 @@ void MainComponent::pasteClip()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -748,6 +753,7 @@ void MainComponent::deleteSelectedClip()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -822,6 +828,7 @@ void MainComponent::moveClipToTrack(int srcTrackIndex, int clipIndex, int destTr
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -865,6 +872,7 @@ void MainComponent::duplicateClip()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -944,6 +952,7 @@ void MainComponent::editOpenNotes(const juce::String& command, const juce::Strin
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1028,6 +1037,7 @@ void MainComponent::setPatternBars(int bars)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();

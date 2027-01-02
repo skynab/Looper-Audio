@@ -100,6 +100,7 @@ void MainComponent::addEffectSlot(model::EffectKind kind, const model::PluginRef
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 
@@ -138,6 +139,7 @@ void MainComponent::removeEffectSlot(int slotIndex)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -176,6 +178,7 @@ void MainComponent::moveEffectSlot(int slotIndex, int delta)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }
@@ -204,6 +207,7 @@ void MainComponent::setEffectSlotBypass(int slotIndex, bool enabled)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
 }

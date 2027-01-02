@@ -25,9 +25,13 @@ TEST_CASE("Every file a song uses is visited", "[model][files]")
     auto& drums = addTrack(song, TrackType::Drum, "Drums");
     drums.drumKit.pads = { { 36, "Kick", "kick" }, { 38, "Snare", "" }, { 42, "Hat", "unused", "studio-hat" } };
 
+    // Only a sampler's own: another kind of track may have been one before.
+    addTrack(song, TrackType::Sampler, "Strings").samplerSettings.file = "strings";
+    addTrack(song, TrackType::Piano, "Piano").samplerSettings.file     = "unused";
+
     std::vector<std::string> seen;
     forEachFile(song, [&](std::string& path, const Track& track) { seen.push_back(track.name + ":" + path); path += "!"; });
-    CHECK(seen == std::vector<std::string> { "Vocals:take2", "Vocals:take1", "Vocals:take2", "Vocals:session", "Drums:kick" });
+    CHECK(seen == std::vector<std::string> { "Vocals:take2", "Vocals:take1", "Vocals:take2", "Vocals:session", "Drums:kick", "Strings:strings" });
     CHECK(song.tracks[0].clips[0].takes[0].audioFile == "take1!");
     CHECK(song.tracks[1].drumKit.pads[2].samplePath == "unused");
 }

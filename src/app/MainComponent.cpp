@@ -261,11 +261,13 @@ MainComponent::MainComponent()
     addGuitarTrackButton_.onClick = [this] { addGuitarTrack(); };
     addPianoTrackButton_.onClick = [this] { addPianoTrack(); };
     addThereminTrackButton_.onClick = [this] { addThereminTrack(); };
+    addSamplerTrackButton_.onClick = [this] { addSamplerTrack(); };
     addBusTrackButton_.onClick = [this] { addBusTrack(); };
     mixerView_.addAndMakeVisible(addDrumTrackButton_);
     mixerView_.addAndMakeVisible(addGuitarTrackButton_);
     mixerView_.addAndMakeVisible(addPianoTrackButton_);
     mixerView_.addAndMakeVisible(addThereminTrackButton_);
+    mixerView_.addAndMakeVisible(addSamplerTrackButton_);
     mixerView_.addAndMakeVisible(addBusTrackButton_);
 
     // ---- master panel: its own dock tab (see workspace_.registerPanel
@@ -944,6 +946,11 @@ MainComponent::MainComponent()
     thereminPane_.onSettingsDragStart = [this] { beginThereminSettingsDrag(); };
     thereminPane_.onSettingsDragEnd   = [this] { endThereminSettingsDrag(); };
 
+    samplerPane_.onSettingsChanged   = [this](const model::SamplerSettings& s) { setTrackSamplerSettings(s); };
+    samplerPane_.onSettingsDragStart = [this] { beginSamplerSettingsDrag(); };
+    samplerPane_.onSettingsDragEnd   = [this] { endSamplerSettingsDrag(); };
+    samplerPane_.onLoadRequested     = [this] { chooseSamplerFile(); };
+
     audioEditor_.onGainChanged   = [this](float gainDb) { setSelectedClipGainDb(gainDb); };
     audioEditor_.onGainDragStart = [this] { beginClipGainDrag(); };
     audioEditor_.onGainDragEnd   = [this] { endClipGainDrag(); };
@@ -1070,6 +1077,7 @@ MainComponent::MainComponent()
     workspace_.registerPanel("Guitar", fretboard_);
     workspace_.registerPanel("Piano", pianoPane_);
     workspace_.registerPanel("Theremin", thereminPane_);
+    workspace_.registerPanel("Sampler", samplerPane_);
     workspace_.registerPanel("Audio", audioEditor_);
     workspace_.registerPanel("Mastering", masteringPane_);
     workspace_.registerPanel("Analyser", analyserPane_);
@@ -1160,6 +1168,7 @@ MainComponent::MainComponent()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1358,6 +1367,7 @@ void MainComponent::selectTrackAndClip(int trackIndex, int clipIndex)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1397,6 +1407,7 @@ void MainComponent::refreshFromModel()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1434,6 +1445,7 @@ void MainComponent::selectTrackAndRefreshAll(int newTrackIndex)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -1512,6 +1524,7 @@ void MainComponent::timerCallback()
         return;
 
     engine_.pump();
+    showSamplerStatus();
     applyMidiControllers();
     finishRecordingIfReady();
     finishMidiRecordingIfReady();
@@ -1543,6 +1556,7 @@ void MainComponent::timerCallback()
     addGuitarTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addPianoTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addThereminTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
+    addSamplerTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addBusTrackButton_.setEnabled(trackCount() < engine_.maxTracks());
     addClipButton_.setEnabled(selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount());
     // Audio tracks have no MIDI pattern to generate into.

@@ -40,6 +40,7 @@ void MainComponent::addTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -88,6 +89,7 @@ void MainComponent::addDrumTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -127,6 +129,7 @@ void MainComponent::addBusTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -166,6 +169,7 @@ void MainComponent::addGuitarTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -206,6 +210,7 @@ void MainComponent::addPianoTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -246,6 +251,48 @@ void MainComponent::addThereminTrack()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
+    refreshAudioEditorForSelected();
+    refreshAutomationPaneForSelected();
+    refreshSessionView();
+    arrangementView_.setSong(history_.current());
+    arrangementView_.setSelectedClip(selectedTrackIndex_, selectedClipIndex_);
+    updateMixerStrips();
+    updateEditingLabel();
+}
+
+/** Same as addTrack(), but a Sampler-type track (see model::SamplerSettings). */
+void MainComponent::addSamplerTrack()
+{
+    if (trackCount() >= engine_.maxTracks())
+    {
+        showError("Track limit reached");
+        return;
+    }
+
+    history_.edit("Add sampler track", [](model::Song& s)
+    {
+        const auto name = "Sampler " + juce::String((int) s.tracks.size() + 1);
+        const int  id   = model::addTrack(s, model::TrackType::Sampler, name.toStdString()).id;
+        model::Clip clip;
+        clip.type                = model::ClipType::Instrument;
+        clip.lengthBeats         = 4.0;
+        clip.pattern.lengthBeats = 4.0;
+        model::addClip(s, id, clip);
+    });
+
+    selectedTrackIndex_ = trackCount() - 1;
+    selectedClipIndex_  = 0;
+    syncEngineTracks();
+    engine_.setArmedTrack(selectedTrackIndex_);
+    refreshPianoRollForSelected();
+    refreshSynthEditorForSelected();
+    refreshDrumsPaneForSelected();
+    refreshEffectChainForSelected();
+    refreshFretboardForSelected();
+    refreshPianoPaneForSelected();
+    refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -331,6 +378,94 @@ void MainComponent::refreshThereminPaneForSelected()
     const auto& track = history_.current().tracks[(size_t) selectedTrackIndex_];
     thereminPane_.setSettings(track.thereminSettings);
     thereminPane_.setTrackInfo(track.name, track.colour);
+}
+
+/** Shows the sampler pane for the selected track, or a placeholder if it isn't a
+    Sampler track. */
+void MainComponent::refreshSamplerPaneForSelected()
+{
+    const bool isSampler = selectedTrackIndex_ >= 0 && selectedTrackIndex_ < trackCount()
+                        && history_.current().tracks[(size_t) selectedTrackIndex_].type == model::TrackType::Sampler;
+
+    if (! isSampler)
+    {
+        samplerPane_.setNoSamplerTrackSelected();
+        return;
+    }
+
+    const auto& track = history_.current().tracks[(size_t) selectedTrackIndex_];
+    samplerPane_.setSettings(track.samplerSettings);
+    samplerPane_.setTrackInfo(track.name, track.colour);
+    showSamplerStatus();
+}
+
+/** Instruments are read in the background, so this is asked on the timer. */
+void MainComponent::showSamplerStatus()
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount()
+        || history_.current().tracks[(size_t) selectedTrackIndex_].type != model::TrackType::Sampler)
+        return;
+
+    using State       = engine::SampledInstrument::State;
+    const auto status = engine_.trackSamplerStatus(selectedTrackIndex_);
+    if (! status)
+        samplerPane_.setStatus("No instrument yet. Load an .sfz file, or a single recording", false);
+    else if (status->state == State::Loading)
+        samplerPane_.setStatus("Loading...", false);
+    else if (status->state == State::Failed)
+        samplerPane_.setStatus(status->problem.isEmpty() ? juce::String("It couldn't be read") : status->problem, true);
+    else
+        samplerPane_.setStatus(juce::String(status->recordings) + (status->recordings == 1 ? " zone" : " zones")
+                                   + (status->problem.isEmpty() ? juce::String() : ". " + status->problem),
+                               status->problem.isNotEmpty());
+}
+
+/** Live tweak from the sampler pane — see setTrackGuitarSettings. */
+void MainComponent::setTrackSamplerSettings(const model::SamplerSettings& settings)
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    history_.mutableCurrent().tracks[(size_t) selectedTrackIndex_].samplerSettings = settings;
+    engine_.setTrackSamplerSettings(selectedTrackIndex_, settings);
+}
+
+void MainComponent::chooseSamplerFile()
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    const auto& track   = history_.current().tracks[(size_t) selectedTrackIndex_];
+    const int   trackId = track.id;
+    const auto  current = juce::String::fromUTF8(track.samplerSettings.file.c_str());
+    const auto  startIn = juce::File::isAbsolutePath(current) ? juce::File(current).getParentDirectory()
+                                                              : juce::File(settings_.getValue("samplerFolder"));
+
+    chooser_ = std::make_unique<juce::FileChooser>("Load an instrument", startIn, "*.sfz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, trackId](const juce::FileChooser& chosen)
+    {
+        if (chosen.getResult() != juce::File())
+            setSamplerFile(trackId, chosen.getResult());
+    });
+}
+
+void MainComponent::setSamplerFile(int trackId, const juce::File& file)
+{
+    settings_.setValue("samplerFolder", file.getParentDirectory().getFullPathName());
+
+    history_.edit("Load " + file.getFileName().toStdString(), [trackId, path = file.getFullPathName().toStdString()](model::Song& s)
+    {
+        if (auto* track = model::findTrack(s, trackId))
+            track->samplerSettings.file = path;
+    });
+    syncEngineTracks();
+
+    // The same file again, after putting right whatever was wrong with it.
+    for (int i = 0; i < trackCount(); ++i)
+        if (history_.current().tracks[(size_t) i].id == trackId)
+            engine_.retryTrackInstrumentFile(i);
+    refreshSamplerPaneForSelected();
 }
 
 /** Live tweak from the theremin pane — see setTrackGuitarSettings. */
@@ -551,6 +686,7 @@ void MainComponent::showTrackSettingsMenu(int trackIndex)
         { model::TrackType::Guitar,     "Guitar" },
         { model::TrackType::Piano,      "Piano" },
         { model::TrackType::Theremin,   "Theremin" },
+        { model::TrackType::Sampler,    "Sampler" },
     };
     juce::PopupMenu instrumentTypes;
     for (const auto& option : kTypeOptions)
@@ -620,7 +756,7 @@ void MainComponent::setTrackColour(int trackIndex, unsigned int argb)
 }
 
 /** Changes which instrument a track's MIDI clips play through — Instrument
-    (synth), Drum Kit, Guitar, Piano, or Theremin. A track's clips already hold the same thing
+    (synth), Drum Kit, Guitar, Piano, Theremin, or Sampler. A track's clips already hold the same thing
     regardless of type (a Pattern of notes; see model::Clip) and every
     per-type settings struct (drumKit, guitarSettings, and so on) is kept regardless of
     which type is active, the same "don't lose the others" trade EffectSlot
@@ -670,6 +806,7 @@ void MainComponent::setTrackType(int trackIndex, model::TrackType newType)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -704,6 +841,7 @@ void MainComponent::applyGuitarTone(engine::GuitarTone tone)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     updateMixerStrips();
@@ -732,6 +870,7 @@ void MainComponent::applyPianoTone(engine::PianoTone tone)
     refreshEffectChainForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAutomationPaneForSelected();
     updateMixerStrips();
     updateEditingLabel();
@@ -898,6 +1037,7 @@ void MainComponent::addDrumPad()
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();
@@ -938,6 +1078,7 @@ void MainComponent::removeDrumPad(int padIndex)
     refreshFretboardForSelected();
     refreshPianoPaneForSelected();
     refreshThereminPaneForSelected();
+    refreshSamplerPaneForSelected();
     refreshAudioEditorForSelected();
     refreshAutomationPaneForSelected();
     refreshSessionView();

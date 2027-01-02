@@ -397,6 +397,59 @@ void AudioEngine::setTrackThereminSettings(int index, const model::ThereminSetti
     theremin.setReverbSeconds(settings.reverbSeconds);
 }
 
+void AudioEngine::setTrackSamplerSettings(int index, const model::SamplerSettings& settings)
+{
+    if (index < 0 || index >= kMaxTracks)
+        return;
+
+    auto& sampler = tracks_[(size_t) index].sampler;
+    sampler.setGainDb(settings.gainDb);
+    sampler.setTranspose(settings.transpose);
+    sampler.setAttackMs(settings.attackMs);
+    sampler.setReleaseMs(settings.releaseMs);
+    sampler.setDynamics(settings.dynamics);
+
+    // Every edit to the song comes through here, and taking up an instrument
+    // stops what it is playing, so only when it is another one.
+    auto& current = samplerFiles_[(size_t) index];
+    if (current.path == settings.file)
+        return;
+    current.path = settings.file;
+
+    const auto path    = juce::String::fromUTF8(settings.file.c_str());
+    current.instrument = juce::File::isAbsolutePath(path) ? sampleLibrary_.get(juce::File(path)) : nullptr;
+    sampler.collectRetired();
+    sampler.setInstrument(current.instrument);
+}
+
+void AudioEngine::retryTrackInstrumentFile(int index)
+{
+    if (index < 0 || index >= kMaxTracks)
+        return;
+    auto& current = samplerFiles_[(size_t) index];
+    if (current.instrument == nullptr
+        || current.instrument->state.load(std::memory_order_acquire) != SampledInstrument::State::Failed)
+        return;
+    current.instrument = sampleLibrary_.get(juce::File(juce::String::fromUTF8(current.path.c_str())));
+    tracks_[(size_t) index].sampler.collectRetired();
+    tracks_[(size_t) index].sampler.setInstrument(current.instrument);
+}
+
+std::optional<AudioEngine::SamplerStatus> AudioEngine::trackSamplerStatus(int index) const
+{
+    if (index < 0 || index >= kMaxTracks || samplerFiles_[(size_t) index].instrument == nullptr)
+        return {};
+    const auto&   instrument = *samplerFiles_[(size_t) index].instrument;
+    SamplerStatus status;
+    status.state = instrument.state.load(std::memory_order_acquire);
+    if (status.state != SampledInstrument::State::Loading)
+    {
+        status.recordings = (int) instrument.regions.size();
+        status.problem    = instrument.problem;
+    }
+    return status;
+}
+
 void AudioEngine::setTrackDrumKit(int index, const std::vector<DrumPadSpec>& pads)
 {
     if (index < 0 || index >= kMaxTracks)
@@ -933,6 +986,7 @@ void AudioEngine::pump() noexcept
         track.sequencer.collectRetired();
         track.audioPlayer.collectRetiredClips();
         track.drumKit.collectRetired();
+        track.sampler.collectRetired();
         track.collectRetiredAutomation();
         track.session.collectRetired();
         track.collectRetiredEffectChain();
@@ -1435,6 +1489,7 @@ void AudioEngine::processBlock(juce::AudioBuffer<float>& output, juce::MidiBuffe
 juce::AudioBuffer<float> AudioEngine::renderOffline(const OfflineRenderOptions& options)
 {
     drumSounds_.waitUntilReady();
+    sampleLibrary_.waitUntilReady();
 
     const double startBeats  = options.startBeats;
     const double lengthBeats = options.lengthBeats;

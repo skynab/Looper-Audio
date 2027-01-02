@@ -10,6 +10,7 @@
 #include <app/MixerStrip.h>
 #include <app/PianoPane.h>
 #include <app/SynthEditor.h>
+#include <app/SamplerPane.h>
 #include <app/ThereminPane.h>
 #include <app/SessionView.h>
 
@@ -395,6 +396,23 @@ TEST_CASE("The piano pane lays out usably at every size", "[gui][panes]")
 
         pane.setSettings(model::PianoSettings {});
         paneaudit::requireUsable(pane, "PianoPane at " + size.toString());
+    }
+}
+
+TEST_CASE("The sampler pane lays out usably at every size", "[gui][panes]")
+{
+    JuceFixture fixture;
+
+    for (const auto& size : kSizes)
+    {
+        SamplerPane pane;
+        pane.setVisible(true);
+        pane.setBounds(size);
+        paneaudit::requireUsable(pane, "SamplerPane with no track at " + size.toString());
+
+        pane.setSettings(model::SamplerSettings {});
+        pane.setStatus("Loading...", false);
+        paneaudit::requireUsable(pane, "SamplerPane at " + size.toString());
     }
 }
 

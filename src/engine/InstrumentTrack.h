@@ -16,6 +16,7 @@
 #include "engine/LatencyPlan.h"
 #include "engine/PerformanceControls.h"
 #include "engine/PianoNode.h"
+#include "engine/SamplerNode.h"
 #include "engine/ProcessContext.h"
 #include "engine/Sequencer.h"
 #include "engine/SessionPlayer.h"
@@ -26,7 +27,7 @@
 namespace looper::engine
 {
 /**
-    One mixer channel: a synth, drum kit, guitar, piano or theremin (see `instrument`) driven by its
+    One mixer channel: a synth, drum kit, guitar, piano, theremin or sampler (see `instrument`) driven by its
     own sequencer, *and* an audio-clip player, both summed into the same
     per-track gain, mute, solo, pre-fader send, and post-gain peak metering.
     A track only uses whichever of these it's been given content for — an
@@ -64,6 +65,7 @@ struct InstrumentTrack
     GuitarNode               guitar;
     PianoNode                piano;
     ThereminNode             theremin;
+    SamplerNode              sampler;
     Sequencer                sequencer;
     SessionPlayer            session;
     AudioFilePlayerNode      audioPlayer;
@@ -167,6 +169,7 @@ struct InstrumentTrack
         guitar.prepare(sampleRate, blockSize);
         piano.prepare(sampleRate, blockSize);
         theremin.prepare(sampleRate, blockSize);
+        sampler.prepare(sampleRate, blockSize);
         audioPlayer.prepare(sampleRate, blockSize);
         trackMidi.ensureSize(2048);
         wakingMidi_.ensureSize(4096);
@@ -312,6 +315,7 @@ private:
             case TrackInstrument::Guitar:   guitar.process(scratch, midi, context);   break;
             case TrackInstrument::Piano:    piano.process(scratch, midi, context);    break;
             case TrackInstrument::Theremin: theremin.process(scratch, midi, context); break;
+            case TrackInstrument::Sampler:  sampler.process(scratch, midi, context);  break;
             case TrackInstrument::Synth:    synth.process(scratch, midi, context);    break;
         }
     }

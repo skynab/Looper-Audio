@@ -55,6 +55,7 @@
 #include "ClipLengthRepair.h"
 #include "DragCommit.h"
 #include "TrackSelection.h"
+#include "SamplerPane.h"
 #include "ThereminPane.h"
 #include "SessionView.h"
 #include "TrackColours.h"
@@ -271,12 +272,18 @@ private:
     void                   addGuitarTrack();
     void                   addPianoTrack();
     void                   addThereminTrack();
+    void                   addSamplerTrack();
     void                   refreshFretboardForSelected();
     void                   setTrackGuitarSettings(const model::GuitarSettings& settings);
     void                   refreshPianoPaneForSelected();
     void                   setTrackPianoSettings(const model::PianoSettings& settings);
     void                   refreshThereminPaneForSelected();
     void                   setTrackThereminSettings(const model::ThereminSettings& settings);
+    void                   refreshSamplerPaneForSelected();
+    void                   showSamplerStatus();
+    void                   setTrackSamplerSettings(const model::SamplerSettings& settings);
+    void                   chooseSamplerFile();
+    void                   setSamplerFile(int trackId, const juce::File& file);
     void                   stampChord(const engine::ChordShape& shape, int fretOffset,
                                       const engine::StrumSettings& strum);
     void                   playChordAtFret(engine::MovableShape shape, int rootString, int fret,
@@ -411,6 +418,8 @@ private:
     void                   endPianoSettingsDrag();
     void                   beginThereminSettingsDrag();
     void                   endThereminSettingsDrag();
+    void                   beginSamplerSettingsDrag();
+    void                   endSamplerSettingsDrag();
     void                   setTrackGain(int index, float gainDb);
     void                   setTrackMuted(int index, bool muted);
     void                   setTrackSolo(int index, bool solo);
@@ -641,6 +650,11 @@ private:
     int                      thereminSettingsDragTrack_ = -1;
     model::ThereminSettings  thereminSettingsDragFrom_;
 
+    // And for the sampler pane's.
+    bool                     samplerSettingsDragging_ = false;
+    int                      samplerSettingsDragTrack_ = -1;
+    model::SamplerSettings   samplerSettingsDragFrom_;
+
     // The preset list SynthEditor is currently showing, in the same order —
     // presetBox_'s indices are indices into this. Reloaded from disk by
     // refreshPresetList() whenever a preset is saved or deleted.
@@ -678,6 +692,7 @@ private:
     juce::TextButton   addGuitarTrackButton_ { "Add Guitar" };
     juce::TextButton   addPianoTrackButton_ { "Add Piano" };
     juce::TextButton   addThereminTrackButton_ { "Add Theremin" };
+    juce::TextButton   addSamplerTrackButton_ { "Add Sampler" };
     juce::TextButton   addBusTrackButton_ { "Add Bus" };
     juce::ToggleButton loopButton      { "Loop" };
     // Collapses the transport pane to its first row, so the pane can be
@@ -734,6 +749,7 @@ private:
     FretboardPane                      fretboard_; // ditto — see refreshTrackEffectsForSelected
     PianoPane                          pianoPane_; // ditto — see refreshPianoPaneForSelected
     ThereminPane                       thereminPane_; // ditto — see refreshThereminPaneForSelected
+    SamplerPane                        samplerPane_;
     AudioEditorPane                    audioEditor_; // ditto — see refreshAudioEditorForSelected
     MasteringPane                      masteringPane_; // ditto — see updateMasteringControls
     AnalyserPane                       analyserPane_;

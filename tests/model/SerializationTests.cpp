@@ -1235,6 +1235,7 @@ TEST_CASE("Track type numbers never move, because they are saved in projects", "
     REQUIRE((int) TrackType::Bus == 4);
     REQUIRE((int) TrackType::Piano == 5);
     REQUIRE((int) TrackType::Theremin == 6);
+    REQUIRE((int) TrackType::Sampler == 7);
 }
 
 TEST_CASE("A theremin track and its settings round-trip", "[model][io]")
@@ -1256,6 +1257,27 @@ TEST_CASE("A theremin track and its settings round-trip", "[model][io]")
     older.erase(start, older.find('\n', start) - start + 1);
     REQUIRE(deserialize(older, restored));
     REQUIRE(findTrack(restored, trackId)->thereminSettings == ThereminSettings {});
+}
+
+TEST_CASE("A sampler track and its settings round-trip", "[model][io]")
+{
+    for (const std::string file : { "C:/My Sounds/Big Piano.sfz", "" })
+    {
+        Song s;
+        const int trackId = addTrack(s, TrackType::Sampler, "Strings").id;
+        findTrack(s, trackId)->samplerSettings = { file, -3.5f, 7.0f, 12.0f, 340.0f, 0.25f };
+
+        const auto text = serialize(s);
+        Song restored;
+        REQUIRE(deserialize(text, restored));
+        REQUIRE(restored == s);
+
+        std::string older = text;
+        const auto  start = older.find("\nSAMPLER ") + 1;
+        older.erase(start, older.find('\n', start) - start + 1);
+        REQUIRE(deserialize(older, restored));
+        REQUIRE(findTrack(restored, trackId)->samplerSettings == SamplerSettings {});
+    }
 }
 
 TEST_CASE("A pad's built-in sound and spaced label survive a round trip", "[model][serialization]")

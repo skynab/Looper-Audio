@@ -553,6 +553,37 @@ void MainComponent::endThereminSettingsDrag()
     });
 }
 
+/** Remembers a track's sampler settings before a drag on one of the
+    sampler pane's controls started — see SamplerPane::onSettingsDragStart. */
+void MainComponent::beginSamplerSettingsDrag()
+{
+    if (selectedTrackIndex_ < 0 || selectedTrackIndex_ >= trackCount())
+        return;
+
+    samplerSettingsDragging_  = true;
+    samplerSettingsDragTrack_ = selectedTrackIndex_;
+    samplerSettingsDragFrom_  = history_.current().tracks[(size_t) selectedTrackIndex_].samplerSettings;
+}
+
+/** Commits a whole sampler-settings drag as one undo step — the
+    commitStructDrag equivalent of endSynthSettingsDrag above. */
+void MainComponent::endSamplerSettingsDrag()
+{
+    if (! samplerSettingsDragging_ || samplerSettingsDragTrack_ != selectedTrackIndex_)
+        return;
+
+    samplerSettingsDragging_ = false;
+
+    const int  trackIndex = selectedTrackIndex_;
+    const auto landedOn   = history_.current().tracks[(size_t) trackIndex].samplerSettings;
+
+    commitStructDrag(history_, "Set sampler settings", samplerSettingsDragFrom_, landedOn,
+                     [trackIndex](model::Song& s, const model::SamplerSettings& value)
+    {
+        s.tracks[(size_t) trackIndex].samplerSettings = value;
+    });
+}
+
 /** Mutes or unmutes a track, as an undoable edit.
 
     Mute and solo go through the history where gain, pan and send level do

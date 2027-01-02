@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,7 @@
 #include "model/Effects.h"
 #include "model/GuitarSettings.h"
 #include "model/PianoSettings.h"
+#include "model/SamplerSettings.h"
 #include "model/ThereminSettings.h"
 
 namespace looper::engine
@@ -197,6 +199,22 @@ public:
 
     /** Per-track theremin settings (see model::ThereminSettings / ThereminNode). */
     void setTrackThereminSettings(int index, const model::ThereminSettings& settings);
+
+    /** Per-track sampler settings (see model::SamplerSettings / SamplerNode). A
+        new instrument is read in the background and heard once it is ready. */
+    void setTrackSamplerSettings(int index, const model::SamplerSettings& settings);
+
+    /** Reads a track's instrument again if it couldn't be read before. */
+    void retryTrackInstrumentFile(int index);
+
+    struct SamplerStatus
+    {
+        SampledInstrument::State state = SampledInstrument::State::Failed;
+        int                      recordings = 0;
+        juce::String             problem;
+    };
+    /** How a track's instrument is getting on. Nothing if it has none. */
+    std::optional<SamplerStatus> trackSamplerStatus(int index) const;
 
     /** Which note a guitar track is currently sounding on a given string, or
         -1. Lock-free readout for the fretboard. */
@@ -873,6 +891,14 @@ private:
     std::map<juce::String, std::shared_ptr<ClipData>> audioDecodeCache_;
 
     DrumSoundBank drumSounds_;
+
+    SampleLibrary sampleLibrary_;
+    struct SamplerFile
+    {
+        std::string                              path;
+        std::shared_ptr<const SampledInstrument> instrument;
+    };
+    std::array<SamplerFile, kMaxTracks> samplerFiles_; // message thread: what each track was last given
 
     /** Warped renderings, at most one per file — keyed by path, holding the
         factor it was rendered at.

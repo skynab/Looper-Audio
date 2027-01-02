@@ -42,6 +42,7 @@ add_executable(looper_tests
   engine/PianoNoteTests.cpp
   engine/SoundboardTests.cpp
   engine/GuitarBodyTests.cpp
+  engine/SfzParserTests.cpp
   engine/SympatheticStringsTests.cpp
   engine/ThereminTests.cpp
   engine/DelayLineTests.cpp
@@ -108,6 +109,7 @@ if (LOOPER_BUILD_APP)
     gui/ArticulationTests.cpp
     gui/GuitarTechniqueTests.cpp
     gui/AcousticAndBassTests.cpp
+    gui/SamplerTests.cpp
     gui/MidiFileTests.cpp
     gui/SynthSoundTests.cpp
     gui/DelayEffectTests.cpp

@@ -422,7 +422,8 @@ void MainComponent::layoutMixerView()
 
     auto toolbar = area.removeFromTop(28);
     juce::TextButton* const addButtons[] = { &addTrackButton, &addDrumTrackButton_, &addGuitarTrackButton_,
-                                             &addPianoTrackButton_, &addThereminTrackButton_, &addBusTrackButton_ };
+                                             &addPianoTrackButton_, &addThereminTrackButton_, &addSamplerTrackButton_,
+                                             &addBusTrackButton_ };
 
     // Full width where there is room, and shared out where there isn't, so the
     // last ones shrink with the rest instead of falling off a narrow mixer.

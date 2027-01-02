@@ -10,7 +10,7 @@
 namespace looper::model
 {
 /** Calls @p visit (path, track) for every file @p song refers to: clips, their
-    takes, the session grid's, and drum pads. The path can be changed in place.
+    takes, the session grid's, drum pads, and a sampler's instrument. The path can be changed in place.
     One place to know them all, so that nothing is saved, searched for or
     collected without the rest. */
 template <typename SongType, typename Visit>
@@ -35,6 +35,8 @@ void forEachFile(SongType& song, Visit&& visit)
         for (auto& pad : track.drumKit.pads)
             if (! pad.samplePath.empty() && pad.sound.empty()) // a built-in sound is played instead
                 visit(pad.samplePath, track);
+        if (track.type == TrackType::Sampler && ! track.samplerSettings.file.empty())
+            visit(track.samplerSettings.file, track);
     }
 }
 

@@ -67,6 +67,7 @@ inline std::vector<PianoRoll::Lane> lanesForTrack(model::TrackType type)
     using Lane = PianoRoll::Lane;
     switch (type)
     {
+        case model::TrackType::Sampler:
         case model::TrackType::Instrument: return { Lane::Velocity, Lane::Volume, Lane::Bend, Lane::Pedal };
         case model::TrackType::Guitar:
         case model::TrackType::Theremin: return { Lane::Velocity, Lane::Volume, Lane::Bend };

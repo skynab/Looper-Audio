@@ -156,6 +156,21 @@ TEST_CASE("Collecting copies what is elsewhere, without mixing up files of one n
     CHECK(projectfiles::planCollection(song, project, into).empty()); // nothing left to do
 }
 
+TEST_CASE("Collecting leaves an SFZ instrument where its recordings are", "[gui][files]")
+{
+    Folder      folder;
+    model::Song song;
+    auto&       track = model::addTrack(song, model::TrackType::Sampler, "Strings");
+    const auto  into  = folder.root.getChildFile("project/Files");
+
+    track.samplerSettings.file = pathOf(folder.write("library/Strings.sfz"));
+    CHECK(projectfiles::planCollection(song, folder.root.getChildFile("project"), into).empty());
+    CHECK(projectfiles::missingFiles(song).empty());
+
+    track.samplerSettings.file = pathOf(folder.write("library/One.wav")); // all there is to it
+    CHECK(projectfiles::planCollection(song, folder.root.getChildFile("project"), into).size() == 1);
+}
+
 TEST_CASE("Collecting that is stopped leaves nothing behind", "[gui][files]")
 {
     Folder     folder;
