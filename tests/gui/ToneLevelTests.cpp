@@ -23,10 +23,10 @@ namespace
 
     struct Struck { double at; int note; float velocity; double length; Articulation how = Articulation::Normal; };
 
-    /** The Modern Metal tone, through its pedals. */
-    juce::AudioBuffer<float> metal(const std::vector<Struck>& notes, double seconds)
+    /** A guitar tone, through its pedals. */
+    juce::AudioBuffer<float> play(GuitarTone tone, const std::vector<Struck>& notes, double seconds)
     {
-        const auto  preset = model::presetForGuitarTone(GuitarTone::ModernMetal);
+        const auto  preset = model::presetForGuitarTone(tone);
         const auto& g      = preset.guitar;
         GuitarNode  node;
         node.prepare(kRate, 480);
@@ -76,6 +76,11 @@ namespace
         return out;
     }
 
+    juce::AudioBuffer<float> metal(const std::vector<Struck>& notes, double seconds)
+    {
+        return play(GuitarTone::ModernMetal, notes, seconds);
+    }
+
     double db(const juce::AudioBuffer<float>& audio, double at, double seconds)
     {
         return juce::Decibels::gainToDecibels((double) audio.getRMSLevel(0, (int) (at * kRate), (int) (seconds * kRate)), -140.0);
@@ -107,6 +112,28 @@ TEST_CASE("Modern Metal is silent between palm-muted notes", "[guitar][levels]")
     const auto audio = metal(riff, 2.0);
     INFO("hit " << db(audio, 1.02, 0.08) << " dB, gap " << db(audio, 1.4, 0.08) << " dB"); // two apart, before
     REQUIRE(db(audio, 1.4, 0.08) < db(audio, 1.02, 0.08) - 40.0);
+}
+
+TEST_CASE("Funk doesn't overload, played as hard as can be", "[guitar][levels]")
+{
+    // One string at a time, which is the worst of it, and then all of them.
+    std::vector<std::vector<Struck>> parts;
+    for (const int open : model::GuitarSettings {}.tuning)
+        for (const int fret : { 0, 5, 12 })
+            parts.push_back({ { 0.0, open + fret, 1.0f, 0.3 } });
+    parts.push_back({});
+    for (const int note : { 40, 47, 52, 56, 59, 64 })
+        parts.back().push_back({ 0.01 * (double) parts.back().size(), note, 1.0f, 0.3 });
+
+    float loudest = 0.0f;
+    for (const auto& part : parts)
+    {
+        const auto audio = play(GuitarTone::FunkPercussive, part, 0.4);
+        loudest          = juce::jmax(loudest, audio.getMagnitude(0, audio.getNumSamples()));
+    }
+    INFO("reaches " << loudest); // 1.66, before
+    REQUIRE(loudest < 1.0f);
+    REQUIRE(loudest > 0.5f);
 }
 
 TEST_CASE("A kick, snare and hat struck together fit, in every kit", "[drums][levels]")

@@ -4294,12 +4294,19 @@ and hat at once came to between 1.4 and 2.3 times what can be played. Each kit i
 7.5dB, and Brushes by 3, so that those three just fit at their hardest (`withHeadroom`). The balance within a kit is as
 it was.
 
+**Funk** reached 1.7 times full level on its hardest notes, in a spike too short for its compressor. The gentle amp the
+basses have rounds that off, and leaves the tone nearly as loud and as bright as it was.
+
+**The starter song** had been going to 1.9 times full level, with the guitar 9dB above the drums, and 11 once both had
+been turned down. The guitar is now 6dB down on its fader, the bass 3 and the lead 2, and the whole just fits
+(`kStarterGuitarDb` and the two beside it).
+
 **Existing projects don't change**, since tracks keep their own settings. Click the tone or kit button again for the new
 ones.
 
 ### Still open
 
 - **Nobody has listened to it yet.** How heavy the metal tone is, and how long it rings, are matters of taste.
-- **Funk still clips slightly** on its hardest attacks.
-- **The starter song** has the new guitar and drums with the old bass, lead and piano, so those now stand further forward.
+- **The starter song's levels aren't tested**, as it is put together inside the app's window. They were measured by
+  building the same song in a temporary test.
 - **A kick, snare, crash and open hat together** can still go over at full strength.

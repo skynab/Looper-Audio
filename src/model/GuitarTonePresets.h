@@ -62,9 +62,9 @@ inline EffectSlot roomFor(float size, float mix)
     return slot;
 }
 
-/** An amp hardly working. A low note struck hard begins with a spike too short
-    for a compressor to catch, and this rounds it off, as a bass amp does. */
-inline EffectSlot bassAmp(float drive)
+/** An amp hardly working. A note struck hard begins with a spike too short for a
+    compressor to catch, and this rounds it off, as a real one does. */
+inline EffectSlot gentleAmp(float drive)
 {
     EffectSlot slot;
     slot.kind             = EffectKind::Drive;
@@ -370,7 +370,9 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             compressor.compressor.releaseMs   = 60.0f;
             compressor.compressor.makeUpDb    = 4.0f;
 
-            p.effectChain = { compressor };
+            // The pick's spike went well over full level, and turning the
+            // tone down to fit it would have left the rest too quiet.
+            p.effectChain = { compressor, gentleAmp(1.5f) };
             break;
         }
         case engine::GuitarTone::IndustrialCyber:
@@ -502,7 +504,7 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             p.guitar.pickupResonanceHz = 3200.0f;
             p.guitar.pickupQ           = 1.4f;
 
-            p.effectChain = { compressorFor(-20.0f, 4.0f, 2.0f, 100.0f, 2.0f), bassAmp(1.5f) };
+            p.effectChain = { compressorFor(-20.0f, 4.0f, 2.0f, 100.0f, 2.0f), gentleAmp(1.5f) };
             break;
         }
         case engine::GuitarTone::SlapBass:
@@ -530,7 +532,7 @@ inline GuitarTonePreset presetForGuitarTone(engine::GuitarTone tone)
             eq.eqPedal.highShelfHz = 3000.0f;
             eq.eqPedal.highShelfDb = 1.5f;
 
-            p.effectChain = { compressorFor(-22.0f, 4.0f, 1.0f, 100.0f, 1.0f), eq, bassAmp(4.0f) };
+            p.effectChain = { compressorFor(-22.0f, 4.0f, 1.0f, 100.0f, 1.0f), eq, gentleAmp(4.0f) };
             break;
         }
         case engine::GuitarTone::UprightBass:

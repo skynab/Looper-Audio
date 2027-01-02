@@ -105,6 +105,13 @@ inline constexpr int kStarterCycleBars = 4;
 
 inline constexpr double kStarterCycleBeats = kStarterBeatsPerBar * (double) kStarterCycleBars;
 
+/** How loud each part of the starter song is, in dB, on its track's fader. The
+    drums and the piano are at 0. At that, the guitar alone was 11dB above the
+    drums, and everything together went well past what can be played. */
+inline constexpr float kStarterBassDb   = -3.0f;
+inline constexpr float kStarterGuitarDb = -6.0f;
+inline constexpr float kStarterLeadDb   = -2.0f;
+
 /**
     The starter song's chord progression: i - VI - III - VII in a natural minor
     key, one chord per bar, as semitone offsets above the key's root.

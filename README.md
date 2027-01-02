@@ -419,7 +419,8 @@ generating music, in the spirit of FL Studio, Ableton Live, and Reason.
 > keep left and right apart. Existing projects keep Classic until you change them.
 >
 > **Modern Metal and the drum kits leave more room — [§66](docs/PLAN.md).** The metal tone now answers to how hard you
-> play, and its notes fade. Drums landing together no longer clip, so kits are quieter than before. Existing projects keep
+> play, and its notes fade. Drums landing together no longer clip, so kits are quieter than before. Funk no longer clips either,
+> and the starter song is rebalanced to match. Existing projects keep
 > their sound: click the tone or kit button again for the new one.
 >
 > **There is a sampler — [§65](docs/PLAN.md).** **Add Sampler** in the mixer, then **Load...** in the **Sampler** pane, plays an

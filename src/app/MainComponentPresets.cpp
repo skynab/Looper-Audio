@@ -463,6 +463,7 @@ model::Song MainComponent::makeStarterSong() const
     const int bassId = model::addTrack(song, model::TrackType::Instrument, "Bass").id;
     song.tracks.back().synthSettings = bassPreset.synth;
     song.tracks.back().effectChain   = bassPreset.effectChain;
+    song.tracks.back().gainDb        = engine::kStarterBassDb;
     // An octave above the guitar's low string: a bass under a drop tuning is
     // already at the bottom of what most speakers reproduce.
     const int bassRoot = keyRoot + 12;
@@ -488,6 +489,7 @@ model::Song MainComponent::makeStarterSong() const
     const int guitarId = model::addTrack(song, model::TrackType::Guitar, "Guitar").id;
     song.tracks.back().guitarSettings = guitarTone.guitar;
     song.tracks.back().effectChain    = guitarTone.effectChain;
+    song.tracks.back().gainDb         = engine::kStarterGuitarDb;
 
     for (int cycle = 2; cycle < 4; ++cycle)
         place(guitarId, engine::makeStarterGuitarRiffPattern(keyRoot), (double) cycle * kCycle);
@@ -499,6 +501,7 @@ model::Song MainComponent::makeStarterSong() const
     const int leadId = model::addTrack(song, model::TrackType::Instrument, "Lead").id;
     song.tracks.back().synthSettings = leadPreset.synth;
     song.tracks.back().effectChain   = leadPreset.effectChain;
+    song.tracks.back().gainDb        = engine::kStarterLeadDb;
 
     const int leadRoot = keyRoot + 24; // two octaves up: melody register
     place(leadId, engine::makeStarterLeadPattern(leadRoot, 0), 3.0 * kCycle);
