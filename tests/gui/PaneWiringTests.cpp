@@ -988,3 +988,42 @@ TEST_CASE("Every swung drum hit is drawn in its own step, and a click there remo
             REQUIRE(pattern.notes.empty());
         }
 }
+
+TEST_CASE("The sampler pane offers the instruments in a file that has many", "[gui][wiring]")
+{
+    JuceFixture fixture;
+    SamplerPane pane;
+    pane.setVisible(true);
+    pane.setBounds(0, 0, 500, 220);
+    model::SamplerSettings settings;
+    settings.file = "C:/Sounds/Bank.sf2";
+    pane.setSettings(settings);
+
+    const auto list = [&]() -> juce::ComboBox*
+    {
+        for (auto* child : pane.getChildren())
+            if (auto* box = dynamic_cast<juce::ComboBox*>(child); box != nullptr && box->isVisible())
+                return box;
+        return nullptr;
+    };
+    REQUIRE(list() == nullptr); // not until it has been read
+
+    pane.setPresets({ { 0, "Piano" }, { 48, "Strings" }, { 128 * 128, "Kit" } }, 48);
+    REQUIRE(list() != nullptr);
+    REQUIRE(list()->getText() == "0:048  Strings");
+    paneaudit::requireUsable(pane, "SamplerPane with presets");
+
+    int  starts = 0, ends = 0;
+    auto reported            = model::SamplerSettings {};
+    pane.onSettingsDragStart = [&] { ++starts; };
+    pane.onSettingsDragEnd   = [&] { ++ends; };
+    pane.onSettingsChanged   = [&](const model::SamplerSettings& s) { reported = s; };
+    list()->setSelectedItemIndex(2, juce::sendNotificationSync);
+    REQUIRE(reported.preset == 128 * 128);
+    REQUIRE(reported.file == settings.file);
+    REQUIRE((starts == 1 && ends == 1));
+
+    settings.file = "C:/Sounds/One.wav";
+    pane.setSettings(settings);
+    REQUIRE(list() == nullptr);
+}

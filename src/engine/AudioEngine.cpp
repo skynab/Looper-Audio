@@ -412,12 +412,13 @@ void AudioEngine::setTrackSamplerSettings(int index, const model::SamplerSetting
     // Every edit to the song comes through here, and taking up an instrument
     // stops what it is playing, so only when it is another one.
     auto& current = samplerFiles_[(size_t) index];
-    if (current.path == settings.file)
+    if (current.path == settings.file && current.preset == settings.preset)
         return;
-    current.path = settings.file;
+    current.path   = settings.file;
+    current.preset = settings.preset;
 
     const auto path    = juce::String::fromUTF8(settings.file.c_str());
-    current.instrument = juce::File::isAbsolutePath(path) ? sampleLibrary_.get(juce::File(path)) : nullptr;
+    current.instrument = juce::File::isAbsolutePath(path) ? sampleLibrary_.get(juce::File(path), settings.preset) : nullptr;
     sampler.collectRetired();
     sampler.setInstrument(current.instrument);
 }
@@ -430,7 +431,7 @@ void AudioEngine::retryTrackInstrumentFile(int index)
     if (current.instrument == nullptr
         || current.instrument->state.load(std::memory_order_acquire) != SampledInstrument::State::Failed)
         return;
-    current.instrument = sampleLibrary_.get(juce::File(juce::String::fromUTF8(current.path.c_str())));
+    current.instrument = sampleLibrary_.get(juce::File(juce::String::fromUTF8(current.path.c_str())), current.preset);
     tracks_[(size_t) index].sampler.collectRetired();
     tracks_[(size_t) index].sampler.setInstrument(current.instrument);
 }
@@ -441,6 +442,7 @@ std::optional<AudioEngine::SamplerStatus> AudioEngine::trackSamplerStatus(int in
         return {};
     const auto&   instrument = *samplerFiles_[(size_t) index].instrument;
     SamplerStatus status;
+    status.instrument = samplerFiles_[(size_t) index].instrument;
     status.state = instrument.state.load(std::memory_order_acquire);
     if (status.state != SampledInstrument::State::Loading)
     {

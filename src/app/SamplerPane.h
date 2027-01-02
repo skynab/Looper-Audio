@@ -1,11 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <vector>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "engine/Sf2Parser.h"
 #include "model/SamplerSettings.h"
 #include "model/Track.h"
 
@@ -37,9 +40,22 @@ public:
     SamplerPane()
     {
         load_.setButtonText("Load...");
-        load_.setTooltip("An .sfz instrument, or one recording to play across the whole keyboard");
+        load_.setTooltip("An SFZ or SF2 instrument, or one recording to play across the whole keyboard");
         load_.onClick = [this] { if (onLoadRequested) onLoadRequested(); };
         addChildComponent(load_);
+
+        presetList_.setTooltip("Which of the instruments in this file to play");
+        presetList_.onChange = [this]
+        {
+            const int row = presetList_.getSelectedItemIndex();
+            if (row < 0 || row >= (int) presets_.size())
+                return;
+            settings_.preset = presets_[(size_t) row].number;
+            if (onSettingsDragStart) onSettingsDragStart();
+            if (onSettingsChanged)   onSettingsChanged(settings_);
+            if (onSettingsDragEnd)   onSettingsDragEnd();
+        };
+        addChildComponent(presetList_);
         for (auto* label : { &name_, &status_ })
         {
             label->setInterceptsMouseClicks(false, false);
@@ -88,6 +104,8 @@ public:
         controls. */
     void setSettings(const model::SamplerSettings& settings)
     {
+        if (settings.file != settings_.file)
+            setPresets({}, -1); // until the new one has been read
         settings_ = settings;
         const auto path = juce::String::fromUTF8(settings.file.c_str());
         name_.setText(path.isEmpty() ? juce::String("No instrument")
@@ -97,6 +115,26 @@ public:
             sliders_[i].setValue((double) (settings.*(kRows[i].field)) * kRows[i].scale,
                                  juce::dontSendNotification);
         setContentVisible(true);
+    }
+
+    /** The instruments in the file, if it is the kind with many, and which of
+        them is playing. */
+    void setPresets(const std::vector<engine::Sf2Parser::Preset>& presets, int playing)
+    {
+        const auto same = [](const auto& a, const auto& b) { return a.number == b.number && a.name == b.name; };
+        if (! std::equal(presets.begin(), presets.end(), presets_.begin(), presets_.end(), same))
+        {
+            presets_ = presets;
+            presetList_.clear(juce::dontSendNotification);
+            for (size_t i = 0; i < presets_.size(); ++i)
+                presetList_.addItem(juce::String(presets_[i].number / 128) + ":" + juce::String(presets_[i].number % 128).paddedLeft('0', 3)
+                                        + "  " + juce::String(presets_[i].name), (int) i + 1);
+            presetList_.setVisible(contentVisible_ && ! presets_.empty());
+            resized();
+        }
+        for (size_t i = 0; i < presets_.size(); ++i)
+            if (presets_[i].number == playing)
+                presetList_.setSelectedItemIndex((int) i, juce::dontSendNotification);
     }
 
     /** A line on how the instrument is getting on. @p warn is for what the user
@@ -135,6 +173,8 @@ public:
 
         auto top = area.removeFromTop(juce::jmin(26, area.getHeight() / 3));
         load_.setBounds(top.removeFromLeft(juce::jmin(80, top.getWidth() / 2)).reduced(1));
+        if (! presets_.empty())
+            presetList_.setBounds(top.removeFromRight(top.getWidth() / 2).reduced(1));
         name_.setBounds(top.reduced(4, 0));
         status_.setBounds(area.removeFromTop(juce::jmin(20, area.getHeight() / 4)));
 
@@ -181,6 +221,7 @@ private:
         placeholder_.setVisible(! visible);
         for (juce::Component* part : { (juce::Component*) &load_, (juce::Component*) &name_, (juce::Component*) &status_ })
             part->setVisible(visible);
+        presetList_.setVisible(visible && ! presets_.empty());
         for (size_t i = 0; i < kRows.size(); ++i)
         {
             sliders_[i].setVisible(visible);
@@ -197,6 +238,8 @@ private:
 
     juce::Label                            placeholder_, name_, status_;
     juce::TextButton                       load_;
+    juce::ComboBox                         presetList_;
+    std::vector<engine::Sf2Parser::Preset> presets_;
     std::array<juce::Slider, kRows.size()> sliders_;
     std::array<juce::Label, kRows.size()>  labels_;
 

@@ -38,6 +38,9 @@ struct SfzRegion
     int   sequenceLength = 1, sequencePosition = 1; // takes that go round in turn
     float lowRandom = 0.0f, highRandom = 1.0f;      // ...or by chance
     int   group = 0, offBy = 0;                     // a note in group offBy stops this
+
+    // A low-pass filter, from an SF2. 0 is none.
+    float cutoffHz = 0.0f, resonanceDb = 0.0f;
 };
 
 struct SfzInstrument

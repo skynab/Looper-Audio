@@ -5,11 +5,13 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "engine/ClipData.h"
+#include "engine/Sf2Parser.h"
 #include "engine/SfzParser.h"
 
 namespace looper::engine
@@ -32,6 +34,10 @@ struct SampledInstrument
     std::atomic<State>  state { State::Loading };
     std::vector<Region> regions;
     juce::String        problem; // what went wrong, or was left out
+
+    /** All those in the file, if it is the kind with many, and which this is. */
+    std::vector<Sf2Parser::Preset> presets;
+    int                            preset = -1;
 };
 
 /**
@@ -62,7 +68,9 @@ public:
         pool_.removeAllJobs(true, 60000);
     }
 
-    std::shared_ptr<const SampledInstrument> get(const juce::File& file)
+    /** @p preset chooses among those in an SF2: the first if it has no such one,
+        and -1 asks for that. */
+    std::shared_ptr<const SampledInstrument> get(const juce::File& file, int preset = -1)
     {
         // Any that no track has any more, and any that failed: the file may have
         // been put right since.
@@ -73,11 +81,11 @@ public:
             it = idle || state == SampledInstrument::State::Failed ? instruments_.erase(it) : std::next(it);
         }
 
-        auto& instrument = instruments_[file.getFullPathName()];
+        auto& instrument = instruments_[{ file.getFullPathName(), preset }];
         if (instrument == nullptr)
         {
             instrument = std::make_shared<SampledInstrument>();
-            pool_.addJob([this, target = instrument, file] { load(*target, file); });
+            pool_.addJob([this, target = instrument, file, preset] { load(*target, file, preset); });
         }
         return instrument;
     }
@@ -91,7 +99,7 @@ public:
     }
 
 private:
-    void load(SampledInstrument& target, const juce::File& file) const
+    void load(SampledInstrument& target, const juce::File& file, int preset) const
     {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -100,6 +108,8 @@ private:
             target.problem = "The file is missing";
         else if (file.hasFileExtension("sfz"))
             loadSfz(target, file, formats);
+        else if (file.hasFileExtension("sf2"))
+            loadSf2(target, file, preset);
         else
             loadOne(target, file, formats);
 
@@ -232,6 +242,127 @@ private:
             target.problem = "There is nothing in it that can be played";
     }
 
+    /** One part of a RIFF file: where its contents are. */
+    struct Part
+    {
+        juce::int64 at = 0, size = 0;
+    };
+
+    /** Finds the parts of @p file between @p from and @p to, going into lists.
+        Keyed by their four letters, which an SF2 uses once each. */
+    static void findParts(juce::InputStream& file, juce::int64 from, juce::int64 to, std::map<std::string, Part>& parts, int depth = 0)
+    {
+        for (auto at = from; at + 8 <= to;)
+        {
+            char id[4] {};
+            file.setPosition(at);
+            if (file.read(id, 4) != 4)
+                return;
+            const auto        size = (juce::int64) (juce::uint32) file.readInt();
+            const auto        end  = juce::jmin(to, at + 8 + size); // a file may have been cut short
+            const std::string name(id, 4);
+            if (name == "LIST" && depth < 2)
+                findParts(file, at + 12, end, parts, depth + 1);
+            else
+                parts[name] = { at + 8, end - (at + 8) };
+            at += 8 + size + (size & 1);
+        }
+    }
+
+    void loadSf2(SampledInstrument& target, const juce::File& file, int preset) const
+    {
+        juce::FileInputStream stream(file);
+        char                  riff[12] {};
+        if (! stream.openedOk() || stream.read(riff, 12) != 12 || std::string(riff, 4) != "RIFF" || std::string(riff + 8, 4) != "sfbk")
+        {
+            target.problem = "This isn't an SF2 file that can be read";
+            return;
+        }
+        std::map<std::string, Part> parts;
+        findParts(stream, 12, stream.getTotalLength(), parts);
+
+        constexpr juce::int64 kMostListBytes = 64 * 1024 * 1024; // the lists are small; the recordings aren't
+        const auto            recording      = parts["smpl"];
+        Sf2Parser             sf2;
+        const bool            good = sf2.read([&](const char* name)
+        {
+            const auto           part = parts[name];
+            std::vector<uint8_t> bytes((size_t) juce::jlimit<juce::int64>(0, kMostListBytes, part.size));
+            stream.setPosition(part.at);
+            if (! bytes.empty() && stream.read(bytes.data(), (int) bytes.size()) != (int) bytes.size())
+                bytes.clear();
+            return bytes;
+        }, (uint64_t) (recording.size / 2));
+        if (! good)
+        {
+            target.problem = "There are no instruments in this SF2 file";
+            return;
+        }
+
+        target.presets = sf2.presets();
+        target.preset  = target.presets.front().number;
+        for (const auto& one : target.presets)
+            if (one.number == preset)
+                target.preset = preset;
+
+        // The extra eight bits of a 24 bit file, if all of them are there.
+        const auto extra   = parts["sm24"];
+        const bool precise = extra.size >= recording.size / 2 && extra.size > 0;
+
+        std::map<int, std::shared_ptr<const ClipData>> clips;
+        juce::int64                                    bytes = 0;
+        for (const auto& zone : sf2.zonesFor(target.preset))
+        {
+            if (stopping_)
+                return;
+            auto&       clip   = clips[zone.sample];
+            const auto& sample = sf2.samples()[(size_t) zone.sample];
+            if (clip == nullptr)
+            {
+                const auto length = (juce::int64) sample.end - sample.start;
+                bytes += length * (juce::int64) sizeof(float);
+                if (bytes > kMostBytes || length > std::numeric_limits<int>::max() / 4)
+                {
+                    target.regions.clear();
+                    target.problem = "The instrument is too big to hold in memory";
+                    return;
+                }
+                clip = readRecording(stream, recording.at, precise ? extra.at : -1, sample);
+            }
+            target.regions.push_back(regionFor(zone.setup, { clip }));
+        }
+        if (target.regions.empty())
+            target.problem = "There is nothing in this instrument that can be played";
+    }
+
+    static std::shared_ptr<const ClipData> readRecording(juce::InputStream& stream, juce::int64 recording, juce::int64 extra,
+                                                         const Sf2Parser::Sample& sample)
+    {
+        const int  length = (int) (sample.end - sample.start);
+        auto       clip   = std::make_shared<ClipData>();
+        clip->numChannels      = 1;
+        clip->lengthSamples    = length;
+        clip->sourceSampleRate = (double) sample.rate;
+        clip->audio.setSize(1, length);
+        clip->audio.clear();
+        auto* out = clip->audio.getWritePointer(0);
+
+        juce::HeapBlock<char> raw((size_t) length * 2);
+        stream.setPosition(recording + 2 * (juce::int64) sample.start);
+        const int got = stream.read(raw.get(), length * 2) / 2;
+        for (int i = 0; i < got; ++i)
+            out[i] = (float) (juce::int16) juce::ByteOrder::littleEndianShort(raw + 2 * i) / 32768.0f;
+
+        if (extra >= 0)
+        {
+            stream.setPosition(extra + (juce::int64) sample.start);
+            const int more = stream.read(raw.get(), length);
+            for (int i = 0; i < juce::jmin(got, more); ++i)
+                out[i] += (float) (juce::uint8) raw[i] / 8388608.0f;
+        }
+        return clip;
+    }
+
     /** @p path from a file in @p folder. Most instruments are made on Windows, so
         the slashes may be backwards, and the capitals not as they are on disk. */
     static juce::File beside(const juce::File& folder, const std::string& path)
@@ -263,7 +394,7 @@ private:
         return at;
     }
 
-    std::map<juce::String, std::shared_ptr<SampledInstrument>> instruments_;
+    std::map<std::pair<juce::String, int>, std::shared_ptr<SampledInstrument>> instruments_;
     std::atomic<bool>                                          stopping_ { false };
     juce::ThreadPool                                           pool_; // last: stops before the instruments go
 

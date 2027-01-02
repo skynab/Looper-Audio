@@ -212,6 +212,7 @@ public:
         SampledInstrument::State state = SampledInstrument::State::Failed;
         int                      recordings = 0;
         juce::String             problem;
+        std::shared_ptr<const SampledInstrument> instrument; // its presets may be read unless it is loading
     };
     /** How a track's instrument is getting on. Nothing if it has none. */
     std::optional<SamplerStatus> trackSamplerStatus(int index) const;
@@ -896,6 +897,7 @@ private:
     struct SamplerFile
     {
         std::string                              path;
+        int                                      preset = -1;
         std::shared_ptr<const SampledInstrument> instrument;
     };
     std::array<SamplerFile, kMaxTracks> samplerFiles_; // message thread: what each track was last given

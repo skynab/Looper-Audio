@@ -409,15 +409,18 @@ void MainComponent::showSamplerStatus()
     using State       = engine::SampledInstrument::State;
     const auto status = engine_.trackSamplerStatus(selectedTrackIndex_);
     if (! status)
-        samplerPane_.setStatus("No instrument yet. Load an .sfz file, or a single recording", false);
+        samplerPane_.setStatus("No instrument yet. Load an SFZ or SF2 file, or a single recording", false);
     else if (status->state == State::Loading)
         samplerPane_.setStatus("Loading...", false);
     else if (status->state == State::Failed)
         samplerPane_.setStatus(status->problem.isEmpty() ? juce::String("It couldn't be read") : status->problem, true);
     else
+    {
+        samplerPane_.setPresets(status->instrument->presets, status->instrument->preset);
         samplerPane_.setStatus(juce::String(status->recordings) + (status->recordings == 1 ? " zone" : " zones")
                                    + (status->problem.isEmpty() ? juce::String() : ". " + status->problem),
                                status->problem.isNotEmpty());
+    }
 }
 
 /** Live tweak from the sampler pane — see setTrackGuitarSettings. */
@@ -441,7 +444,7 @@ void MainComponent::chooseSamplerFile()
     const auto  startIn = juce::File::isAbsolutePath(current) ? juce::File(current).getParentDirectory()
                                                               : juce::File(settings_.getValue("samplerFolder"));
 
-    chooser_ = std::make_unique<juce::FileChooser>("Load an instrument", startIn, "*.sfz;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser_ = std::make_unique<juce::FileChooser>("Load an instrument", startIn, "*.sfz;*.sf2;*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
     chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this, trackId](const juce::FileChooser& chosen)
     {
@@ -457,7 +460,10 @@ void MainComponent::setSamplerFile(int trackId, const juce::File& file)
     history_.edit("Load " + file.getFileName().toStdString(), [trackId, path = file.getFullPathName().toStdString()](model::Song& s)
     {
         if (auto* track = model::findTrack(s, trackId))
-            track->samplerSettings.file = path;
+        {
+            track->samplerSettings.file   = path;
+            track->samplerSettings.preset = -1;
+        }
     });
     syncEngineTracks();
 

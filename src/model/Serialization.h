@@ -143,8 +143,9 @@ namespace looper::model
           slap, at the end of GUITAR. Older files have a pickup and none of the
           rest.
       60  + SAMPLER (per-track model::SamplerSettings), and TrackType gains
-          Sampler. Absent in older files, which keep the defaults. */
-inline constexpr int kFormatVersion = 60;
+          Sampler. Absent in older files, which keep the defaults.
+      61  + which of an SF2's instruments, before the file in SAMPLER. */
+inline constexpr int kFormatVersion = 61;
 namespace detail
 {
     /** @p text as one space-free token, never empty. */
@@ -454,6 +455,7 @@ inline std::string serialize(const Song& song)
             << " " << detail::num((double) sampler.attackMs)
             << " " << detail::num((double) sampler.releaseMs)
             << " " << detail::num((double) sampler.dynamics)
+            << " " << sampler.preset
             << " " << sampler.file << "\n";
 
         // The effect chain, in order. A slot carries every built-in's settings
@@ -1277,11 +1279,15 @@ inline bool deserialize(const std::string& text, Song& out, std::string* errorOu
         {
             std::istringstream ss(rest);
             double gainDb = 0.0, transpose = 0.0, attackMs = 0.0, releaseMs = 0.0, dynamics = 0.0;
-            if (ss >> gainDb >> transpose >> attackMs >> releaseMs >> dynamics)
+            int    preset = -1;
+            ss >> gainDb >> transpose >> attackMs >> releaseMs >> dynamics;
+            if (version >= 61)
+                ss >> preset;
+            if (ss)
             {
                 std::string file;
                 std::getline(ss, file);
-                track.samplerSettings = { detail::trimLeadingSpace(std::move(file)), (float) gainDb, (float) transpose,
+                track.samplerSettings = { detail::trimLeadingSpace(std::move(file)), preset, (float) gainDb, (float) transpose,
                                           (float) attackMs, (float) releaseMs, (float) dynamics };
             }
         }

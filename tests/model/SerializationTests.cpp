@@ -1265,7 +1265,7 @@ TEST_CASE("A sampler track and its settings round-trip", "[model][io]")
     {
         Song s;
         const int trackId = addTrack(s, TrackType::Sampler, "Strings").id;
-        findTrack(s, trackId)->samplerSettings = { file, -3.5f, 7.0f, 12.0f, 340.0f, 0.25f };
+        findTrack(s, trackId)->samplerSettings = { file, 16385, -3.5f, 7.0f, 12.0f, 340.0f, 0.25f };
 
         const auto text = serialize(s);
         Song restored;
@@ -1274,6 +1274,14 @@ TEST_CASE("A sampler track and its settings round-trip", "[model][io]")
 
         std::string older = text;
         const auto  start = older.find("\nSAMPLER ") + 1;
+
+        // v60 had the file where the preset now is.
+        auto v60 = text;
+        v60.replace(0, v60.find('\n'), "LOOPER 60");
+        v60.erase(v60.find(" 16385", v60.find("\nSAMPLER ")), 6);
+        REQUIRE(deserialize(v60, restored));
+        REQUIRE(findTrack(restored, trackId)->samplerSettings.file == file);
+        REQUIRE(findTrack(restored, trackId)->samplerSettings.preset == -1);
         older.erase(start, older.find('\n', start) - start + 1);
         REQUIRE(deserialize(older, restored));
         REQUIRE(findTrack(restored, trackId)->samplerSettings == SamplerSettings {});

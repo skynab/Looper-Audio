@@ -4239,12 +4239,15 @@ automation are still queued: a muted track does take those up.
 ## 65. Recorded instruments (implemented)
 
 Everything else here makes its sound. That suits strings and drums, and is hopeless for a violin section or a choir. A
-**Sampler** track plays recordings: an **SFZ** instrument, which is a text file and a folder of recordings beside it, or
-a single recording spread over the keyboard (format v60).
+**Sampler** track plays recordings: an **SFZ** instrument, which is a text file and a folder of recordings beside it, an
+**SF2**, which is many instruments in one file, or a single recording spread over the keyboard (format v61).
 
 - **Reading SFZ** (`SfzParser`): which recording plays for which key and velocity, its pitch, level, pan, loop and
   envelope; takes that go round in turn or by chance; recordings that fade into each other by velocity, and that cut
   each other off; `#include` and `#define`.
+- **Reading SF2** (`Sf2Parser`): the same things, worked out from the preset's settings and the instrument's, and a
+  low-pass filter. Only the instrument chosen is read, from the list in the pane. Levels follow what players agree on
+  and not the letter of the format: four tenths of the turning down that is asked for.
 - **Loading** (`SampleLibrary`) is in the background, since one can be hundreds of megabytes, and the pane says how it
   is getting on. All tracks share one copy. An export waits for it.
 - **Playing** (`SamplerNode`): 64 recordings at once, then the oldest fade. It follows the sustain pedal, the wheel and
@@ -4254,12 +4257,15 @@ a single recording spread over the keyboard (format v60).
 ignored, and recordings meant for letting go of a key, or for a control that hasn't moved, don't play. Where keys at the
 end of the keyboard choose between ways of playing, only the one it starts with is heard.
 
+**In an SF2** the filter stands still, where its envelope would leave it on a held note. Wobble, reverb and chorus
+amounts, and settings that change with the key or a controller, are ignored.
+
 **No instruments come with it.** They are large, and each has its own licence.
 
 ### Still open
 
-- **No SF2 files**, which is how many free instruments are shared.
-- **No real instrument has been tried**: the tests make their own out of plain tones.
+- **No SF3 files**, which are SF2s with the recordings packed smaller.
+- **No real instrument has been tried**: the tests make their own, SF2 included, out of plain tones.
 - **All of it is held in memory**, up to 1.5 GB each, with nothing read from disk as it plays.
 - **Collect Files leaves SFZ instruments where they are**, since the file is no use without the recordings beside it. A
   project that uses one needs the instrument on the machine it is opened on.

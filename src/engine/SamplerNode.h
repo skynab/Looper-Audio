@@ -133,6 +133,22 @@ private:
         Stage         stage    = Stage::Delay;
         double        stageLeft = 0.0; // seconds
         float         level    = 0.0f, attackStep = 1.0f, fall = 0.0f;
+
+        // Its filter, and what that remembers of each side.
+        bool                 filtered = false;
+        float                damping = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        std::array<float, 2> memory1 {}, memory2 {};
+
+        /** One sample of a second-order low-pass (Simper's state variable form). */
+        float filter(float in, size_t side) noexcept
+        {
+            const float v3 = in - memory2[side];
+            const float v1 = a1 * memory1[side] + a2 * v3;
+            const float v2 = memory2[side] + a2 * memory1[side] + a3 * v3;
+            memory1[side]  = 2.0f * v1 - memory1[side];
+            memory2[side]  = 2.0f * v2 - memory2[side];
+            return v2;
+        }
     };
 
     void handle(const juce::MidiMessage& message)
@@ -223,6 +239,16 @@ private:
         gain *= juce::Decibels::decibelsToGain(s.gainDb, -144.0f) * crossfade(s, strength);
         voice.left  = gain * (s.pan <= 0.0f ? 1.0f : 1.0f - s.pan);
         voice.right = gain * (s.pan >= 0.0f ? 1.0f : 1.0f + s.pan);
+
+        if (s.cutoffHz > 0.0f && s.cutoffHz < 0.45 * sampleRate_)
+        {
+            const float g  = (float) std::tan(juce::MathConstants<double>::pi * s.cutoffHz / sampleRate_);
+            voice.filtered = true;
+            voice.damping  = juce::MathConstants<float>::sqrt2 * std::pow(10.0f, -s.resonanceDb / 20.0f);
+            voice.a1       = 1.0f / (1.0f + g * (g + voice.damping));
+            voice.a2       = g * voice.a1;
+            voice.a3       = g * voice.a2;
+        }
 
         voice.stage      = Stage::Delay;
         voice.stageLeft  = s.delay;
@@ -356,8 +382,15 @@ private:
                 // The end of a recording that was cut short is rounded off.
                 const float ending = loops ? 1.0f : (float) juce::jmin(1.0, left / (kEndFadeSamples * step));
                 const float amount = voice.level * volume * gain * ending;
-                const float l      = read(sourceLeft, region, voice.position, loops) * voice.left * amount;
-                const float r      = read(sourceRight, region, voice.position, loops) * voice.right * amount;
+                float       l      = read(sourceLeft, region, voice.position, loops);
+                float       r      = sourceRight == sourceLeft ? l : read(sourceRight, region, voice.position, loops);
+                if (voice.filtered)
+                {
+                    l = voice.filter(l, 0);
+                    r = sourceRight == sourceLeft ? l : voice.filter(r, 1);
+                }
+                l *= voice.left * amount;
+                r *= voice.right * amount;
                 if (channels == 1)
                     buffer.addSample(0, start + i, 0.5f * (l + r));
                 else

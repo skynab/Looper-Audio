@@ -5,6 +5,7 @@
 #include <engine/SamplerNode.h>
 
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -337,4 +338,262 @@ TEST_CASE("A sampler track is heard in an export, and edits don't interrupt it",
     engine.audioDeviceIOCallbackWithContext(nullptr, 0, block.getArrayOfWritePointers(), 2, 512, {});
     REQUIRE(block.getRMSLevel(0, 0, 512) == 0.0f);
     REQUIRE_FALSE(engine.trackSamplerStatus(0).has_value());
+}
+
+// ---- SF2 ----
+
+namespace
+{
+    /** Writes a small SF2 file, in the order the format wants things. */
+    struct Sf2Writer
+    {
+        struct Gen { int kind, amount; };
+        using Zone = std::vector<Gen>;
+
+        static int range(int low, int high) { return low | high << 8; }
+
+        void sample(double hz, int length, int loopStart, int loopEnd, int root = 60, int type = 1)
+        {
+            const int start = (int) recording.size();
+            for (int i = 0; i < length; ++i)
+                recording.push_back((juce::int16) juce::roundToInt(16384.0 * std::sin(juce::MathConstants<double>::twoPi * hz * i / kRate)));
+            recording.insert(recording.end(), 46, (juce::int16) 0);
+
+            name(shdr, "Sample");
+            for (int value : { start, start + length, start + loopStart, start + loopEnd, (int) kRate })
+                shdr.writeInt(value);
+            shdr.writeByte((char) root);
+            shdr.writeByte(0);
+            shdr.writeShort(0);
+            shdr.writeShort((short) type);
+        }
+        void instrument(const std::vector<Zone>& zones)
+        {
+            name(inst, "Instrument");
+            inst.writeShort((short) instBags);
+            add(zones, ibag, igen, instBags, instGens);
+        }
+        void preset(const char* title, int bank, int program, const std::vector<Zone>& zones)
+        {
+            header(title, bank, program);
+            add(zones, pbag, pgen, presetBags, presetGens);
+        }
+
+        juce::File write(const juce::File& file)
+        {
+            header("EOP", 0, 0);
+            pbag.writeShort((short) presetGens); pbag.writeShort(0);
+            pgen.writeInt(0);
+            name(inst, "EOI"); inst.writeShort((short) instBags);
+            ibag.writeShort((short) instGens); ibag.writeShort(0);
+            igen.writeInt(0);
+            shdr.writeRepeatedByte(0, 46);
+
+            juce::MemoryOutputStream smpl, info, sdta, pdta, body;
+            for (auto value : recording)
+                smpl.writeShort(value);
+            info.write("INFO", 4);
+            chunk(info, "INAM", juce::MemoryOutputStream {});
+            sdta.write("sdta", 4);
+            chunk(sdta, "smpl", smpl);
+            pdta.write("pdta", 4);
+            chunk(pdta, "phdr", phdr);
+            chunk(pdta, "pbag", pbag);
+            chunk(pdta, "pmod", juce::MemoryOutputStream {});
+            chunk(pdta, "pgen", pgen);
+            chunk(pdta, "inst", inst);
+            chunk(pdta, "ibag", ibag);
+            chunk(pdta, "imod", juce::MemoryOutputStream {});
+            chunk(pdta, "igen", igen);
+            chunk(pdta, "shdr", shdr);
+            body.write("sfbk", 4);
+            chunk(body, "LIST", info);
+            chunk(body, "LIST", sdta);
+            chunk(body, "LIST", pdta);
+            juce::MemoryOutputStream all;
+            chunk(all, "RIFF", body);
+            REQUIRE(file.replaceWithData(all.getData(), all.getDataSize()));
+            return file;
+        }
+
+    private:
+        static void name(juce::MemoryOutputStream& out, const char* text)
+        {
+            char padded[20] {};
+            std::memcpy(padded, text, juce::jmin<size_t>(19, std::strlen(text)));
+            out.write(padded, 20);
+        }
+        static void chunk(juce::MemoryOutputStream& out, const char* id, const juce::MemoryOutputStream& contents)
+        {
+            out.write(id, 4);
+            out.writeInt((int) contents.getDataSize());
+            out.write(contents.getData(), contents.getDataSize());
+            if (contents.getDataSize() % 2 != 0)
+                out.writeByte(0);
+        }
+        void header(const char* title, int bank, int program)
+        {
+            name(phdr, title);
+            phdr.writeShort((short) program);
+            phdr.writeShort((short) bank);
+            phdr.writeShort((short) presetBags);
+            phdr.writeRepeatedByte(0, 12);
+        }
+        static void add(const std::vector<Zone>& zones, juce::MemoryOutputStream& bag, juce::MemoryOutputStream& gen, int& bags, int& gens)
+        {
+            for (const auto& zone : zones)
+            {
+                bag.writeShort((short) gens);
+                bag.writeShort(0);
+                ++bags;
+                for (const auto& g : zone)
+                {
+                    gen.writeShort((short) g.kind);
+                    gen.writeShort((short) g.amount);
+                    ++gens;
+                }
+            }
+        }
+        juce::MemoryOutputStream  phdr, pbag, pgen, inst, ibag, igen, shdr;
+        std::vector<juce::int16>  recording;
+        int presetBags = 0, presetGens = 0, instBags = 0, instGens = 0;
+    };
+
+    // The format's numbers for what is used below.
+    enum { Cutoff = 8, Pan = 17, Sustain = 37, Release = 38, InstrumentId = 41, KeyRange = 43, VelocityRange = 44,
+           Attenuation = 48, CoarseTune = 51, SampleId = 53, SampleModes = 54, ExclusiveClass = 57, RootKey = 58 };
+
+    juce::File writeBank(const Folder& folder)
+    {
+        Sf2Writer sf2;
+        sf2.sample(480.0, 9600, 4800, 9600);
+        sf2.sample(1200.0, 9600, 0, 0);
+        sf2.sample(3000.0, 9600, 0, 9600, 60, 0x8001); // in a sound card's memory
+
+        // Low keys loop, high ones don't, and all are let go of slowly.
+        sf2.instrument({ { { Release, -1200 }, { SampleModes, 1 } },
+                         { { KeyRange, Sf2Writer::range(0, 59) }, { SampleId, 0 } },
+                         { { KeyRange, Sf2Writer::range(60, 127) }, { SampleModes, 0 }, { SampleId, 1 } },
+                         { { SampleId, 2 } } });
+        sf2.instrument({ { { SampleModes, 1 }, { Cutoff, 6000 }, { SampleId, 0 } } }); // 262Hz
+        sf2.instrument({ { { ExclusiveClass, 1 }, { KeyRange, Sf2Writer::range(42, 42) }, { RootKey, 42 }, { SampleId, 1 } },
+                         { { ExclusiveClass, 1 }, { KeyRange, Sf2Writer::range(46, 46) }, { RootKey, 46 }, { SampleModes, 1 }, { SampleId, 0 } } });
+
+        sf2.preset("Kit", 128, 0, { { { InstrumentId, 2 } } });
+        sf2.preset("Split", 0, 0, { { { InstrumentId, 0 } } });
+        sf2.preset("Dull", 0, 5, { { { InstrumentId, 1 } } });
+        // Settings for all, then one zone up an octave on the left.
+        sf2.preset("Added", 1, 5, { { { Attenuation, 150 } },
+                                    { { CoarseTune, 12 }, { Pan, -500 }, { VelocityRange, Sf2Writer::range(0, 63) }, { InstrumentId, 0 } } });
+        return sf2.write(folder.at.getChildFile("Bank.sf2"));
+    }
+}
+
+TEST_CASE("An SF2's instruments are listed, and the one asked for is read", "[engine][sampler][sf2]")
+{
+    const Folder  folder;
+    const auto    file = writeBank(folder);
+    SampleLibrary library;
+    const auto    first = library.get(file), dull = library.get(file, 5), none = library.get(file, 99);
+    library.waitUntilReady();
+
+    REQUIRE(first->state == SampledInstrument::State::Ready);
+    REQUIRE(first->presets.size() == 4);
+    REQUIRE(first->presets[0].name == "Split"); // in order, and not as they were written
+    REQUIRE(first->presets[3].name == "Kit");
+    REQUIRE(first->presets[3].number == 128 * 128);
+    REQUIRE(first->preset == 0);
+    REQUIRE(first->regions.size() == 2); // less the one in a sound card's memory
+    REQUIRE(dull->preset == 5);
+    REQUIRE(none->preset == 0);
+}
+
+TEST_CASE("An SF2 instrument plays in tune, loops, and lets go", "[engine][sampler][sf2]")
+{
+    const Folder folder;
+    Player       player(writeBank(folder));
+
+    // A zone in the middle is 3dB down on each side.
+    const double middle = 0.5 * std::sqrt(0.5);
+    const auto   low    = player.play({ { 0, on(48) }, { 200, off(48) } }, 300);
+    REQUIRE(near(strengthAt(low, 240.0, 150), middle, 0.01));
+    for (int i = 480; i < 195 * 480; ++i)
+        if (std::abs(low.getSample(0, i) - low.getSample(0, i - 1)) > 0.03f)
+            FAIL("a click at sample " << i);
+    REQUIRE(loudness(low, 210) > 0.02f); // half a second to fall 100dB
+    REQUIRE(loudness(low, 260) < 0.001f);
+
+    const auto high = player.play({ { 0, on(72) } }, 30);
+    REQUIRE(near(strengthAt(high, 2400.0, 0, 8), middle, 0.05));
+    REQUIRE(loudness(high, 20) < 1.0e-4f); // it isn't looped
+}
+
+TEST_CASE("An SF2 preset's settings are added to its instrument's", "[engine][sampler][sf2]")
+{
+    const Folder folder;
+    writeBank(folder);
+    Player player(folder.at.getChildFile("Bank.sf2"));
+    player.instrument = player.library.get(folder.at.getChildFile("Bank.sf2"), 128 + 5);
+    player.library.waitUntilReady();
+    player.node.setInstrument(player.instrument);
+    player.node.setDynamics(0.0f);
+
+    const auto audio = player.play({ { 0, on(48, 0.4f) } }, 30);
+    // 15dB asked for is 6 heard, and hard left is all of it on that side.
+    REQUIRE(near(strengthAt(audio, 480.0, 10), 0.5 * std::pow(10.0, -6.0 / 20.0), 0.01));
+    REQUIRE(loudness(audio, 10, 2, 1) < 1.0e-4f);
+    player.play({ { 0, off(48) } }, 100);
+    REQUIRE(loudness(player.play({ { 0, on(48, 0.9f) } }, 20), 10) < 1.0e-4f); // only for soft notes
+}
+
+TEST_CASE("An SF2's filter and its kit's hats work", "[engine][sampler][sf2]")
+{
+    const Folder folder;
+    const auto   file = writeBank(folder);
+    Player       player(file);
+    const auto   choose = [&](int preset)
+    {
+        player.instrument = player.library.get(file, preset);
+        player.library.waitUntilReady();
+        player.node.setInstrument(player.instrument);
+    };
+
+    choose(5);
+    const double middle = 0.5 * std::sqrt(0.5);
+    const auto   wanted = [&](double hz) { return middle / std::sqrt(1.0 + std::pow(hz / 261.6, 4.0)); }; // 12dB an octave
+    const auto   dull   = player.play({ { 0, on(60) }, { 50, off(60) }, { 60, on(36) } }, 100);
+    REQUIRE(near(strengthAt(dull, 480.0, 20), wanted(480.0), 0.01));
+    REQUIRE(near(strengthAt(dull, 120.0, 80), wanted(120.0), 0.01));
+
+    choose(128 * 128);
+    const auto hats = player.play({ { 0, on(46) }, { 20, on(42) } }, 50);
+    REQUIRE(strengthAt(hats, 480.0, 8) > 0.3);
+    REQUIRE(strengthAt(hats, 480.0, 25) < 0.01);
+    REQUIRE(loudness(hats, 24) > 0.1f);
+}
+
+TEST_CASE("A damaged SF2 is refused or played as far as it goes", "[engine][sampler][sf2]")
+{
+    const Folder      folder;
+    juce::MemoryBlock whole;
+    REQUIRE(writeBank(folder).loadFileAsData(whole));
+
+    juce::Random random(7);
+    for (int i = 0; i < 200; ++i)
+    {
+        juce::MemoryBlock damaged(whole);
+        if (i % 2 == 0)
+            damaged.setSize((size_t) random.nextInt((int) whole.getSize()));
+        else // mostly in the lists at the end, where the indexes are
+            for (int n = 0; n < 12; ++n)
+                damaged[(int) whole.getSize() - 1 - random.nextInt(900)] = (char) random.nextInt(256);
+        const auto file = folder.at.getChildFile("damaged" + juce::String(i) + ".sf2");
+        REQUIRE(file.replaceWithData(damaged.getData(), damaged.getSize()));
+
+        Player     player(file);
+        const auto audio = player.play({ { 0, on(48) }, { 2, on(72) }, { 4, off(48) } }, 12);
+        INFO("number " << i);
+        REQUIRE(player.instrument->state != SampledInstrument::State::Loading);
+        REQUIRE(std::isfinite(audio.getMagnitude(0, audio.getNumSamples())));
+    }
 }
